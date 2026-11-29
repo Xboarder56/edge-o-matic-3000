@@ -31,6 +31,12 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   published (for example a re-run of an old build, or a tag that finishes after a newer one), so
   devices are never offered an older build.
 
+### Changes
+
+- The Update menu item is called **Check for Updates** again (rc.6 named it "Stop & check
+  updates"). Selecting it still stops the motor and wired accessories and saves an active
+  recording before checking, as in rc.6.
+
 ### Bugs Fixed
 
 - **Settings can no longer crash the device.** A setting with the wrong type in `config.json`, in

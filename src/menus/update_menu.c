@@ -116,7 +116,8 @@ static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_ME
 }
 
 static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
-    ui_menu_add_item(m, _("Stop & check updates"), prepare_update, NULL);
+    // Selecting it first stops the motor and accessories and saves a recording (prepare_update).
+    ui_menu_add_item(m, _("Check for Updates"), prepare_update, NULL);
 }
 
 static void on_close(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
