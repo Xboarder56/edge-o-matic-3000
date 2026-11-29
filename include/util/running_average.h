@@ -13,7 +13,8 @@ typedef struct running_average {
     size_t window;
     size_t index;
     uint16_t value;
-    uint16_t sum;
+    // Up to 255 samples of up to 65535 each: needs more than 16 bits.
+    uint32_t sum;
     uint16_t averaged;
 } running_average_t;
 

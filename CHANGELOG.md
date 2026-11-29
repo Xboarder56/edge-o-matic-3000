@@ -34,6 +34,12 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
 - WebSocket `configSet` no longer shows "Your config file has updated to work with this
   version" and saves twice on every change. It also no longer sends an invalid
   `sensor_sensitivity` straight to the sensor; the checked value is applied instead.
+- **Average pressure works again.** It was always 0: the smoothing buffer was allocated but never
+  connected (and its memory leaked). With "Use average values" turned on, edging compared 0
+  against the threshold, so arousal never built up. The average now also shows in WebSocket
+  readings (`pavg`), recordings (`avg_pressure`), the plugin `get_pressure_average()` and the
+  pressure icon. Its sum no longer overflows with large `pressure_smoothing` values. Changing
+  `pressure_smoothing` still takes effect after a restart.
 - Switching from plugin control to automatic mode (for example with the WebSocket `setMode`
   command) now restarts the vibration mode from its start speed. Before, edging resumed with the
   cooldown or ramp state left over from before the plugin took control.
