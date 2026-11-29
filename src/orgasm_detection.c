@@ -2,6 +2,7 @@
 #include "config.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "orgasm_control.h"
 #include "system/event_manager.h"
 #include <math.h>
 #include <string.h>
@@ -211,8 +212,9 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
 
     // Arousal gate: check if arousal is high enough to arm detection
     bool arousal_gate_met = true;
-    if (Config.od_arousal_gate_percent > 0 && Config.sensitivity_threshold > 0) {
-        int gate_level = (Config.sensitivity_threshold * Config.od_arousal_gate_percent) / 100;
+    if (Config.od_arousal_gate_percent > 0) {
+        int gate_level =
+            (orgasm_control_get_effective_threshold() * Config.od_arousal_gate_percent) / 100;
         arousal_gate_met = (arousal >= (uint16_t)gate_level);
     }
 
@@ -319,9 +321,10 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
             if (_check_rhythmic(Config.od_rhythmic_min_peaks)) {
                 // Halved arousal gate for rhythmic detection — we're more confident
                 bool rhythmic_gate_met = true;
-                if (Config.od_arousal_gate_percent > 0 && Config.sensitivity_threshold > 0) {
+                if (Config.od_arousal_gate_percent > 0) {
                     int gate_level =
-                        (Config.sensitivity_threshold * Config.od_arousal_gate_percent) / 200;
+                        (orgasm_control_get_effective_threshold() * Config.od_arousal_gate_percent) /
+                        200;
                     rhythmic_gate_met = (arousal >= (uint16_t)gate_level);
                 }
 

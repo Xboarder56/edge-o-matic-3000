@@ -17,7 +17,6 @@ static float start(void) {
 }
 
 static float increment(void) {
-    if (Config.sensitivity_threshold == 0) return 0.0;
 
     if (state.base_speed < Config.motor_max_speed) {
         state.base_speed += calculate_increment(
@@ -25,7 +24,7 @@ static float increment(void) {
         );
     }
 
-    float alter_perc = ((float)state.arousal / Config.sensitivity_threshold);
+    float alter_perc = ((float)state.arousal / orgasm_control_get_effective_threshold());
     float final_speed = state.base_speed * (1 - alter_perc);
 
     if (final_speed < Config.motor_min_speed) {

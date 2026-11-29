@@ -130,7 +130,7 @@ static void orgasm_control_updateArousal() {
     if (p_check < arousal_state.last_value) {                      // falling edge of peak
         if (arousal_state.last_value > arousal_state.peak_start) { // first tick past peak?
             if (arousal_state.last_value - arousal_state.peak_start >=
-                Config.sensitivity_threshold / 10) { // big peak
+                orgasm_control_get_effective_threshold() / 10) { // big peak
 
                 update_check(
                     arousal_state.arousal,
@@ -193,7 +193,8 @@ static void orgasm_control_updateMotorSpeed() {
         }
 
         // Detect arousal threshold breach (guard: hold-off must have elapsed)
-        if (arousal_state.arousal > Config.sensitivity_threshold && output_state.motor_speed > 0 &&
+        if (arousal_state.arousal > orgasm_control_get_effective_threshold() &&
+            output_state.motor_speed > 0 &&
             (now_ms - output_state.resume_start_ms) >= (unsigned long)Config.arousal_holdoff_ms) {
             float edge_response = controller->on_edge();
 
@@ -227,7 +228,7 @@ static void orgasm_control_updateMotorSpeed() {
         output_state.motor_speed = 0;
 
         // Anti-twitch: reset cooldown timer on arousal spike
-        if (arousal_state.arousal > Config.sensitivity_threshold) {
+        if (arousal_state.arousal > orgasm_control_get_effective_threshold()) {
             output_state.cooldown_start_ms = now_ms;
         }
 
@@ -380,8 +381,7 @@ uint16_t orgasm_control_get_arousal() {
 }
 
 float orgasm_control_get_arousal_percent() {
-    if (Config.sensitivity_threshold == 0) return 1.0;
-    return (float)arousal_state.arousal / Config.sensitivity_threshold;
+    return (float)arousal_state.arousal / orgasm_control_get_effective_threshold();
 }
 
 void orgasm_control_increment_arousal_threshold(int threshold) {
@@ -397,6 +397,28 @@ void orgasm_control_set_arousal_threshold(int threshold) {
 
 int orgasm_control_get_arousal_threshold(void) {
     return Config.sensitivity_threshold;
+}
+
+// Written by the plugin task, read by the main task; an aligned int store is atomic here.
+static volatile int threshold_offset;
+
+int orgasm_control_get_effective_threshold(void) {
+    int threshold = Config.sensitivity_threshold + threshold_offset;
+    return threshold >= 10 ? threshold : 10;
+}
+
+void orgasm_control_set_threshold_offset(int offset) {
+    threshold_offset = offset;
+    arousal_state.update_flag = ocTRUE;
+}
+
+int orgasm_control_get_threshold_offset(void) {
+    return threshold_offset;
+}
+
+bool orgasm_control_start_automatic_control(void) {
+    orgasm_control_set_output_mode(OC_AUTOMAITC_CONTROL);
+    return output_state.output_mode == OC_AUTOMAITC_CONTROL;
 }
 
 uint16_t orgasm_control_get_last_pressure() {
@@ -445,7 +467,10 @@ void orgasm_control_set_output_mode(orgasm_output_mode_t mode) {
     output_state.output_mode = mode;
     output_state.control_motor = mode != OC_MANUAL_CONTROL;
 
-    if (old == OC_MANUAL_CONTROL && mode != OC_MANUAL_CONTROL) {
+    // Entering automatic (from manual or plugin control) restarts the vibration mode, so edging
+    // never resumes with a stale cooldown or ramp left over from before a plugin took control.
+    if ((old == OC_MANUAL_CONTROL && mode != OC_MANUAL_CONTROL) ||
+        (old == OC_PLUGIN_CONTROL && mode == OC_AUTOMAITC_CONTROL)) {
         const vibration_mode_controller_t* controller = orgasm_control_getVibrationMode();
         output_state.motor_speed =
             (mode == OC_PLUGIN_CONTROL) ? eom_hal_get_motor_speed() : controller->start();
@@ -456,6 +481,8 @@ void orgasm_control_set_output_mode(orgasm_output_mode_t mode) {
         controller->stop();
         output_state.motor_speed = eom_hal_get_motor_speed();
     }
+    // A session ends when control returns to manual.
+    if (mode == OC_MANUAL_CONTROL) threshold_offset = 0;
 
     eom_hal_set_encoder_rgb(
         (mode + 1) & 0x04 ? 0xFF : 0x00,

@@ -1,5 +1,6 @@
 #include "config.h"
 #include "esp_log.h"
+#include "orgasm_control.h"
 #include "vibration_mode_controller.h"
 
 static const char* TAG = "enhancement_controller";
@@ -20,10 +21,9 @@ static float start(void) {
 }
 
 static float increment(void) {
-    if (Config.sensitivity_threshold == 0) return 1.0;
 
     float speed_diff = Config.motor_max_speed - Config.motor_min_speed;
-    float alter_perc = ((float)state.arousal / Config.sensitivity_threshold);
+    float alter_perc = ((float)state.arousal / orgasm_control_get_effective_threshold());
     return Config.motor_min_speed + (alter_perc * speed_diff);
 }
 

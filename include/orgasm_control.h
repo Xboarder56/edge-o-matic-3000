@@ -7,6 +7,7 @@ extern "C" {
 
 #include "config.h"
 #include "vibration_mode_controller.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -43,6 +44,13 @@ void orgasm_control_clear_update_flag(void);
 void orgasm_control_increment_arousal_threshold(int threshold);
 void orgasm_control_set_arousal_threshold(int threshold);
 int orgasm_control_get_arousal_threshold(void);
+/** Threshold used for edging decisions: the saved setting plus the session offset, minimum 10. */
+int orgasm_control_get_effective_threshold(void);
+/** Session-only threshold offset (negative = more sensitive). Never saved; cleared on manual. */
+void orgasm_control_set_threshold_offset(int offset);
+int orgasm_control_get_threshold_offset(void);
+/** Switch to automatic edging. Returns false if refused (firmware update in progress). */
+bool orgasm_control_start_automatic_control(void);
 
 // Set Controls
 void orgasm_control_control_motor(orgasm_output_mode_t control);

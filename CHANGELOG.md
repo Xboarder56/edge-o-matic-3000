@@ -2,6 +2,26 @@
 
 Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the git log.
 
+## Unreleased (planned for 2.1.0-rc.7)
+
+### Plugin API
+
+- **`start_automatic_control()`** (`motor:write`): switches the device to automatic edging, for
+  example to start the next round after a plugin held motor control. Returns 1 on success, 0 if
+  refused (during a firmware update).
+- **`set_arousal_threshold_offset(offset)`** (`arousal:write`): adjusts the arousal threshold for
+  the current session only, such as lowering it after each denial. Edging decisions, orgasm
+  detection, the arousal bar marker and recordings use the saved threshold plus the offset
+  (minimum 10). The offset is never saved to the SD card and resets when the device returns to
+  manual mode. `get_arousal_threshold()` still returns the saved setting.
+- **`get_denial_count()`** (`arousal:read`): the denial counter shown on the edging screen.
+
+### Bugs Fixed
+
+- Switching from plugin control to automatic mode (for example with the WebSocket `setMode`
+  command) now restarts the vibration mode from its start speed. Before, edging resumed with the
+  cooldown or ramp state left over from before the plugin took control.
+
 ## 2.1.0-rc.6 (2026-11-27): update safety and recordings
 
 **Update safety and recordings release.** Firmware updates are now safer: a bad update rolls back

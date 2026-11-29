@@ -2,6 +2,9 @@
 #include "esp_log.h"
 #include "orgasm_control.h"
 
+// Owned by the stats page, which counts denials while any page is open.
+extern uint16_t edging_stats_page_get_denial_count(void);
+
 #define PERM_AROUSAL_READ "arousal:read"
 #define PERM_AROUSAL_WRITE "arousal:write"
 
@@ -78,7 +81,8 @@ static int host_get_pressure_average(
 }
 
 /**
- * Read the configured arousal (sensitivity) threshold.
+ * Read the configured arousal (sensitivity) threshold. This is the saved setting and does not
+ * include an offset from set_arousal_threshold_offset().
  *
  * @plugin get_arousal_threshold
  * @module arousal
@@ -149,6 +153,49 @@ static int host_increment_arousal_threshold(
     return mta_return_void(plugin, scope);
 }
 
+/**
+ * Adjust the arousal (sensitivity) threshold for the current session only. Edging decisions use
+ * the saved threshold plus this offset (minimum 10). Negative values make the device stop
+ * sooner. The offset is never saved and resets to 0 when the device returns to manual mode.
+ * Replaces any previous offset.
+ *
+ * @plugin set_arousal_threshold_offset
+ * @module arousal
+ * @arg offset:int Amount added to the saved threshold (may be negative)
+ * @returns void
+ */
+static int host_set_arousal_threshold_offset(
+    mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, uint8_t arg_count
+) {
+    static const mta_arg_spec_t specs[] = {
+        { "offset", MTA_KIND_INT },
+    };
+    mta_argv_t v[1];
+    int ret =
+        mta_read_args(plugin, scope, args, arg_count, specs, 1, v, "set_arousal_threshold_offset");
+    if (ret != 0) return ret;
+    ESP_LOGD(TAG, "Setting session arousal threshold offset: %d", v[0].val.i);
+    orgasm_control_set_threshold_offset(v[0].val.i);
+    return mta_return_void(plugin, scope);
+}
+
+/**
+ * Read the device's denial counter, the number shown on the edging screen. It counts denials
+ * since boot or since the counter was last reset from the menu or the API.
+ *
+ * @plugin get_denial_count
+ * @module arousal
+ * @returns int Current denial count
+ */
+static int
+host_get_denial_count(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, uint8_t arg_count) {
+    (void)args;
+    ESP_LOGD(TAG, "Getting denial count");
+    return _no_arg_int(
+        plugin, scope, arg_count, "get_denial_count", (int32_t)edging_stats_page_get_denial_count()
+    );
+}
+
 void action_arousal_init(void) {
     mta_register_system_function("get_arousal", host_get_arousal, PERM_AROUSAL_READ);
     mta_register_system_function("get_pressure", host_get_pressure, PERM_AROUSAL_READ);
@@ -164,4 +211,8 @@ void action_arousal_init(void) {
     mta_register_system_function(
         "increment_arousal_threshold", host_increment_arousal_threshold, PERM_AROUSAL_WRITE
     );
+    mta_register_system_function(
+        "set_arousal_threshold_offset", host_set_arousal_threshold_offset, PERM_AROUSAL_WRITE
+    );
+    mta_register_system_function("get_denial_count", host_get_denial_count, PERM_AROUSAL_READ);
 }

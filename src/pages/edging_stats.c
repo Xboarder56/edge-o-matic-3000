@@ -159,7 +159,7 @@ static void _draw_meters(u8g2_t* d, orgasm_output_mode_t mode) {
         'A',
         orgasm_control_get_arousal(),
         _get_arousal_bar_max(),
-        Config.sensitivity_threshold,
+        orgasm_control_get_effective_threshold(),
         state.arousal_peak
     );
 }

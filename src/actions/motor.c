@@ -119,6 +119,33 @@ static int host_release_motor_control(
 }
 
 /**
+ * Switch the device to automatic edging, for example to start another round after a plugin
+ * held motor control. Releases plugin control and restarts the selected vibration mode from
+ * its start speed. Refused while a firmware update is in progress.
+ *
+ * @plugin start_automatic_control
+ * @module motor
+ * @returns int 1 if the device is now in automatic mode, 0 if refused
+ */
+static int host_start_automatic_control(
+    mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, uint8_t arg_count
+) {
+    (void)args;
+    if (arg_count != 0) {
+        return mta_raise(
+            plugin,
+            MTA_RT_ERR_ARG_COUNT_MISMATCH,
+            "start_automatic_control: expected no args, got %d",
+            arg_count
+        );
+    }
+
+    ESP_LOGD(TAG, "Starting automatic control");
+
+    return mta_return_int(plugin, scope, orgasm_control_start_automatic_control() ? 1 : 0);
+}
+
+/**
  * Directly set the motor speed. Only takes effect while this plugin holds
  * motor control via request_motor_control().
  *
@@ -165,4 +192,7 @@ void action_motor_init(void) {
         "release_motor_control", host_release_motor_control, PERM_MOTOR_WRITE
     );
     mta_register_system_function("set_motor_speed", host_set_motor_speed, PERM_MOTOR_WRITE);
+    mta_register_system_function(
+        "start_automatic_control", host_start_automatic_control, PERM_MOTOR_WRITE
+    );
 }

@@ -278,7 +278,7 @@ void data_logger_tick(unsigned long tick_ms) {
         .avg_pressure = orgasm_control_get_average_pressure(),
         .arousal = orgasm_control_get_arousal(),
         .motor_speed = eom_hal_get_motor_speed(),
-        .sensitivity_threshold = Config.sensitivity_threshold,
+        .sensitivity_threshold = orgasm_control_get_effective_threshold(),
         .detect_state = orgasm_detection_get_state(),
         .detect_mode = orgasm_detection_last_was_rhythmic() ? 'R' : 'S',
         .baseline = orgasm_detection_get_baseline(),
