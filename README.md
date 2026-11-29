@@ -18,9 +18,31 @@ This fork keeps it buildable and self-hosted:
   [tlibmp](https://github.com/Xboarder56/tlibmp).
 * Third-party submodules (u8g2, semver.c, wasm-micro-runtime) still point at their upstreams.
 * CI builds on every push and weekly (to catch a vanished dependency early). Tags `v*`
-  publish a GitHub Release with the app image (`eom3k-firmware-<version>.bin` since 2.1.0-rc.5,
+  publish a GitHub Release and update both update channels (see below) with the app image (`eom3k-firmware-<version>.bin` since 2.1.0-rc.5,
   `firmware.bin` before), `bootloader.bin`, `partitions.bin` and `plugin-api.json`. The app image
   is what USB flashing writes at `0x10000` and what the on-device updater downloads.
+
+### Update channels and test builds
+
+Devices check the address in `remote_update_url` (in `config.json`) for updates:
+
+| Channel | `remote_update_url` | What it offers |
+|---|---|---|
+| Stable (default) | `https://xboarder56.github.io/edge-o-matic-3000` | Releases (`v*` tags) only |
+| Test | `https://xboarder56.github.io/edge-o-matic-3000/test` | Every test build, and each release |
+
+Test builds come from the `Test build` workflow: automatically on every push to a `feature/**`
+branch, or on demand from the Actions tab for any branch. Each is numbered by its workflow run
+and sorts after the release it was built on (`tools/dev_version.py`):
+
+* after `v2.1.0-rc.6`: `2.1.0-rc.6.dev.44`, newer than rc.6 and older than rc.7
+* after `v2.1.0`: `2.1.1-dev.44`, newer than 2.1.0 and older than 2.1.1
+
+So a device on the test channel is offered each new build, and then the next release. Test builds
+are not GitHub Releases; the latest test image is hosted next to the test feed and replaced by the
+next one. A device that has a test build installed will not be offered an older stable release
+when switched back to the stable channel; it moves on at the next release (or flash a release over
+USB).
 
 ### Building
 

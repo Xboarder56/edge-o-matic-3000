@@ -1,0 +1,87 @@
+name: Test build
+
+# Builds a numbered test version and publishes it to the test update channel:
+#   https://<owner>.github.io/<repo>/test
+# Devices get these builds only when their remote_update_url points at that address; the stable
+# channel (the site root) is changed only by releases. See README, "Test builds".
+#
+# Version: 2.1.0-rc.6.dev.<run> after an rc tag, 2.1.1-dev.<run> after a final tag
+# (tools/dev_version.py), so each build is offered to devices on the test channel.
+
+on:
+  push:
+    branches: ["feature/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio
+          key: ${{ runner.os }}-pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          pip install platformio
+
+      - name: Radio settings lock (sdkconfig.defaults, no runtime radio calls)
+        run: python3 tools/radio_lock.py
+
+      - name: Version
+        run: |
+          version=$(python3 tools/dev_version.py "$GITHUB_RUN_NUMBER")
+          echo "EOM_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Test build $version from $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build firmware
+        run: pio run -e eom3k
+
+      - name: Radio settings lock (effective build config)
+        run: python3 tools/radio_lock.py --built eom3k
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-firmware
+          path: |
+            .pio/build/eom3k/firmware.bin
+            .pio/build/eom3k/firmware.elf
+          if-no-files-found: error
+
+      - name: Publish to the test channel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          image="eom3k-firmware-${EOM_VERSION%%+*}.bin"
+          owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          url="https://${owner}.github.io/${REPO}/test/${image}"
+          tools/publish_pages.sh "Test build: ${EOM_VERSION} (${GITHUB_REF_NAME})" \
+            test "$EOM_VERSION" "$url" .pio/build/eom3k/firmware.bin

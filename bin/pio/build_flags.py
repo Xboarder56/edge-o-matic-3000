@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import re
@@ -21,6 +22,15 @@ def sanitize_meta(s):
     s = re.sub(r'\.{2,}', '.', s)
     return s.strip('.')
 
+
+# Test-channel builds (CI) pass their full version, computed by tools/dev_version.py.
+override = os.environ.get("EOM_VERSION", "").strip()
+if override:
+    if not re.match(r'^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$', override):
+        print("Error: EOM_VERSION is not a SemVer version: %s" % override, file=sys.stderr)
+        sys.exit(1)
+    print("-DPROJECT_VER='\"%s\"'" % override)
+    sys.exit(0)
 
 # --long always produces <tag>-<n>-g<sha>, even when sitting on an exact tag (n=0).
 revision = git_cmd(["git", "describe", "--tags", "--long", "--abbrev=8"])

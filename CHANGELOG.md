@@ -16,6 +16,17 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   manual mode. `get_arousal_threshold()` still returns the saved setting.
 - **`get_denial_count()`** (`arousal:read`): the denial counter shown on the edging screen.
 
+### Test builds
+
+- New **test update channel** for trying changes on a device without making a release. Point
+  `remote_update_url` at `https://xboarder56.github.io/edge-o-matic-3000/test` to get every test
+  build. Builds run on each push to a `feature/**` branch or on demand, and are numbered so each one
+  is offered as an update: `2.1.0-rc.6.dev.44` after rc.6, `2.1.1-dev.44` after 2.1.0. The
+  stable channel (the default address) still changes only on releases, and releases also move
+  test-channel devices to the release. See README, "Update channels and test builds".
+- Feed publishing now replaces only its own channel and stops if it cannot read the current site,
+  so publishing one channel never removes the other.
+
 ### Bugs Fixed
 
 - **Settings can no longer crash the device.** A setting with the wrong type in `config.json`, in
