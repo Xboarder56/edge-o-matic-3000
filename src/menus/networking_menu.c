@@ -32,8 +32,8 @@ static void on_bluetooth_state_save(int value, int final, UI_INPUT_ARG_TYPE arg)
 
     if (!value) {
         bluetooth_manager_deinit();
-    } else {
-        bluetooth_manager_init();
+    } else if (!bluetooth_manager_start()) {
+        ui_toast("%s", _("Bluetooth off:\nlow memory."));
     }
 
     on_config_save(value, final, arg);

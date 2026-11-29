@@ -14,6 +14,14 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   memory with Wi-Fi on rose from about 73 KB to about 89 KB (about 54 KB with Bluetooth on, up
   from about 40 KB). The trade-off: heap buffer overruns are no longer caught at the next free
   of that memory.
+- **Online updates work with Bluetooth on.** Check for Updates now pauses Bluetooth for the update
+  (it already requires that no Bluetooth accessory is connected) and starts it again if you leave
+  the menu without updating, so you no longer need to turn Bluetooth off first. Measured before
+  this change with three plugins and Bluetooth on: the update check succeeded, but the download's
+  HTTPS connection ran out of memory.
+- Bluetooth start and stop are now safe to repeat. Switching Bluetooth on in the Networking menu
+  when there is not enough memory now says so instead of risking a halt, and switching it off
+  when it never started (for example skipped at boot for low memory) no longer crashes.
 
 ### Plugin API
 

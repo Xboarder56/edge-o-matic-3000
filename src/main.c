@@ -40,7 +40,7 @@ static const char* TAG = "main";
 // Free internal heap required before starting Bluetooth. Measured on 2.1.0-rc.5 with three
 // plugins: the BLE controller + NimBLE host take about 38 KB, and the rest of the system needs
 // roughly 12 KB left over to keep running (web server sessions, plugin requests).
-#define BT_MIN_FREE_HEAP (50 * 1024)
+#define BT_MIN_FREE_HEAP BLUETOOTH_MIN_FREE_HEAP
 
 static StackType_t main_task_stack[MAIN_TASK_STACK_SIZE / sizeof(StackType_t)];
 static StaticTask_t main_task_tcb;

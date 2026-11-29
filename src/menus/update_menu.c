@@ -15,6 +15,8 @@
 #include <string.h>
 
 static const char* TAG = "update_menu";
+// Bluetooth was stopped for this update session and is started again when the menu closes.
+static bool bt_paused;
 
 static void on_update_progress(um_progress_event_t evt, int current, int total, void* arg) {
     (void)arg;
@@ -94,6 +96,14 @@ static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_ME
         return;
     }
     if (!data_logger_finish_recording()) return;
+
+    // HTTPS needs more memory than is free while Bluetooth runs alongside plugins. No accessory
+    // is connected (checked above), so stop Bluetooth for the update and start it again on close.
+    if (bluetooth_manager_is_running()) {
+        ui_toast_blocking("%s", _("Pausing Bluetooth..."));
+        bluetooth_manager_deinit();
+        bt_paused = !bluetooth_manager_is_running();
+    }
     ui_menu_clear(m);
 
     um_update_status_t online_status = UM_UPDATE_NOT_CHECKED;
@@ -124,6 +134,10 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
 static void on_close(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     if (!update_mode_active()) return;
     update_mode_leave();
+    if (bt_paused) {
+        bt_paused = false;
+        if (!bluetooth_manager_start()) ui_toast("%s", _("Bluetooth off:\nlow memory."));
+    }
     // prepare_update() switched to manual while update mode was active, and update mode pauses
     // plugin event delivery, so plugins never saw that mode change (a plugin tracking a session,
     // or smart-lock ending a game, would act on stale state). Send the current mode now.

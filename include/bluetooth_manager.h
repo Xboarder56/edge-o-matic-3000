@@ -45,8 +45,15 @@ typedef struct peer {
 
 typedef void (*bluetooth_manager_scan_callback_t)(peer_t* peer, void* arg);
 
+// NimBLE asserts (halting the CPU) if it cannot allocate its controller and buffer pools.
+#define BLUETOOTH_MIN_FREE_HEAP (50 * 1024)
+
+// init/deinit do nothing when Bluetooth is already running / already stopped.
 void bluetooth_manager_init(void);
 void bluetooth_manager_deinit(void);
+bool bluetooth_manager_is_running(void);
+// Start Bluetooth only if enough memory is free; returns whether it is running.
+bool bluetooth_manager_start(void);
 bool bluetooth_manager_has_connections(void);
 
 void bluetooth_manager_start_advertising(void);

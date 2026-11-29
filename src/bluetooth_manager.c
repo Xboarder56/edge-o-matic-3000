@@ -2,6 +2,7 @@
 #include "config.h"
 #include "console/console.h"
 #include "drivers/plugin_driver.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_nimble_hci.h"
 #include "freertos/FreeRTOS.h"
@@ -16,6 +17,8 @@ static const char* TAG = "bluetooth_manager";
 static bluetooth_manager_scan_callback_t _scan_callback;
 static void* _scan_arg;
 static SemaphoreHandle_t _ble_connect_sem;
+// Changed only from the main task (boot, Networking menu, Update menu).
+static bool _running;
 // Includes a connection from submission until failure or completion of disconnect cleanup.
 // A peer is counted even when no plugin has claimed it.
 static portMUX_TYPE connection_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -59,9 +62,28 @@ static void blecent_host_task(void* param) {
     nimble_port_freertos_deinit();
 }
 
+bool bluetooth_manager_is_running(void) {
+    return _running;
+}
+
+bool bluetooth_manager_start(void) {
+    if (_running) return true;
+    size_t free_heap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (free_heap < BLUETOOTH_MIN_FREE_HEAP) {
+        ESP_LOGE(
+            TAG, "Not enough heap for Bluetooth (%u < %u)", free_heap,
+            (unsigned)BLUETOOTH_MIN_FREE_HEAP
+        );
+        return false;
+    }
+    bluetooth_manager_init();
+    return _running;
+}
+
 void bluetooth_manager_init(void) {
     esp_err_t err;
 
+    if (_running) return;
     _ble_connect_sem = xSemaphoreCreateBinary();
 
     esp_nimble_hci_and_controller_init();
@@ -86,22 +108,24 @@ void bluetooth_manager_init(void) {
     }
 
     nimble_port_freertos_init(blecent_host_task);
+    _running = true;
 }
 
 void bluetooth_manager_deinit(void) {
-    vSemaphoreDelete(_ble_connect_sem);
+    if (!_running) return;
 
-    int rc;
-
-    rc = nimble_port_stop();
-
-    if (rc == 0) {
-        nimble_port_deinit();
-        esp_nimble_hci_and_controller_deinit();
-    } else {
+    int rc = nimble_port_stop();
+    if (rc != 0) {
+        // Still running: keep the semaphore the connect path waits on.
         ESP_LOGE(TAG, "Nimble port stop failed, rc = %d", rc);
         return;
     }
+
+    nimble_port_deinit();
+    esp_nimble_hci_and_controller_deinit();
+    vSemaphoreDelete(_ble_connect_sem);
+    _ble_connect_sem = NULL;
+    _running = false;
 }
 
 /**
