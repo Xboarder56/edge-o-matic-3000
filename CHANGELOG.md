@@ -27,6 +27,9 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
 - Feed publishing now replaces only its own channel and stops if it cannot read the current site,
   so publishing one channel never removes the other. Concurrent publishes (a release and a test
   build) cannot overwrite each other, and a release can no longer be dropped by a queued test build.
+- Test builds now carry their test version in the image's app descriptor too, so the boot log and
+  the SD-card update list show `2.1.0-rc.6.dev.N` instead of the `git describe` name. A version
+  longer than the descriptor's 31 characters fails the build instead of being cut short.
 - A channel only moves forward: a version that is not newer than the one already offered is not
   published (for example a re-run of an old build, or a tag that finishes after a newer one), so
   devices are never offered an older build.
