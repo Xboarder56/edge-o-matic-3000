@@ -4,6 +4,17 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
 
 ## Unreleased (planned for 2.1.0-rc.7)
 
+### Memory
+
+- **Much more free memory, measured on the device with three plugins (Lovense, smart-lock,
+  sensitivity-per-denial).** The ESP-IDF heap debugging options are now off: light heap
+  poisoning, which added guard bytes to every allocation, and heap tracing, which nothing used.
+  The lowest free memory during boot went from 5.7 KB to 47.7 KB (plugin loading no longer
+  nearly runs out), plugins keep about a quarter less (smart-lock 38.5 KB to 28.7 KB), and free
+  memory with Wi-Fi on rose from about 73 KB to about 89 KB (about 54 KB with Bluetooth on, up
+  from about 40 KB). The trade-off: heap buffer overruns are no longer caught at the next free
+  of that memory.
+
 ### Plugin API
 
 - **`start_automatic_control()`** (`motor:write`): switches the device to automatic edging, for
