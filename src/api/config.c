@@ -76,12 +76,7 @@ static command_err_t cmd_config_set(cJSON* command, cJSON* response, websocket_c
     config_enqueue_save(1);
     ui_redraw_all();
 
-    // Propagate changes to hardware:
-    cJSON* sensor_sensitivity = cJSON_GetObjectItem(command, "sensor_sensitivity");
-    if (sensor_sensitivity != NULL) {
-        eom_hal_set_sensor_sensitivity(sensor_sensitivity->valueint);
-    }
-
+    // json_to_config_merge() validates the values and applies sensor_sensitivity to the hardware.
     return CMD_OK;
 }
 

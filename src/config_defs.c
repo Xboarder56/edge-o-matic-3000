@@ -12,8 +12,11 @@
 #include "util/i18n.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -28,6 +31,100 @@ static StaticSemaphore_t sFileMutexStatic;
 static SemaphoreHandle_t sFileMutex = NULL;
 
 extern CONFIG_DEFS;
+
+bool cfg_json_string(const cJSON* item, const char* name, char* dst, size_t size) {
+    if (!cJSON_IsString(item) || item->valuestring == NULL) {
+        ESP_LOGW(TAG, "Ignoring %s: expected a string", name);
+        return false;
+    }
+    return cfg_set_string(item->valuestring, name, dst, size);
+}
+
+bool cfg_set_string(const char* in, const char* name, char* dst, size_t size) {
+    // Reject rather than truncate: a shortened Wi-Fi key or hostname is silently wrong.
+    if (strlen(in) >= size) {
+        ESP_LOGW(TAG, "Ignoring %s: longer than %u characters", name, (unsigned)(size - 1));
+        return false;
+    }
+    strlcpy(dst, in, size);
+    return true;
+}
+
+void cfg_reset_string_ptr(char** dst, const char* default_ptr) {
+    // Pointer comparison: the default is a literal (or NULL) and is never freed.
+    if (*dst != default_ptr) free(*dst);
+    *dst = (char*)default_ptr;
+}
+
+bool cfg_set_string_ptr(const char* in, const char* name, char** dst, const char* default_ptr) {
+    char* copy = strdup(in);
+    if (copy == NULL) {
+        ESP_LOGW(TAG, "Ignoring %s: out of memory", name);
+        return false;
+    }
+    if (*dst != default_ptr) free(*dst);
+    *dst = copy;
+    return true;
+}
+
+bool cfg_json_string_ptr(const cJSON* item, const char* name, char** dst, const char* default_ptr) {
+    if (cJSON_IsNull(item)) {
+        cfg_reset_string_ptr(dst, default_ptr);
+        return true;
+    }
+    if (!cJSON_IsString(item) || item->valuestring == NULL) {
+        ESP_LOGW(TAG, "Ignoring %s: expected a string", name);
+        return false;
+    }
+    return cfg_set_string_ptr(item->valuestring, name, dst, default_ptr);
+}
+
+bool cfg_json_int(const cJSON* item, const char* name, int* out) {
+    if (!cJSON_IsNumber(item)) {
+        ESP_LOGW(TAG, "Ignoring %s: expected a number", name);
+        return false;
+    }
+    if (item->valuedouble < INT_MIN || item->valuedouble > INT_MAX) {
+        ESP_LOGW(TAG, "Ignoring %s: number out of range", name);
+        return false;
+    }
+    *out = item->valueint;
+    return true;
+}
+
+bool cfg_json_bool(const cJSON* item, const char* name, bool* out) {
+    if (cJSON_IsBool(item)) {
+        *out = cJSON_IsTrue(item);
+        return true;
+    }
+    // Older files and clients may store booleans as 0/1.
+    if (cJSON_IsNumber(item)) {
+        *out = item->valueint != 0;
+        return true;
+    }
+    ESP_LOGW(TAG, "Ignoring %s: expected true or false", name);
+    return false;
+}
+
+bool cfg_reject_range(const char* name, int value) {
+    ESP_LOGW(TAG, "Ignoring %s: %d is out of range", name, value);
+    return false;
+}
+
+bool cfg_parse_int(const char* in, const char* name, int* out) {
+    char* end = NULL;
+    errno = 0;
+    long value = strtol(in, &end, 0);
+    while (end && (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n'))
+        end++;
+    if (end == in || (end && *end != '\0') || errno == ERANGE || value < INT_MIN ||
+        value > INT_MAX) {
+        ESP_LOGW(TAG, "Ignoring %s: \"%s\" is not a number", name, in);
+        return false;
+    }
+    *out = (int)value;
+    return true;
+}
 
 static esp_err_t _store_last_filename(void) {
     esp_err_t err;
@@ -112,12 +209,15 @@ void config_serialize(config_t* cfg, char* buf, size_t buflen) {
 
 // set_config_from_string
 esp_err_t config_deserialize(config_t* cfg, const char* buf) {
-    esp_err_t err = ESP_OK;
     cJSON* root = cJSON_Parse(buf);
-    if (root == NULL) err = ESP_ERR_INVALID_ARG;
+    // Unparseable or not a JSON object: leave cfg alone; the caller falls back to defaults.
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
     json_to_config(root, cfg);
     cJSON_Delete(root);
-    return err;
+    return ESP_OK;
 }
 
 // get_config_to_json
@@ -128,7 +228,62 @@ void config_to_json(cJSON* root, config_t* cfg) {
     cJSON_AddNumberToObject(root, "$version", cfg->_version);
 }
 
+// Keep a numeric setting inside the range the firmware can use, logging any correction.
+static void _clamp(int* value, int min, int max, const char* name) {
+    int clamped = *value < min ? min : (*value > max ? max : *value);
+    if (clamped != *value) {
+        ESP_LOGW(TAG, "%s %d out of range (%d-%d), using %d", name, *value, min, max, clamped);
+        *value = clamped;
+    }
+}
+
+#define CLAMP(field, min, max) _clamp(&cfg->field, min, max, #field)
+
+static void _validate_ranges(config_t* cfg) {
+    // Matches orgasm_control_set_arousal_threshold(); arousal is a 16-bit value.
+    CLAMP(sensitivity_threshold, 10, 65535);
+    // 0 stops the control loop entirely; above the 100 Hz system tick it cannot run faster.
+    CLAMP(update_frequency_hz, 1, 100);
+    CLAMP(arousal_decay_rate, 0, 100);
+    CLAMP(cooldown_delay_ms, 0, INT_MAX);
+    CLAMP(cooldown_random_ms, 0, INT_MAX);
+    CLAMP(arousal_holdoff_ms, 0, INT_MAX);
+    CLAMP(motor_ramp_time_s, 0, INT_MAX);
+    CLAMP(screen_dim_seconds, 0, INT_MAX);
+    CLAMP(screen_timeout_seconds, 0, INT_MAX);
+    CLAMP(websocket_port, 0, 65535);
+
+    // pressure_smoothing is a sample count; 0 would leave the running average unallocated.
+    if (cfg->pressure_smoothing < 1) {
+        ESP_LOGW(TAG, "pressure_smoothing 0 out of range, using 1");
+        cfg->pressure_smoothing = 1;
+    }
+    if (cfg->motor_min_speed > cfg->motor_max_speed) {
+        ESP_LOGW(TAG, "motor_min_speed above motor_max_speed, using %d", cfg->motor_max_speed);
+        cfg->motor_min_speed = cfg->motor_max_speed;
+    }
+
+    CLAMP(od_mode, OD_MODE_AUTO, OD_MODE_SUSTAINED);
+    CLAMP(vibration_mode, GlobalSync, Pattern);
+    CLAMP(denial_count_mode, DENIAL_COUNT_DECIMAL, DENIAL_COUNT_HEX);
+    CLAMP(od_sustained_threshold, 0, INT_MAX);
+    CLAMP(od_sustained_fallback_ms, 0, INT_MAX);
+    CLAMP(od_sustained_dropout_ms, 0, INT_MAX);
+    CLAMP(od_peak_min_amplitude, 0, INT_MAX);
+    // Detection keeps the last 8 peaks.
+    CLAMP(od_rhythmic_min_peaks, 1, 8);
+    CLAMP(od_rhythmic_interval_min_ms, 0, INT_MAX);
+    CLAMP(od_rhythmic_interval_max_ms, cfg->od_rhythmic_interval_min_ms, INT_MAX);
+    CLAMP(od_rhythmic_interval_variance_ms, 0, INT_MAX);
+    CLAMP(od_rhythmic_timeout_ms, 0, INT_MAX);
+    CLAMP(od_arousal_gate_percent, 0, 100);
+    CLAMP(od_recovery_ms, 0, INT_MAX);
+    CLAMP(od_clench_arousal_boost_amount, 0, INT_MAX);
+}
+
 static void _validate_config(config_t* cfg) {
+    _validate_ranges(cfg);
+
     // Bluetooth and WiFi cannot operate at the same time.
     if (cfg->wifi_on && cfg->bt_on && !cfg->force_bt_coex) {
         ESP_LOGW(TAG, "Not enough memory for WiFi and Bluetooth, disabling BT.");
@@ -178,7 +333,9 @@ void json_to_config(cJSON* root, config_t* cfg) {
 
 // merge_config_from_json
 void json_to_config_merge(cJSON* root, config_t* cfg) {
-    _migrate_config(root);
+    // A merge applies a partial update (WebSocket configSet), not a config file, so file
+    // migrations do not apply. Running them here queued a save and showed "Your config file has
+    // updated" on every configSet.
     _config_defs(CFG_MERGE, root, cfg, NULL, NULL, NULL, 0, NULL);
     _validate_config(cfg);
 }

@@ -18,6 +18,22 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
 
 ### Bugs Fixed
 
+- **Settings can no longer crash the device.** A setting with the wrong type in `config.json`, in
+  the WebSocket `configSet` command, from the console or from a plugin is now ignored with a
+  warning in the log instead of crashing the device. A non-text value for a text setting such as
+  `{"hostname": 5}` crashed it, and in `config.json` that meant a crash at every boot. Text that
+  is too long for its setting is now rejected rather than stored without an end marker, so a
+  Wi-Fi key or hostname is never silently cut short or corrupted. A number that does not fit its
+  setting (such as a motor speed of 300) is rejected rather than wrapping around.
+- Settings are kept within usable ranges: `sensitivity_threshold` 10 or more,
+  `update_frequency_hz` 1-100 (0 stopped edging entirely), `pressure_smoothing` at least 1,
+  minimum motor speed no higher than the maximum, the rhythmic interval maximum no lower than
+  its minimum, percentages 0-100, times not negative, and modes limited to their defined values.
+- A `config.json` that is not valid JSON now falls back to the defaults directly, without first
+  running the config file updates on nothing.
+- WebSocket `configSet` no longer shows "Your config file has updated to work with this
+  version" and saves twice on every change. It also no longer sends an invalid
+  `sensor_sensitivity` straight to the sensor; the checked value is applied instead.
 - Switching from plugin control to automatic mode (for example with the WebSocket `setMode`
   command) now restarts the vibration mode from its start speed. Before, edging resumed with the
   cooldown or ramp state left over from before the plugin took control.
