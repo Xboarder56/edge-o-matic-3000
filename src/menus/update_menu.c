@@ -2,6 +2,7 @@
 #include "bluetooth_manager.h"
 #include "data_logger.h"
 #include "orgasm_control.h"
+#include "system/event_manager.h"
 #include "update_mode.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -121,7 +122,12 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
 }
 
 static void on_close(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
+    if (!update_mode_active()) return;
     update_mode_leave();
+    // prepare_update() switched to manual while update mode was active, and update mode pauses
+    // plugin event delivery, so plugins never saw that mode change (a plugin tracking a session,
+    // or smart-lock ending a game, would act on stale state). Send the current mode now.
+    event_manager_dispatch(EVT_MODE_SET, NULL, orgasm_control_get_output_mode());
 }
 
 DYNAMIC_MENU_BASE(UPDATE_MENU, "Update", on_open, .on_close = on_close);

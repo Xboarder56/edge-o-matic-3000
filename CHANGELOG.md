@@ -68,6 +68,10 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   readings (`pavg`), recordings (`avg_pressure`), the plugin `get_pressure_average()` and the
   pressure icon. Its sum no longer overflows with large `pressure_smoothing` values. Changing
   `pressure_smoothing` still takes effect after a restart.
+- Plugins now hear the switch to manual made by Update > Check for Updates. The menu switches to
+  manual while plugin events are paused for the update, so plugins missed it; closing the menu
+  now sends the current mode again. Without this, smart-lock did not end a game (and unlock) and
+  a plugin tracking a session kept stale state.
 - Switching from plugin control to automatic mode (for example with the WebSocket `setMode`
   command) now restarts the vibration mode from its start speed. Before, edging resumed with the
   cooldown or ramp state left over from before the plugin took control.
