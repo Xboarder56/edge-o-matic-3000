@@ -38,7 +38,10 @@ and sorts after the release it was built on (`tools/dev_version.py`):
 * after `v2.1.0-rc.6`: `2.1.0-rc.6.dev.44`, newer than rc.6 and older than rc.7
 * after `v2.1.0`: `2.1.1-dev.44`, newer than 2.1.0 and older than 2.1.1
 
-So a device on the test channel is offered each new build, and then the next release. Test builds
+So a device on the test channel is offered each new build, and then the next release. A channel
+only moves forward: publishing a version that is not newer than the one already offered (a re-run
+of an old build, a branch behind the newest tag) is refused, so devices are never offered an older
+build. A deliberate rollback needs `FEED_FORCE=1`. Test builds
 are not GitHub Releases; the latest test image is hosted next to the test feed and replaced by the
 next one. A device that has a test build installed will not be offered an older stable release
 when switched back to the stable channel; it moves on at the next release (or flash a release over

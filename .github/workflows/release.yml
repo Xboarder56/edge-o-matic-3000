@@ -70,9 +70,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency:
-      group: gh-pages
-      cancel-in-progress: false
+    # No shared concurrency group: in GitHub Actions a newer pending job in a group cancels an older
+    # pending one, so a test build queued behind this job could silently drop the release feed.
+    # publish_pages.sh serializes concurrent publishes itself (compare-and-swap push with retry) and
+    # fails the job if the feed could not be updated.
 
     steps:
       - name: Checkout (feed scripts)
@@ -87,5 +88,15 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           image="eom3k-firmware-${version}.bin"   # must match the asset name in the release job
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${image}"
-          tools/publish_pages.sh "Update stable feed: ${GITHUB_REF_NAME}" stable "$version" "$url"
-          tools/publish_pages.sh "Update test feed: ${GITHUB_REF_NAME}" test "$version" "$url"
+          # Exit 3: that channel already offers this or a newer version (for example a test build
+          # made after this tag, or a newer tag that finished first), so it is left as it is.
+          for channel in stable test; do
+            status=0
+            tools/publish_pages.sh "Update ${channel} feed: ${GITHUB_REF_NAME}" \
+              "$channel" "$version" "$url" || status=$?
+            if [ "$status" -eq 3 ]; then
+              echo "::notice::${channel} feed already offers a newer version; left unchanged."
+            elif [ "$status" -ne 0 ]; then
+              exit "$status"
+            fi
+          done

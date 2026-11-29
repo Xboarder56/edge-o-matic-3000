@@ -25,7 +25,11 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   stable channel (the default address) still changes only on releases, and releases also move
   test-channel devices to the release. See README, "Update channels and test builds".
 - Feed publishing now replaces only its own channel and stops if it cannot read the current site,
-  so publishing one channel never removes the other.
+  so publishing one channel never removes the other. Concurrent publishes (a release and a test
+  build) cannot overwrite each other, and a release can no longer be dropped by a queued test build.
+- A channel only moves forward: a version that is not newer than the one already offered is not
+  published (for example a re-run of an old build, or a tag that finishes after a newer one), so
+  devices are never offered an older build.
 
 ### Bugs Fixed
 

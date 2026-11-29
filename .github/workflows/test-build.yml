@@ -13,8 +13,10 @@ on:
     branches: ["feature/**"]
   workflow_dispatch:
 
+# A newer test build replaces a still-queued older one (fine: only the newest matters). Releases do
+# not share this group, so they are never cancelled by it; publish_pages.sh serializes the push.
 concurrency:
-  group: gh-pages
+  group: test-build
   cancel-in-progress: false
 
 jobs:
@@ -83,5 +85,12 @@ jobs:
           image="eom3k-firmware-${EOM_VERSION%%+*}.bin"
           owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
           url="https://${owner}.github.io/${REPO}/test/${image}"
+          status=0
           tools/publish_pages.sh "Test build: ${EOM_VERSION} (${GITHUB_REF_NAME})" \
-            test "$EOM_VERSION" "$url" .pio/build/eom3k/firmware.bin
+            test "$EOM_VERSION" "$url" .pio/build/eom3k/firmware.bin || status=$?
+          if [ "$status" -eq 3 ]; then
+            # A re-run of an older build, or a branch behind the newest tag: devices are never
+            # offered an older build. Push a new commit or merge the latest tag to publish.
+            echo "::error::The test channel already offers a newer version than ${EOM_VERSION}; not published."
+          fi
+          exit "$status"
