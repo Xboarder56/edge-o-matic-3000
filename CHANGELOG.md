@@ -30,6 +30,10 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
 - Test builds now carry their test version in the image's app descriptor too, so the boot log and
   the SD-card update list show `2.1.0-rc.6.dev.N` instead of the `git describe` name. A version
   longer than the descriptor's 31 characters fails the build instead of being cut short.
+- Local incremental builds keep the app descriptor version current: when the version changes
+  (`EOM_VERSION` set or cleared, a new commit), the build now reconfigures CMake automatically
+  (`bin/pio/app_version_stamp.py`). Before, the descriptor could keep an earlier version until a
+  clean build. Builds where the version is unchanged are not slowed down.
 - A channel only moves forward: a version that is not newer than the one already offered is not
   published (for example a re-run of an old build, or a tag that finishes after a newer one), so
   devices are never offered an older build.
