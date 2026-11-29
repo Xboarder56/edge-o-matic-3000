@@ -1,0 +1,15 @@
+# Overlay on sdkconfig.defaults for the eom3k-debug build only (see platformio.ini).
+#
+# Release and test builds turn heap debugging off for memory: light poisoning adds about 12
+# bytes to every allocation. Use this build when chasing a suspected heap corruption or leak:
+# - Light poisoning: a buffer overrun aborts with "CORRUPT HEAP: Bad tail at 0x..." when that
+#   memory is freed, pointing at the damaged block.
+# - Standalone heap tracing: lets code record allocations with heap_trace_init_standalone() /
+#   heap_trace_start() / heap_trace_dump() to find leaks.
+# The generated sdkconfig.eom3k-debug keeps its values; delete it after editing this file.
+CONFIG_HEAP_POISONING_LIGHT=y
+# CONFIG_HEAP_POISONING_DISABLED is not set
+# CONFIG_HEAP_TRACING_OFF is not set
+CONFIG_HEAP_TRACING_STANDALONE=y
+CONFIG_HEAP_TRACING=y
+CONFIG_HEAP_TRACING_STACK_DEPTH=2

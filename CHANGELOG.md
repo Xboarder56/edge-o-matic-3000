@@ -18,7 +18,13 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   (it already requires that no Bluetooth accessory is connected) and starts it again if you leave
   the menu without updating, so you no longer need to turn Bluetooth off first. Measured before
   this change with three plugins and Bluetooth on: the update check succeeded, but the download's
-  HTTPS connection ran out of memory.
+  HTTPS connection ran out of memory. Verified on the device: with Bluetooth on, Check for Updates
+  downloaded and installed dev.7, the device restarted with Bluetooth back on, and the update was
+  confirmed after 30 seconds.
+- The `eom3k-debug` build turns heap debugging back on through a small overlay, `sdkconfig.debug`
+  (light heap poisoning and heap tracing). Use it when chasing a heap corruption or leak: a buffer
+  overrun then stops the device with `CORRUPT HEAP: Bad tail at 0x...` when that memory is freed.
+  Release and test builds are unchanged.
 - Bluetooth start and stop are now safe to repeat. Switching Bluetooth on in the Networking menu
   when there is not enough memory now says so instead of risking a halt, and switching it off
   when it never started (for example skipped at boot for low memory) no longer crashes.
