@@ -43,6 +43,10 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
     if (rc == BLE_HS_EDONE) {
         free(peer); // No GAP events — we must free
         ui_toast("%s", _("Already connected."));
+    } else if (rc == BLUETOOTH_CONNECT_NO_RESULT) {
+        // NimBLE never reported the outcome and may still reference peer: leave it allocated.
+        ESP_LOGE(TAG, "Failed to connect: no result from the Bluetooth stack");
+        ui_toast("%s", _("Failed to connect."));
     } else if (rc != 0) {
         ESP_LOGE(TAG, "Failed to connect: %d", rc);
         free(peer); // Connect failed, no GAP events — we must free

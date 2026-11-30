@@ -93,6 +93,15 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
   readings (`pavg`), recordings (`avg_pressure`), the plugin `get_pressure_average()` and the
   pressure icon. Its sum no longer overflows with large `pressure_smoothing` values. Changing
   `pressure_smoothing` still takes effect after a restart.
+- **Two Bluetooth accessories can stay connected.** Pairing a second accessory used to disconnect
+  the first: a newly scanned device started with connection handle 0, and the pre-connect
+  "disconnect" then hit handle 0, the first accessory's connection. That disconnect also used a
+  reason the Bluetooth controller does not accept (0x16), which made pairing fail with error 530.
+  Scanned devices are now marked as not connected, are never disconnected before connecting, and
+  disconnects use a valid reason.
+- A failed Bluetooth connection no longer freezes the device. The pairing screen waited forever
+  for a connection that failed; it now gets the failure (shown as "Failed to connect: <code>")
+  and the device keeps running.
 - Plugins now hear the switch to manual made by Update > Check for Updates. The menu switches to
   manual while plugin events are paused for the update, so plugins missed it; closing the menu
   now sends the current mode again. Without this, smart-lock did not end a game (and unlock) and

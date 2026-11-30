@@ -19,6 +19,9 @@ static void* _scan_arg;
 static SemaphoreHandle_t _ble_connect_sem;
 // Changed only from the main task (boot, Networking menu, Update menu).
 static bool _running;
+// Outcome of the current connection attempt, written by the GAP event handler (NimBLE host task)
+// just before it signals _ble_connect_sem.
+static volatile int _connect_status;
 // Includes a connection from submission until failure or completion of disconnect cleanup.
 // A peer is counted even when no plugin has claimed it.
 static portMUX_TYPE connection_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -156,11 +159,20 @@ int bluetooth_manager_connect(peer_t* peer) {
     uint8_t own_addr_type;
     int rc;
 
+    if (!_running) return BLE_HS_ENOTSYNCED;
+
     rc = bluetooth_manager_stop_scan();
     if (rc != 0) return rc;
 
+    // Only a peer that already has a connection needs disconnecting first. Peers from a scan
+    // are BLE_HS_CONN_HANDLE_NONE; disconnecting "handle 0" used to drop the first connected
+    // accessory when pairing a second one.
     rc = bluetooth_manager_disconnect(peer);
     if (rc != 0) return rc;
+
+    // Drop a stale signal so only this attempt's outcome is read below.
+    xSemaphoreTake(_ble_connect_sem, 0);
+    _connect_status = BLE_HS_EUNKNOWN;
 
     rc = ble_hs_id_infer_auto(0, &own_addr_type);
     if (rc != 0) {
@@ -185,21 +197,30 @@ int bluetooth_manager_connect(peer_t* peer) {
         return rc;
     }
 
-    // wait for connect to complete:
-    if (!xSemaphoreTake(_ble_connect_sem, portMAX_DELAY)) {
-        return BLE_HS_ETIMEOUT;
+    // Wait for the outcome. NimBLE reports success or failure (including its own 30 s timeout)
+    // through the GAP event handler; the extra margin only guards against a lost event, which
+    // used to block the main task forever.
+    if (xSemaphoreTake(_ble_connect_sem, pdMS_TO_TICKS(35000)) != pdTRUE) {
+        ESP_LOGE(TAG, "No connection result after 35 s; cancelling");
+        ble_gap_conn_cancel();
+        if (xSemaphoreTake(_ble_connect_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
+            return BLUETOOTH_CONNECT_NO_RESULT;
+        }
     }
 
-    return rc;
+    return _connect_status;
 }
 
 int bluetooth_manager_disconnect(peer_t* peer) {
     int rc;
 
+    if (peer->conn_handle == BLE_HS_CONN_HANDLE_NONE) return 0; // never connected
+
     ESP_LOGI(TAG, "Disconnecting from Peer: %d", peer->conn_handle);
 
-    // HCI error codes aren't documented, but this is "Connection Terminated by Local Host"
-    rc = ble_gap_terminate(peer->conn_handle, 0x16);
+    // A host may only request a disconnect with reason 0x05, 0x13-0x15, 0x1A, 0x29 or 0x3B; the
+    // controller rejects others (0x16 gave "Invalid HCI Command Parameters", error 530).
+    rc = ble_gap_terminate(peer->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     if (rc == BLE_HS_ENOTCONN) rc = 0;
 
     return rc;
@@ -303,6 +324,7 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
             if (_scan_callback != NULL) {
 
                 peer_t peer = { 0 };
+                peer.conn_handle = BLE_HS_CONN_HANDLE_NONE; // not connected yet
 
                 memcpy(&peer.addr, &event->disc.addr, sizeof(ble_addr_t));
                 size_t copy_len = fields.name_len < sizeof(peer.name) - 1 ? fields.name_len
@@ -331,6 +353,8 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
             /* Connection attempt failed; resume scanning. */
             ESP_LOGI(TAG, "ERROR: Connection failed; status=%d", event->connect.status);
             // blecent_scan();
+            _connect_status = event->connect.status;
+            xSemaphoreGive(_ble_connect_sem);
         } else {
             /* Connection successfully established. */
             ESP_LOGI(TAG, "Connection established ");
@@ -341,6 +365,8 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
             peer_t* peer = (peer_t*)arg;
             if (peer == NULL) {
                 ESP_LOGE(TAG, "NULL Peer in BLE Event.");
+                _connect_status = BLE_HS_EUNKNOWN;
+                xSemaphoreGive(_ble_connect_sem);
                 return 0;
             }
 
@@ -354,6 +380,7 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
                 return 0;
             }
 
+            _connect_status = 0;
             xSemaphoreGive(_ble_connect_sem);
         }
 

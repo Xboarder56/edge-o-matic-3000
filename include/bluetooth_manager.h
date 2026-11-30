@@ -54,6 +54,11 @@ void bluetooth_manager_deinit(void);
 bool bluetooth_manager_is_running(void);
 // Start Bluetooth only if enough memory is free; returns whether it is running.
 bool bluetooth_manager_start(void);
+
+// bluetooth_manager_connect() returns this only if NimBLE never reported the outcome of the
+// attempt (not expected: it reports a timeout after 30 s). The caller must then NOT free the
+// peer, because NimBLE may still reference it as the GAP callback argument.
+#define BLUETOOTH_CONNECT_NO_RESULT (-1)
 bool bluetooth_manager_has_connections(void);
 
 void bluetooth_manager_start_advertising(void);
