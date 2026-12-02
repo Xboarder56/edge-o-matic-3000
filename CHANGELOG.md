@@ -2,7 +2,49 @@
 
 Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the git log.
 
-## Unreleased (planned for 2.1.0-rc.7)
+## 2.1.0 (2026-12-02): first stable release of this fork
+
+**Community firmware, not an official Maus-Tec release.** This is the Xboarder56 fork of the
+Edge-o-Matic 3000 firmware, based on Maus-Tec's 2.1.0-rc.1. Please report problems on this
+repository, not to Maus-Tec support. It uses the same version numbers as Maus-Tec's firmware, so
+going back to official firmware is a manual reflash.
+
+This release includes everything from 2.1.0-rc.2 to rc.6 (sections below) and the changes in this
+section. In short, since 2.1.0-rc.1:
+
+- **Stability:** the HTTP/WebSocket server no longer locks up (rc.2), boot no longer freezes
+  (rc.5), bad settings can no longer crash the device, and a failed Bluetooth connection no longer
+  freezes it.
+- **Updates:** a bad update rolls back on its own, SD installs handle errors and allow a retry,
+  the motor and accessories stay stopped during an update (rc.6), and online updates work with
+  Bluetooth on. A separate test update channel carries numbered test builds.
+- **Memory:** much more free memory (lowest during boot 5.7 KB to 47.7 KB with three plugins).
+- **Bluetooth:** two accessories can stay connected; pairing a second one no longer drops the first.
+- **Plugins:** HTTP(S), Bluetooth GATT and byte/crypto helpers (rc.4); a session-only threshold
+  offset, starting automatic mode and the denial count (this release).
+- **WebSocket API:** state snapshot, denial reset, button lock, plugin triggers, connected devices
+  and more events (rc.3, rc.5).
+- **Recordings:** correct CSV columns, saves every 15 seconds, and a column marking edges, denials,
+  orgasms and mode changes; average pressure works again.
+
+**Verified on hardware (EOM3K):** online updates (rc.5 to rc.6, and test builds with Bluetooth on
+and three plugins), confirmation of a new image after 30 seconds, the memory figures above,
+invalid settings sent over WebSocket being ignored without a crash, average pressure, and plugin
+loading. **Not yet verified on hardware:** two Bluetooth accessories at once, rollback after a reset
+in the first 30 seconds, an SD install failure and retry, the motor stop in the Update menu, and
+the recording event markers.
+
+**Known issues:**
+- A Bluetooth accessory disconnecting can, rarely, crash the device (its driver is freed while
+  still in use).
+- While controls are locked (including a lock set over WebSocket), the buttons, stop included, are
+  ignored; hold BACK+OK for 5 seconds to unlock.
+- The firmware download does not check the server's host name.
+- Wi-Fi stops reconnecting after 5 failed attempts until the device restarts.
+- The control loop runs at about 33 Hz while decay, ramp and baseline constants assume 50 Hz.
+
+Changes since 2.1.0-rc.6:
+
 
 ### Memory
 
@@ -65,6 +107,8 @@ Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the
 
 ### Changes
 
+- The serial log no longer shows the Wi-Fi password. WebSocket messages that carry settings
+  (`configList` replies, `configSet` commands with `wifi_key`) are logged by size only.
 - The Update menu item is called **Check for Updates** again (rc.6 named it "Stop & check
   updates"). Selecting it still stops the motor and wired accessories and saves an active
   recording before checking, as in rc.6.

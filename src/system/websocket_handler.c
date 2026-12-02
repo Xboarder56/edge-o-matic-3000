@@ -15,6 +15,12 @@
 
 static const char* TAG = "websocket_handler";
 
+// Settings payloads (configList responses, configSet commands) can carry the Wi-Fi password;
+// keep it out of the serial log.
+static bool _contains_secret(const char* payload) {
+    return payload != NULL && strstr(payload, "\"wifi_key\"") != NULL;
+}
+
 static list_t _cmd_list = LIST_DEFAULT();
 
 // Connected clients. Only ever touched on the httpd task (open/close callbacks, request
@@ -464,7 +470,11 @@ esp_err_t websocket_handler(httpd_req_t* req) {
     } else if (ws_pkt.type == HTTPD_WS_TYPE_PONG) {
         ESP_LOGI(TAG, "Received PONG message");
     } else if (ws_pkt.type == HTTPD_WS_TYPE_TEXT) {
-        ESP_LOGI(TAG, "data: %s", ws_pkt.payload);
+        if (_contains_secret((const char*)ws_pkt.payload)) {
+            ESP_LOGI(TAG, "data: (%u bytes, not logged: contains wifi_key)", (unsigned)ws_pkt.len);
+        } else {
+            ESP_LOGI(TAG, "data: %s", ws_pkt.payload);
+        }
         httpd_ws_frame_t resp_pkt;
         memset(&resp_pkt, 0, sizeof(httpd_ws_frame_t));
         resp_pkt.type = HTTPD_WS_TYPE_TEXT;
@@ -487,7 +497,14 @@ esp_err_t websocket_handler(httpd_req_t* req) {
             resp_pkt.payload = (uint8_t*)cJSON_PrintUnformatted(response);
             resp_pkt.len = strlen((char*)resp_pkt.payload);
 
-            ESP_LOGI(TAG, "Transmitting response: %s", resp_pkt.payload);
+            if (_contains_secret((const char*)resp_pkt.payload)) {
+                ESP_LOGI(
+                    TAG, "Transmitting response: (%u bytes, not logged: contains wifi_key)",
+                    (unsigned)resp_pkt.len
+                );
+            } else {
+                ESP_LOGI(TAG, "Transmitting response: %s", resp_pkt.payload);
+            }
             ret = httpd_ws_send_frame(req, &resp_pkt);
         }
 
