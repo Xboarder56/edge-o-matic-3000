@@ -31,6 +31,14 @@ static void on_bluetooth_state_save(int value, int final, UI_INPUT_ARG_TYPE arg)
     if (!final) return;
 
     if (!value) {
+        // A plugin's disconnect handler would run after the stack is gone, and some drivers run
+        // patterns on their own; same rule as the Update menu.
+        if (bluetooth_manager_has_connections()) {
+            Config.bt_on = true;
+            ui_toast("%s", _("Stop and disconnect Bluetooth accessories first."));
+            ui_reenter_menu();
+            return;
+        }
         bluetooth_manager_deinit();
     } else if (!bluetooth_manager_start()) {
         ui_toast("%s", _("Bluetooth off:\nlow memory."));

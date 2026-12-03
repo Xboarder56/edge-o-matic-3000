@@ -22,7 +22,7 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
     // Transfer peer ownership from the menu item to the BLE connection.
     // The peer_t must outlive the menu: NimBLE stores it as the GAP callback
     // arg, and the driver instance references it via ble_conn_ctx_t.
-    // It will be freed by the GAP disconnect handler.
+    // It is freed on the plugin task once the connection has ended (or below if it never starts).
     ((ui_menu_item_t*)item)->freer = NULL;
 
     int rc;
@@ -38,21 +38,28 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
         ESP_LOGW(TAG, "HTTPS request still running; connecting anyway");
     }
 
+    // The link can drop as soon as it is up; keep the plugin task from freeing peer until the
+    // claim is done. Ended on every path below before peer is freed or let go.
+    plugin_driver_claim_begin(peer);
     rc = bluetooth_manager_connect(peer);
 
     if (rc == BLE_HS_EDONE) {
+        plugin_driver_claim_end();
         free(peer); // No GAP events — we must free
         ui_toast("%s", _("Already connected."));
     } else if (rc == BLUETOOTH_CONNECT_NO_RESULT) {
         // NimBLE never reported the outcome and may still reference peer: leave it allocated.
+        plugin_driver_claim_end();
         ESP_LOGE(TAG, "Failed to connect: no result from the Bluetooth stack");
         ui_toast("%s", _("Failed to connect."));
     } else if (rc != 0) {
+        plugin_driver_claim_end();
         ESP_LOGE(TAG, "Failed to connect: %d", rc);
         free(peer); // Connect failed, no GAP events — we must free
         ui_toast(_("Failed to connect: %d"), rc);
     } else {
         bool claimed = plugin_driver_try_claim(peer);
+        plugin_driver_claim_end(); // peer may be freed from here on
         action_http_hold_tls(false);
 
         if (!claimed) {

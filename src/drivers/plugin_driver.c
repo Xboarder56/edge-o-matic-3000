@@ -31,11 +31,12 @@ static SemaphoreHandle_t _devices_lock = NULL;
 // Connection lifetime. The NimBLE host task only marks a disconnected peer and queues it here;
 // the plugin task fires the plugin's "disconnect" handler and frees the driver instance, the BLE
 // context and the peer (plugin_driver_tick -> release_disconnected). Instances are destroyed
-// only there, under the mt-actions instance list lock, so a walk or dispatch on any other task
-// either finishes before the instance goes or never sees it.
+// only there; mta_driver_instance_destroy first waits until no other task is using the instance
+// (a walk, a dispatch or a running handler pins it), so nothing is freed under another task.
 static portMUX_TYPE _release_lock = portMUX_INITIALIZER_UNLOCKED;
 static peer_t* _released = NULL; // linked through peer->next_released
-static peer_t* _claiming = NULL; // peer inside plugin_driver_try_claim (main task); kept until done
+// Peer being connected and claimed on the main task (claim_begin .. claim_end); kept until done.
+static peer_t* _claiming = NULL;
 
 static void _device_bound(const peer_t* peer, const char* plugin) {
     if (_devices_lock == NULL || xSemaphoreTake(_devices_lock, pdMS_TO_TICKS(100)) != pdTRUE) return;
@@ -94,9 +95,15 @@ static int on_tx_complete(
     return 0;
 }
 
-// The connection has ended; the plugin task has not released it yet. Start no GATT operation.
+// The connection has ended (the plugin task has not released it yet) or Bluetooth is stopped:
+// call nothing in NimBLE for it.
 static bool ctx_detached(const ble_conn_ctx_t* ctx) {
-    return ctx->peer == NULL || ctx->peer->conn_handle == BLE_HS_CONN_HANDLE_NONE;
+    return ctx->peer == NULL || ctx->peer->conn_handle == BLE_HS_CONN_HANDLE_NONE ||
+           !bluetooth_manager_is_running();
+}
+
+bool plugin_driver_ctx_connected(const ble_conn_ctx_t* ctx) {
+    return ctx != NULL && !ctx_detached(ctx);
 }
 
 static void ctx_flush_tx(ble_conn_ctx_t* ctx) {
@@ -424,21 +431,39 @@ static bool try_claim(peer_t* peer) {
     return false;
 }
 
-bool plugin_driver_try_claim(peer_t* peer) {
-    // If the link drops meanwhile, the plugin task leaves this peer queued until we are done.
+void plugin_driver_claim_begin(peer_t* peer) {
     portENTER_CRITICAL(&_release_lock);
     _claiming = peer;
     portEXIT_CRITICAL(&_release_lock);
+}
 
+void plugin_driver_claim_end(void) {
+    // A peer queued meanwhile is released on the next tick.
+    portENTER_CRITICAL(&_release_lock);
+    _claiming = NULL;
+    portEXIT_CRITICAL(&_release_lock);
+}
+
+// Main task, inside claim_begin .. claim_end: the plugin task does not free peer meanwhile.
+bool plugin_driver_try_claim(peer_t* peer) {
     bool claimed = try_claim(peer);
 
     // No driver: drop the link (a no-op if it has already gone). The plugin task then frees peer.
     if (!claimed) bluetooth_manager_disconnect(peer);
-
-    portENTER_CRITICAL(&_release_lock);
-    _claiming = NULL;
-    portEXIT_CRITICAL(&_release_lock);
     return claimed;
+}
+
+// _release_lock held. Marks the peer disconnected (no further TX or GATT procedure starts for
+// it) and queues it for the plugin task, once.
+static void queue_released_locked(peer_t* peer) {
+    peer->conn_handle = BLE_HS_CONN_HANDLE_NONE;
+
+    for (peer_t* it = _released; it != NULL; it = it->next_released) {
+        if (it == peer) return;
+    }
+
+    peer->next_released = _released;
+    _released = peer;
 }
 
 // NimBLE host task.
@@ -446,10 +471,32 @@ void plugin_driver_peer_disconnected(peer_t* peer) {
     if (peer == NULL) return;
 
     portENTER_CRITICAL(&_release_lock);
-    peer->conn_handle = BLE_HS_CONN_HANDLE_NONE; // stops TX and GATT procedures for it
-    peer->next_released = _released;
-    _released = peer;
+    queue_released_locked(peer);
     portEXIT_CRITICAL(&_release_lock);
+}
+
+static void stopped_cb(mta_driver_instance_t* instance, void* arg) {
+    (void)arg;
+    ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
+    if (ctx == NULL) return;
+
+    // Pinned by the walk, so ctx and its peer are not freed meanwhile. A peer whose DISCONNECT
+    // was delivered is already marked and queued; leave it.
+    portENTER_CRITICAL(&_release_lock);
+    peer_t* peer = ctx->peer;
+    if (peer != NULL && peer->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        queue_released_locked(peer);
+    } else {
+        peer = NULL;
+    }
+    portEXIT_CRITICAL(&_release_lock);
+
+    if (peer != NULL) ESP_LOGW(TAG, "'%s' got no disconnect from the stack; releasing", peer->name);
+}
+
+// Main task, after nimble_port_stop().
+void plugin_driver_bluetooth_stopped(void) {
+    mta_driver_instance_foreach(stopped_cb, NULL);
 }
 
 static peer_t* take_released(void) {
@@ -478,8 +525,8 @@ static void release_disconnected(void) {
 
         if (instance != NULL) {
             ESP_LOGI(TAG, "Releasing connection for '%s'", peer->name);
-            // Under the instance list lock: removes it, fires "disconnect", closes the BLE
-            // context (ble_io_close), frees the scope and the instance.
+            // Unlinks it, waits until no other task is using it, fires "disconnect", closes the
+            // BLE context (ble_io_close), frees the scope and the instance.
             mta_driver_instance_destroy(instance);
             _device_released(peer);
         }
@@ -497,8 +544,8 @@ static void disconnect_cb(mta_driver_instance_t* instance, void* arg) {
     ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
     if (f->peer == NULL || ctx == NULL || ctx->peer != f->peer) return;
 
-    // Still bound, so not freed: that happens only after its instance is gone, and the list lock
-    // is held here. ble_gap_terminate does not wait for the host task.
+    // Still bound, so not freed: that happens only after its instance is gone, and the walk pins
+    // the instance here. ble_gap_terminate does not wait for the host task.
     bluetooth_manager_disconnect(f->peer);
     f->peer = NULL;
 }

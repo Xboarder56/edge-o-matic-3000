@@ -94,14 +94,26 @@ void plugin_driver_init(void);
  * creates a ble_conn_ctx_t and an mta_driver_instance_t, and fires the
  * plugin's "connect" event.
  *
- * Call only on the main task, right after bluetooth_manager_connect() succeeded. If no plugin
- * claims the peer, the connection is terminated here; either way the caller must not touch
- * the peer after this returns (it is freed on the plugin task once the link is down).
+ * Call only on the main task, right after bluetooth_manager_connect() succeeded, between
+ * plugin_driver_claim_begin() and plugin_driver_claim_end(). If no plugin claims the peer, the
+ * connection is terminated here; either way the caller must not touch the peer after
+ * plugin_driver_claim_end() (it is freed on the plugin task once the link is down).
  *
  * @param peer BLE peer to claim
  * @return true if a plugin claimed the peer, false if no match
  */
 bool plugin_driver_try_claim(peer_t* peer);
+
+/**
+ * @brief Keep a peer that is being connected and claimed (main task) from being freed.
+ *
+ * Call before bluetooth_manager_connect(): the link can drop as soon as it is up, and the plugin
+ * task would otherwise free the peer before plugin_driver_try_claim() runs. A peer whose link
+ * drops meanwhile stays queued and is released on the first tick after plugin_driver_claim_end(),
+ * which must be called on every path (also when connecting failed, before freeing the peer).
+ */
+void plugin_driver_claim_begin(peer_t* peer);
+void plugin_driver_claim_end(void);
 
 /**
  * @brief Called by the GAP handler (NimBLE host task) when a connection has ended.
@@ -114,6 +126,13 @@ bool plugin_driver_try_claim(peer_t* peer);
  * @param peer The connection's peer (takes ownership)
  */
 void plugin_driver_peer_disconnected(peer_t* peer);
+
+/**
+ * @brief After nimble_port_stop() (main task): hand every peer still bound to a driver to the
+ * plugin task as disconnected. Covers connections whose DISCONNECT was never delivered (the
+ * stack's terminate timeout); those already disconnected are left alone.
+ */
+void plugin_driver_bluetooth_stopped(void);
 
 /**
  * @brief Request disconnection of a peer obtained from plugin_driver_enumerate().
@@ -172,6 +191,13 @@ int plugin_driver_request_op(ble_conn_ctx_t* ctx, ble_op_t op, uint16_t handle, 
  * @return 0 if started or already encrypted, negative NimBLE error otherwise
  */
 int plugin_driver_secure(ble_conn_ctx_t* ctx);
+
+/**
+ * @brief Whether NimBLE may be called for this connection: it has not ended and Bluetooth is
+ * running. A plugin's "disconnect" handler runs after the connection has ended (possibly after
+ * Bluetooth was stopped), so actions that query the stack must check this first.
+ */
+bool plugin_driver_ctx_connected(const ble_conn_ctx_t* ctx);
 
 /**
  * @brief Find a discovered characteristic by UUID text ("150A", "0x150A", 8-hex 32-bit, or a

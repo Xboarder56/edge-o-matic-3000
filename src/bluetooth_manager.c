@@ -124,11 +124,18 @@ void bluetooth_manager_deinit(void) {
         return;
     }
 
+    // Stopping terminated every connection; a DISCONNECT the stack failed to deliver (its
+    // terminate timeout) would leave a driver bound to a dead link. Hand those to the plugin task
+    // too. Its disconnect handlers run later, after NimBLE is gone: _running false keeps them
+    // from calling into it. (Both menus that stop Bluetooth refuse while accessories are
+    // connected, so normally there is nothing left here.)
+    _running = false;
+    plugin_driver_bluetooth_stopped();
+
     nimble_port_deinit();
     esp_nimble_hci_and_controller_deinit();
     vSemaphoreDelete(_ble_connect_sem);
     _ble_connect_sem = NULL;
-    _running = false;
 }
 
 /**

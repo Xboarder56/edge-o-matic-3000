@@ -292,8 +292,10 @@ host_ble_is_secure(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, ui
     ret = need_ctx(plugin, scope, "ble_is_secure", &ctx);
     if (ret != 0) return ret;
 
+    // Not after the connection has ended (e.g. in the disconnect handler): NimBLE may be stopped.
     struct ble_gap_conn_desc desc;
-    int secure = ble_gap_conn_find(ctx->peer->conn_handle, &desc) == 0 && desc.sec_state.encrypted;
+    int secure = plugin_driver_ctx_connected(ctx) &&
+                 ble_gap_conn_find(ctx->peer->conn_handle, &desc) == 0 && desc.sec_state.encrypted;
     return mta_return_int(plugin, scope, secure);
 }
 
@@ -317,8 +319,8 @@ host_ble_request_mtu(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, 
 }
 
 /**
- * Current ATT MTU of the connection (23 until a larger one is negotiated). The largest single
- * write is this minus 3.
+ * Current ATT MTU of the connection (23 until a larger one is negotiated; 0 once it has ended).
+ * The largest single write is this minus 3.
  *
  * @plugin ble_mtu
  * @module ble
@@ -333,6 +335,8 @@ host_ble_mtu(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, uint8_t 
     ret = need_ctx(plugin, scope, "ble_mtu", &ctx);
     if (ret != 0) return ret;
 
+    // 0 once the connection has ended, as NimBLE reports for an unknown connection.
+    if (!plugin_driver_ctx_connected(ctx)) return mta_return_int(plugin, scope, 0);
     return mta_return_int(plugin, scope, ble_att_mtu(ctx->peer->conn_handle));
 }
 
