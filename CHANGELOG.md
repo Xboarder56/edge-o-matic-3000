@@ -18,7 +18,14 @@ with the new contract test against reply shapes recorded from 2.1.0).
   documented, plus `sizeBytes`.
 - **Frame limit:** inbound frames over 4 KB get a `frame_too_large` error and the connection closes
   (previously any size was allocated).
+- **`getState`** reports `recording` (true while an SD-card recording runs; feature
+  `recordingState`).
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test.
+
+Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto-Record
+Sessions", config file or `configSet`): starts an SD-card recording each time a session starts
+(automatic or plugin control) and stops it on return to manual. Recordings started or stopped by
+hand from the menu are left alone.
 
 Control loop timing. Arousal decay, the motor ramp, the orgasm detector's baseline and the clench
 boost now follow real time instead of the number of control-loop passes, at the speed measured on
