@@ -24,14 +24,39 @@ static const char* orgasm_output_mode_str[] = {
     "PLUGIN_CONTROL",
 };
 
+// Highest arousal value. Additions stop here instead of wrapping around to zero.
+#define OC_AROUSAL_MAX 65535.0f
+
+// Longest time a single control tick may stand for. A tick normally covers 20 to 30 ms. When the
+// main loop was blocked (menu, toast, SD card write), the tick after it counts as this long at
+// most, so arousal is held and the motor ramp does not jump, as it always has been. With a low
+// update_frequency_hz every tick is long, so the limit is never less than two update periods.
+#define OC_TICK_MAX_S 0.100f
+
+// arousal_decay_rate is the percentage of arousal retained over this many control ticks of the
+// releases up to 2.1.0 (see OC_LEGACY_TICK_S). It is the constant the decay has always used; the
+// setting's meaning is unchanged.
+#define OC_DECAY_RATE_STEPS 50.0f
+
 static struct {
     unsigned long last_update_ms;
+    int64_t last_update_us;
+    // Seconds the current control tick stands for (0 on the very first tick).
+    float tick_s;
     running_average_t* average;
     uint16_t last_value;
     uint16_t pressure_value;
     uint16_t peak_start;
+    // The accumulator. A float, so a tick of any length can be applied to it.
+    float arousal_exact;
+    // arousal_exact rounded: the value the display, plugins, accessories and logs see, and the
+    // one compared against the threshold.
     uint16_t arousal;
     uint8_t update_flag;
+    // False until the first pressure reading has been taken.
+    bool primed;
+    // peak_start with its fraction, for the optional slow creep (arousal_trough_relax_s).
+    float trough_exact;
 } arousal_state;
 
 typedef enum {
@@ -67,6 +92,28 @@ static struct {
  */
 static uint8_t last_speed;
 
+/**
+ * @brief Store a new arousal value, limited to 0..OC_AROUSAL_MAX, and flag a change of the
+ *        rounded value.
+ */
+static void _set_arousal(float value) {
+    // Also catches NaN. Values this small are a decay that has finished.
+    if (!(value >= 0.01f)) value = 0.0f;
+    if (value > OC_AROUSAL_MAX) value = OC_AROUSAL_MAX;
+
+    arousal_state.arousal_exact = value;
+
+    uint16_t rounded = (uint16_t)(value + 0.5f);
+    if (rounded != arousal_state.arousal) {
+        arousal_state.arousal = rounded;
+        arousal_state.update_flag = ocTRUE;
+    }
+}
+
+float orgasm_control_get_tick_seconds(void) {
+    return arousal_state.tick_s;
+}
+
 static void _set_speed(uint8_t speed) {
     if (speed == last_speed) return;
     last_speed = speed;
@@ -87,6 +134,9 @@ void orgasm_control_init(void) {
     output_state.cooldown_jitter_ms = 0;
 
     running_average_init(&arousal_state.average, Config.pressure_smoothing);
+    arousal_state.primed = false;
+    arousal_state.last_update_us = 0;
+    arousal_state.tick_s = 0.0f;
 
     orgasm_detection_init();
 }
@@ -107,34 +157,84 @@ static const vibration_mode_controller_t* orgasm_control_getVibrationMode() {
 
 /**
  * Main orgasm detection / edging algorithm happens here.
- * This happens with a default update frequency of 50Hz.
+ * This runs once per control tick. Everything that is a rate (decay, ramps, filters) uses the
+ * measured tick length, so the result does not depend on how often the tick runs.
  */
 static void orgasm_control_updateArousal() {
-    // Decay stale arousal value (tick-rate-independent):
-    // arousal_decay_rate is the percentage retained per second (0-100).
-    // Convert to per-tick factor: decay_factor = (rate/100) ^ (1/hz)
-    //   = exp(ln(rate/100) / hz)
+    // Decay stale arousal value.
+    //
+    // Up to 2.1.0 this ran once per control tick on a whole-number arousal: multiply by
+    // (rate/100)^(1/50) and round down. Rounding down removes a whole number of points per tick,
+    // never less than one, so the tail of every decay is a straight line of about 35 points per
+    // second whatever the rate. Tuned devices depend on that shape. It is reproduced here: work
+    // out what one such tick would remove from the whole-number part, exactly as before, then
+    // remove that in proportion to the time that really passed (OC_LEGACY_TICK_S per old tick).
     float decay_rate = Config.arousal_decay_rate;
     if (decay_rate < 1) decay_rate = 1;
     if (decay_rate > 99) decay_rate = 99;
-    float decay_factor = expf(logf(decay_rate / 100.0f) / (float)Config.update_frequency_hz);
-    update_check(arousal_state.arousal, (uint16_t)(arousal_state.arousal * decay_factor));
+    if (Config.arousal_decay_mode == 1) {
+        // Optional: plain exponential, the setting is the percentage retained per second.
+        _set_arousal(
+            arousal_state.arousal_exact * powf(decay_rate / 100.0f, arousal_state.tick_s)
+        );
+    } else {
+        float step_factor = expf(logf(decay_rate / 100.0f) / OC_DECAY_RATE_STEPS);
+        float whole = floorf(arousal_state.arousal_exact);
+        float step_loss = whole - floorf(whole * step_factor);
+        if (step_loss < 1.0f) step_loss = 1.0f; // a remainder below one point still drains away
+        _set_arousal(
+            arousal_state.arousal_exact - step_loss * (arousal_state.tick_s / OC_LEGACY_TICK_S)
+        );
+    }
 
     // Acquire new pressure and take average:
     arousal_state.pressure_value = eom_hal_get_pressure_reading();
+    if (!arousal_state.primed) {
+        // Fill the averaging window with the first reading so the average does not climb from zero.
+        for (int i = 1; i < Config.pressure_smoothing; i++) {
+            running_average_add_value(arousal_state.average, arousal_state.pressure_value);
+        }
+    }
     running_average_add_value(arousal_state.average, arousal_state.pressure_value);
     long p_avg = running_avergae_get_average(arousal_state.average);
     long p_check = Config.use_average_values ? p_avg : arousal_state.pressure_value;
 
+    if (!arousal_state.primed) {
+        // Start the peak tracker at the first reading. Starting it at zero counted power-on as
+        // one peak as tall as the resting pressure.
+        arousal_state.last_value = p_check;
+        arousal_state.peak_start = p_check;
+        arousal_state.primed = true;
+    }
+
+    // Optional: let the low point creep up toward the current pressure, so that a slow upward
+    // drift of the resting pressure is not counted as a series of peaks. Each setting is read
+    // once: another task can change it between two reads.
+    int trough_relax_s = Config.arousal_trough_relax_s;
+    if (trough_relax_s > 0) {
+        if (fabsf((float)arousal_state.peak_start - arousal_state.trough_exact) > 1.0f) {
+            arousal_state.trough_exact = (float)arousal_state.peak_start; // the peak logic moved it
+        }
+        if ((float)p_check > arousal_state.trough_exact) {
+            arousal_state.trough_exact +=
+                ((float)p_check - arousal_state.trough_exact) *
+                (1.0f - expf(-arousal_state.tick_s / (float)trough_relax_s));
+            arousal_state.peak_start = (uint16_t)arousal_state.trough_exact;
+        }
+    }
+
+    // Smallest rise that counts: a tenth of the limit unless a fixed gate is configured.
+    int fixed_gate = Config.arousal_peak_gate;
+    long peak_gate = fixed_gate > 0 ? fixed_gate : orgasm_control_get_effective_threshold() / 10;
+
     // Increment arousal
     if (p_check < arousal_state.last_value) {                      // falling edge of peak
         if (arousal_state.last_value > arousal_state.peak_start) { // first tick past peak?
-            if (arousal_state.last_value - arousal_state.peak_start >=
-                orgasm_control_get_effective_threshold() / 10) { // big peak
+            if (arousal_state.last_value - arousal_state.peak_start >= peak_gate) { // big peak
 
-                update_check(
-                    arousal_state.arousal,
-                    arousal_state.arousal + (arousal_state.last_value - arousal_state.peak_start)
+                _set_arousal(
+                    arousal_state.arousal_exact +
+                    (float)(arousal_state.last_value - arousal_state.peak_start)
                 );
 
                 arousal_state.peak_start = p_check;
@@ -322,12 +422,30 @@ oc_bool_t orgasm_control_is_recording() {
 #pragma GCC diagnostic pop
 
 void orgasm_control_tick() {
-    if (Config.update_frequency_hz == 0) return;
+    // Read the setting once. Another task can change it at any moment (configSet stores a value
+    // before it is range-checked), and a 0 arriving between a check and the division below
+    // would crash the device.
+    int update_hz = Config.update_frequency_hz;
+    if (update_hz <= 0) return;
 
-    unsigned long millis = esp_timer_get_time() / 1000UL;
-    unsigned long update_frequency_ms = 1000UL / Config.update_frequency_hz;
+    int64_t now_us = esp_timer_get_time();
+    unsigned long millis = now_us / 1000UL;
+    unsigned long update_frequency_ms = 1000UL / (unsigned long)update_hz;
 
     if (millis - arousal_state.last_update_ms > update_frequency_ms) {
+        // Time since the previous tick, in seconds. The first tick has no previous tick and
+        // counts as zero. See OC_TICK_MAX_S for the upper limit.
+        float tick_s = 0.0f;
+        if (arousal_state.last_update_us != 0) {
+            tick_s = (float)(now_us - arousal_state.last_update_us) / 1000000.0f;
+            if (tick_s < 0.0f) tick_s = 0.0f;
+            float tick_max_s = 2.0f / (float)update_hz;
+            if (tick_max_s < OC_TICK_MAX_S) tick_max_s = OC_TICK_MAX_S;
+            if (tick_s > tick_max_s) tick_s = tick_max_s;
+        }
+        arousal_state.tick_s = tick_s;
+        arousal_state.last_update_us = now_us;
+
         orgasm_control_updateArousal();
         orgasm_control_updateMotorSpeed();
 
@@ -340,7 +458,11 @@ void orgasm_control_tick() {
         if (Config.od_clench_arousal_boost) {
             orgasm_detect_state_t od_state = orgasm_detection_get_state();
             if (od_state == OD_STATE_SUSTAINED || od_state == OD_STATE_RHYTHMIC) {
-                arousal_state.arousal += Config.od_clench_arousal_boost_amount;
+                // The setting is points per tick of the length the loop has always run at.
+                _set_arousal(
+                    arousal_state.arousal_exact + (float)Config.od_clench_arousal_boost_amount *
+                                                      (arousal_state.tick_s / OC_LEGACY_TICK_S)
+                );
                 arousal_state.update_flag = ocTRUE;
             }
         }

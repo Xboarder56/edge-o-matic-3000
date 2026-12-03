@@ -20,6 +20,30 @@ with the new contract test against reply shapes recorded from 2.1.0).
   (previously any size was allocated).
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test.
 
+Control loop timing. Arousal decay, the motor ramp, the orgasm detector's baseline and the clench
+boost now follow real time instead of the number of control-loop passes, at the speed measured on
+2.1.0 with the default settings. Saved settings keep their effect.
+
+- **`update_frequency_hz` other than 50** (config file or `configSet` only, no menu entry): the
+  setting now only sets how often the pressure is read. Decay and ramp no longer change with it,
+  so a device with another value behaves as it would at 50. Compared with 2.1.0 the motor ramp is
+  faster above 50 (at 100, a ramp setting of 60 took about 120 s and now takes about 85 s) and
+  slower below 50 (at 34, about 61 s before and about 85 s now).
+- Arousal starts at 0 at power-on instead of jumping to the resting pressure, and stops at 65535
+  instead of wrapping around.
+- **New setting `od_rebaseline_ms`, off (0) by default** (config file or `configSet`): un-sticks
+  the orgasm detector. Once the resting pressure has moved up (re-inflating, a change of posture)
+  the detector can stay in its "detected" state for the rest of the session and report nothing
+  more. With a value of 30000 or more it takes the current resting pressure as its new baseline
+  after that many ms away from the old one, once the pressure has been steady for 10 seconds.
+  **Known side effect when on:** if an orgasm lasts longer than the set time and its contractions
+  pause for about 10 seconds or more (or `od_recovery_ms` plus 1 second, if that is longer) and
+  then resume, the detector takes them for a new event. It reports extra `EVT_EDGE_START` events,
+  at least one and one for each contraction that relaxes fully before the next, and a second
+  `EVT_ORGASM_START` if it recognises a regular series again. A larger value such as 120000 makes
+  that less likely. Leave it off if a plugin acts on those events. `od_rebaseline_all_states`
+  extends it to the phases before a detection.
+
 ## 2.1.0 (2026-12-02): first stable release of this fork
 
 **Community firmware, not an official Maus-Tec release.** This is the Xboarder56 fork of the

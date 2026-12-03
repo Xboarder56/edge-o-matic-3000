@@ -35,6 +35,17 @@ void orgasm_control_tick(void);
 // Fetch Data
 uint16_t orgasm_control_get_arousal(void);
 float orgasm_control_get_arousal_percent(void);
+/**
+ * Mean length of one control tick, in seconds, as measured on a device running 2.1.0. Up to that
+ * release the decay, the motor ramp, the detector baseline and the clench boost advanced by a fixed
+ * step per tick. They now advance by (real time / OC_LEGACY_TICK_S) steps, so a saved setting
+ * behaves as it did while no longer depending on how often the tick happens to run.
+ */
+#ifndef OC_LEGACY_TICK_S
+#define OC_LEGACY_TICK_S 0.0284f
+#endif
+/** Seconds the current control tick stands for (0 on the first tick, capped after a stall). */
+float orgasm_control_get_tick_seconds(void);
 uint8_t orgasm_control_get_motor_speed(void);
 float orgasm_control_get_motor_speed_percent(void);
 uint16_t orgasm_control_get_last_pressure(void);

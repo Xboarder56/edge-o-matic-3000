@@ -245,6 +245,12 @@ static void _validate_ranges(config_t* cfg) {
     // 0 stops the control loop entirely; above the 100 Hz system tick it cannot run faster.
     CLAMP(update_frequency_hz, 1, 100);
     CLAMP(arousal_decay_rate, 0, 100);
+    CLAMP(arousal_decay_mode, 0, 1);
+    CLAMP(arousal_peak_gate, 0, 4095);
+    // 0 is off. Below 5 s the low point would follow a squeeze while it is still rising and the
+    // squeeze would be counted short.
+    CLAMP(arousal_trough_relax_s, 0, 3600);
+    if (cfg->arousal_trough_relax_s != 0) CLAMP(arousal_trough_relax_s, 5, 3600);
     CLAMP(cooldown_delay_ms, 0, INT_MAX);
     CLAMP(cooldown_random_ms, 0, INT_MAX);
     CLAMP(arousal_holdoff_ms, 0, INT_MAX);
@@ -278,6 +284,21 @@ static void _validate_ranges(config_t* cfg) {
     CLAMP(od_rhythmic_timeout_ms, 0, INT_MAX);
     CLAMP(od_arousal_gate_percent, 0, 100);
     CLAMP(od_recovery_ms, 0, INT_MAX);
+    // 0 is off. Anything shorter than 30 s could end DETECTED while an orgasm is still going on.
+    // With od_rebaseline_all_states it must also leave the sustained fallback time, and a second
+    // on top, to pass first. A value raised for that reason stays raised when
+    // od_rebaseline_all_states is turned off again: the original value is not kept anywhere, and
+    // the longer time is valid and the more cautious of the two.
+    CLAMP(od_rebaseline_ms, 0, INT_MAX);
+    if (cfg->od_rebaseline_ms != 0) {
+        int min_ms = 30000;
+        if (cfg->od_rebaseline_all_states && cfg->od_sustained_fallback_ms > min_ms - 1000) {
+            min_ms = cfg->od_sustained_fallback_ms > INT_MAX - 1000
+                         ? INT_MAX
+                         : cfg->od_sustained_fallback_ms + 1000;
+        }
+        CLAMP(od_rebaseline_ms, min_ms, INT_MAX);
+    }
     CLAMP(od_clench_arousal_boost_amount, 0, INT_MAX);
 }
 

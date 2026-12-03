@@ -148,9 +148,19 @@ struct config {
     uint8_t sensor_sensitivity;
     // Use average values when calculating arousal. This smooths noisy data.
     bool use_average_values;
-    // Arousal decay per-second factor (0-100, as percent retained per second). Default 60 means
-    // arousal decays to 60% of its value each second. Lower = faster decay.
+    // Arousal decay rate (1-99): percent of arousal retained over 50 control ticks (about 1.4 s),
+    // so the default 60 retains about two thirds per second. Arousal also falls by at least one
+    // point per tick (about 35 per second). Lower = faster decay.
     int arousal_decay_rate;
+    // How arousal_decay_rate is applied. 0 (default): as in every release so far. 1: a plain
+    // exponential, arousal_decay_rate percent retained per second, with no minimum loss.
+    int arousal_decay_mode;
+    // Smallest pressure rise (ADC counts) that is counted as arousal. 0 (default): one tenth of
+    // the Arousal Limit, as in every release so far.
+    int arousal_peak_gate;
+    // Seconds over which the low point that rises are measured from creeps up toward the current
+    // pressure, so that a slow upward drift is not counted. 0 (default): off; otherwise 5 or more.
+    int arousal_trough_relax_s;
 
     //= Orgasm Detection
 
@@ -178,6 +188,19 @@ struct config {
     int od_arousal_gate_percent;
     // Time at baseline (ms) after detection before returning to IDLE.
     int od_recovery_ms;
+    // If the detector stays in DETECTED with the pressure away from its baseline for this long
+    // (ms), and the pressure has then been steady for 10 seconds (it moved by less than
+    // od_peak_min_amplitude), the current resting level becomes the new baseline and it returns
+    // to IDLE. 0 (default) disables this; otherwise at least 30000. Without it the detector stays
+    // in DETECTED for the rest of the session once the resting pressure has moved up. With it, if
+    // an orgasm lasts longer than this value and its contractions pause for about 10 seconds or
+    // more (or od_recovery_ms + 1000 if that is longer) and then resume, they count as a new
+    // event: extra EVT_EDGE_START events, at least one and one for each contraction that relaxes
+    // fully before the next, and a second EVT_ORGASM_START if a regular series is recognised
+    // again. A larger value such as 120000 makes that less likely.
+    int od_rebaseline_ms;
+    // Apply od_rebaseline_ms to the SUSTAINED and RHYTHMIC states as well.
+    bool od_rebaseline_all_states;
     // Feed clench events back into arousal accumulator.
     bool od_clench_arousal_boost;
     // Arousal boost per tick while in sustained phase.

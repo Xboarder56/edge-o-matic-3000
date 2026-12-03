@@ -52,6 +52,9 @@ CONFIG_DEFS {
     CFG_NUMBER(sensor_sensitivity, 128);
     CFG_BOOL(use_average_values, false);
     CFG_NUMBER(arousal_decay_rate, 60);
+    CFG_NUMBER(arousal_decay_mode, 0);
+    CFG_NUMBER(arousal_peak_gate, 0);
+    CFG_NUMBER(arousal_trough_relax_s, 0);
 
     // Orgasm Detection Settings
     CFG_ENUM(od_mode, orgasm_detect_mode_t, OD_MODE_AUTO);
@@ -66,6 +69,8 @@ CONFIG_DEFS {
     CFG_NUMBER(od_rhythmic_timeout_ms, 1500);
     CFG_NUMBER(od_arousal_gate_percent, 70);
     CFG_NUMBER(od_recovery_ms, 3000);
+    CFG_NUMBER(od_rebaseline_ms, 0);
+    CFG_BOOL(od_rebaseline_all_states, false);
     CFG_BOOL(od_clench_arousal_boost, false);
     CFG_NUMBER(od_clench_arousal_boost_amount, 5);
     CFG_BOOL(od_detection_armed, true);
