@@ -23,8 +23,8 @@ with the new contract test against reply shapes recorded from 2.1.0).
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test.
 
 Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto-Record
-Sessions", config file or `configSet`): starts an SD-card recording each time a session starts
-(automatic or plugin control) and stops it on return to manual. Recordings started or stopped by
+Sessions", config file or `configSet`): starts an SD-card recording each time automatic mode starts
+and stops it on return to manual. Recordings started or stopped by
 hand from the menu are left alone.
 
 Control loop timing. Arousal decay, the motor ramp, the orgasm detector's baseline and the clench

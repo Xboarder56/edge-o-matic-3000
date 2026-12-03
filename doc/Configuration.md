@@ -113,7 +113,7 @@ Leave it off if a plugin counts orgasm events.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time a session starts (automatic or plugin control) and stop it on return to manual. A recording started or stopped by hand from the Edging menu is left alone. |
+| `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual and stop it on return to manual (a switch to plugin control in between keeps it running; plugin control alone never starts one). A recording started or stopped by hand from the Edging menu is left alone. |
 
 A recording holds up to 15 seconds of readings in memory between writes to the card.
 

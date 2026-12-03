@@ -512,7 +512,8 @@ float orgasm_control_get_arousal_percent() {
 
 void orgasm_control_increment_arousal_threshold(int threshold) {
     int current = Config.sensitivity_threshold;
-    long next = (long)current + threshold;
+    // 64-bit: long is 32 bits on this target, and a plugin can pass any int.
+    int64_t next = (int64_t)current + threshold;
     if (threshold > 0) {
         // The knob had no upper end: a long turn could set a limit arousal never reaches, so the
         // motor never stopped. Stop where the menu stops, without lowering a higher value that was
@@ -520,6 +521,7 @@ void orgasm_control_increment_arousal_threshold(int threshold) {
         int cap = current > OC_AROUSAL_LIMIT_MENU_MAX ? current : OC_AROUSAL_LIMIT_MENU_MAX;
         if (next > cap) next = cap;
     }
+    if (next < 10) next = 10;
     orgasm_control_set_arousal_threshold((int)next);
 }
 

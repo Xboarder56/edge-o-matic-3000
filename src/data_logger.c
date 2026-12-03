@@ -180,6 +180,7 @@ static bool save_recording(void) {
 static bool close_recording(bool ok) {
     if (fclose(logger_state.logfile) != 0) ok = false;
     logger_state.logfile = NULL;
+    logger_state.auto_started = false;
     ui_set_icon(UI_ICON_RECORD, -1);
     if (ok) {
         ui_toast("%s", _("Recording stopped."));
@@ -276,30 +277,32 @@ bool data_logger_is_recording(void) {
 }
 
 /**
- * record_auto_sessions: start a recording when a session starts (control leaves manual) and stop
- * it when the session ends (back to manual), but only a recording started this way. This runs
- * on the control task, from data_logger_tick, because the logger has no lock: mode changes also
- * come from the WebSocket and plugin tasks. Acts only on the change of mode, so a missing SD card
- * gives one error toast per session, not one per tick.
+ * record_auto_sessions: start a recording when automatic mode starts from manual, and stop it on
+ * the return to manual, but only a recording started this way. Plugin control alone never starts
+ * one (a plugin may take control briefly, for a pulse), but a session that moves between
+ * automatic and plugin control keeps its recording. This runs on the control task, from
+ * data_logger_tick, because the logger has no lock: mode changes also come from the WebSocket and
+ * plugin tasks. Acts only on a change of mode, so a missing SD card gives one error toast per
+ * session, not one per tick.
  */
 static void auto_record_tick(void) {
-    static int last_session_mode = -1;
+    static int session_mode = -1;
     int mode = orgasm_control_get_output_mode();
-    if (last_session_mode < 0) {
+    if (session_mode < 0) {
         // First tick after boot: a session already running is not a session start.
-        last_session_mode = mode;
+        session_mode = mode;
         return;
     }
-    bool was_session = last_session_mode != OC_MANUAL_CONTROL;
-    bool is_session = mode != OC_MANUAL_CONTROL;
-    last_session_mode = mode;
+    int prev = session_mode;
+    session_mode = mode;
+    if (mode == prev) return;
 
-    if (!was_session && is_session) {
+    if (prev == OC_MANUAL_CONTROL && mode == OC_AUTOMAITC_CONTROL) {
         if (Config.record_auto_sessions && !logger_state.logfile) {
             data_logger_start_recording();
             logger_state.auto_started = (logger_state.logfile != NULL);
         }
-    } else if (was_session && !is_session) {
+    } else if (mode == OC_MANUAL_CONTROL) {
         if (logger_state.auto_started) data_logger_finish_recording();
     }
 }
