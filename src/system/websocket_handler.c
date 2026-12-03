@@ -38,6 +38,10 @@ static SemaphoreHandle_t _server_lock = NULL;
 static uint8_t _pending_jobs = 0;
 static bool _readings_pending = false;
 
+// Number of clients subscribed to readings. Written on the httpd task, read by the main loop to
+// decide whether to build a readings frame at all.
+static volatile int _readings_subscribers = 0;
+
 // TCP keepalive: detect peers that vanished without closing (sleeping phone, WiFi drop) in
 // about KEEPIDLE + KEEPINTVL * KEEPCNT seconds, so their slot is freed.
 #define WS_KEEPALIVE_IDLE_S 10
@@ -216,15 +220,57 @@ static esp_err_t _send_frame_nonblocking(websocket_client_t* client, const char*
     return ESP_FAIL;
 }
 
+void websocket_client_set_readings(websocket_client_t* client, bool enable, uint16_t interval_ms) {
+    if (client == NULL) return;
+
+    bool was = (client->broadcast_flags & WS_BROADCAST_READINGS) != 0;
+
+    if (enable) {
+        client->broadcast_flags |= WS_BROADCAST_READINGS;
+        client->readings_interval_ms = interval_ms;
+        client->readings_next_ms = 0; // first frame goes out with the next sample
+        if (!was) _readings_subscribers++;
+    } else {
+        client->broadcast_flags &= ~WS_BROADCAST_READINGS;
+        if (was && _readings_subscribers > 0) _readings_subscribers--;
+    }
+}
+
+bool websocket_readings_wanted(void) {
+    // Skip building a frame while the previous one is still queued: it would be dropped anyway.
+    // Unlocked read of a bool; at worst one sample is skipped or built in vain.
+    return _readings_subscribers > 0 && !_readings_pending;
+}
+
+/**
+ * Per-client readings pacing. Readings jobs are produced once per control-loop sample; each
+ * client only gets the ones that keep it at its requested rate. The schedule advances by the
+ * interval (not "now + interval"), so the average rate matches the request even though samples
+ * arrive on a coarser grid; after a gap (dropped jobs, busy httpd) it restarts instead of
+ * bursting to catch up.
+ */
+static bool _readings_due(websocket_client_t* client, int64_t now_ms) {
+    if (client->readings_interval_ms == 0) return true;
+    if (now_ms < client->readings_next_ms) return false;
+
+    int64_t next = client->readings_next_ms + client->readings_interval_ms;
+    if (next <= now_ms) next = now_ms + client->readings_interval_ms;
+    client->readings_next_ms = next;
+    return true;
+}
+
 /**
  * Runs on the httpd task: fan a serialized broadcast out to every subscribed client.
  */
 static void _broadcast_work(void* arg) {
     ws_broadcast_job_t* job = (ws_broadcast_job_t*)arg;
+    bool readings = (job->broadcast_flags & WS_BROADCAST_READINGS) != 0;
+    int64_t now_ms = esp_timer_get_time() / 1000;
 
     websocket_client_t* client = NULL;
     list_foreach(_client_list, client) {
         if ((client->broadcast_flags & job->broadcast_flags) && _is_websocket(client)) {
+            if (readings && !_readings_due(client, now_ms)) continue;
             _send_frame_nonblocking(client, job->payload, job->len);
         }
     }
@@ -315,6 +361,25 @@ static void _json_add_error(cJSON* root, const char* error) {
     cJSON_AddItemToArray(err_obj, err_item);
 }
 
+void websocket_add_error(cJSON* response, const char* message, const char* code) {
+    _json_add_error(response, message);
+    // Keep the first code if several errors pile up in one response.
+    if (code != NULL && cJSON_IsObject(response) && !cJSON_HasObjectItem(response, "code")) {
+        cJSON_AddStringToObject(response, "code", code);
+    }
+}
+
+static const char* _command_err_code(command_err_t err) {
+    switch (err) {
+    case CMD_FAIL: return "failed";
+    case CMD_ARG_ERR: return "invalid_argument";
+    case CMD_SUBCOMMAND_NOT_FOUND: return "subcommand_not_found";
+    case CMD_SUBCOMMAND_REQUIRED: return "subcommand_required";
+    case CMD_NOT_FOUND: return "not_found";
+    default: return "error";
+    }
+}
+
 void websocket_register_command(const websocket_command_t* command) {
     list_node_t* node = list_add(&_cmd_list, command);
     if (node == NULL) {
@@ -334,19 +399,22 @@ void websocket_run_command(
         ESP_LOGD(TAG, "Checking %s", cmd->command);
         if (!strcmp(command, cmd->command)) {
             if (!update_mode_try_work()) {
-                _json_add_error(response, "Firmware update in progress");
+                websocket_add_error(response, "Firmware update in progress", "busy");
                 return;
             }
             command_err_t err = cmd->func(data, response, client);
             update_mode_end_work();
             if (err != CMD_OK) {
                 cJSON_AddNumberToObject(response, "errno", err);
+                if (!cJSON_HasObjectItem(response, "code")) {
+                    cJSON_AddStringToObject(response, "code", _command_err_code(err));
+                }
             }
             return;
         }
     }
 
-    _json_add_error(response, "NOT IMPLEMENTED");
+    websocket_add_error(response, "NOT IMPLEMENTED", "unknown_command");
 }
 
 void websocket_run_commands(cJSON* commands, cJSON* response, websocket_client_t* client) {
@@ -404,6 +472,8 @@ esp_err_t websocket_open_fd(httpd_handle_t hd, int sockfd) {
     client->server = hd;
     client->broadcast_flags = 0;
     client->stall_since_ms = 0;
+    client->readings_interval_ms = 0;
+    client->readings_next_ms = 0;
     list_add(&_client_list, client);
     // Let ESP-IDF handle cleanup of client context on socket close:
     httpd_sess_set_ctx(hd, sockfd, client, free);
@@ -415,6 +485,7 @@ void websocket_close_fd(httpd_handle_t hd, int sockfd) {
     websocket_client_t* client = NULL;
     list_foreach(_client_list, client) {
         if (client->fd == sockfd) {
+            websocket_client_set_readings(client, false, 0);
             list_remove(&_client_list, client);
             break;
         }
@@ -445,6 +516,25 @@ esp_err_t websocket_handler(httpd_req_t* req) {
     }
 
     ESP_LOGD(TAG, "Got frame, length: %d", ws_pkt.len);
+    if (ws_pkt.len > WS_MAX_INBOUND_FRAME) {
+        // The payload is still unread on the socket, so the session cannot continue: say why,
+        // then let httpd close it (a handler error closes the session).
+        ESP_LOGW(
+            TAG, "Inbound frame of %u bytes exceeds %u, closing session", (unsigned)ws_pkt.len,
+            (unsigned)WS_MAX_INBOUND_FRAME
+        );
+        static const char too_large[] =
+            "{\"error\":\"Frame too large\",\"code\":\"frame_too_large\"}";
+        httpd_ws_frame_t err_pkt = {
+            .final = true,
+            .type = HTTPD_WS_TYPE_TEXT,
+            .payload = (uint8_t*)too_large,
+            .len = sizeof(too_large) - 1,
+        };
+        httpd_ws_send_frame(req, &err_pkt);
+        return ESP_FAIL;
+    }
+
     if (ws_pkt.len) {
         buf = calloc(1, ws_pkt.len + 1);
         if (buf == NULL) {
@@ -484,7 +574,8 @@ esp_err_t websocket_handler(httpd_req_t* req) {
         cJSON* response = cJSON_CreateObject();
 
         if (command == NULL) {
-            _json_add_error(response, cJSON_GetErrorPtr());
+            const char* where = cJSON_GetErrorPtr();
+            websocket_add_error(response, where ? where : "Invalid JSON", "parse_error");
         } else {
             if (req->sess_ctx == NULL) {
                 ESP_LOGE(TAG, "Request session context was NULL!");

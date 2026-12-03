@@ -2,6 +2,24 @@
 
 Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the git log.
 
+## Unreleased (feature/ws-api)
+
+WebSocket API additions. Nothing is removed or renamed; existing clients work unchanged (checked
+with the new contract test against reply shapes recorded from 2.1.0).
+
+- **Readings rate per client:** `{"streamReadings": {"hz": N}}` (1-50) instead of the fixed ~15 Hz;
+  `true` keeps ~15 Hz. Readings are now sent once per new control-loop sample, so a fast client gets
+  every sample (~35 Hz measured) and never duplicates. Verified on hardware: 5, 10, 15, 30 Hz
+  requests measured 5.0, 10.0, 15.0, 30.2 Hz.
+- **`info`** reports `apiLevel`, `features`, `readingsMaxHz` and `maxFrame`.
+- **Error codes:** failed commands add a `code` string next to `error`/`errno`.
+- **`getWiFiStatus` and `getSDStatus`** (documented before but missing) now exist; `wifiStatus`
+  reports the real IP and signal strength and a `connected` flag; `sdStatus` size is in MB as
+  documented, plus `sizeBytes`.
+- **Frame limit:** inbound frames over 4 KB get a `frame_too_large` error and the connection closes
+  (previously any size was allocated).
+- `tools/ws-stress/ws_contract.py`: API contract and readings-rate test.
+
 ## 2.1.0 (2026-12-02): first stable release of this fork
 
 **Community firmware, not an official Maus-Tec release.** This is the Xboarder56 fork of the

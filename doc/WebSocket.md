@@ -36,6 +36,37 @@ that you send only one command per request. To track responses to commands, you 
 some commands support. This is a numeric identifier that is returned with the associated response and can be used to 
 filter duplicate responses.
 
+### Compatibility, errors and limits
+
+The API only grows: commands, fields and events are never removed or renamed, and a field never
+changes type. New behavior is opt-in, so existing clients keep working. `info` reports what a
+build supports (since 2.1.1):
+
+```json
+"info": {
+    "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
+    "apiLevel": 1,
+    "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents"],
+    "readingsMaxHz": 50,
+    "maxFrame": 4096
+}
+```
+
+`apiLevel` goes up by one with each set of additions (absent before 2.1.1).
+
+**Errors.** A failed command keeps the existing `error` text and/or `errno` number and, since
+2.1.1, adds a stable `code` string meant for programs: `unknown_command` (`"error": "NOT
+IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update in progress),
+`invalid_argument` (`errno` 1), `failed` (`errno` -1), `not_found` (`errno` 255),
+`subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`.
+
+**Frame size.** Inbound frames larger than `maxFrame` bytes (4096) are answered with
+`{"error": "Frame too large", "code": "frame_too_large"}` and the connection is closed. A full
+`configSet` is about 1.5 KB.
+
+A contract test (`tools/ws-stress/ws_contract.py`) checks every build against reply shapes recorded
+from 2.1.0, so a change that would break an existing client fails the test.
+
 
 ## Server Commands
 
@@ -88,20 +119,30 @@ Execute a string as a serial command.
  
 
 ### `getWiFiStatus`
-Requests the Wi-Fi status to be sent.
+Since 2.1.1. Returns the Wi-Fi status (same fields as the `wifiStatus` message) in the reply.
+Supports `nonce`.
 
 **Example:**
 ```json
 "getWiFiStatus": {}
 ```
+**Reply:**
+```json
+"getWiFiStatus": { "ssid": "MyNetwork", "ip": "192.168.1.50", "rssi": -61, "connected": true }
+```
  
 
 ### `getSDStatus`
-Requests SD Card status to be sent.
+Since 2.1.1. Returns the SD card status (same fields as the `sdStatus` message) in the reply.
+Supports `nonce`.
 
 **Example:**
 ```json
 "getSDStatus": {}
+```
+**Reply:**
+```json
+"getSDStatus": { "size": 7948, "sizeBytes": 7948206080, "type": "" }
 ```
  
 
@@ -139,9 +180,24 @@ Sets vibration speed. Will enter manual mode.
 Subscribes to (`true`) or stops (`false`) the `readings` broadcast. Subscribing also subscribes
 to system status (Wi-Fi, SD). Before 2.1.0-rc.3, any value subscribed.
 
-**Example:**
+`true` streams at about 15 Hz, as in every earlier version. Since 2.1.1 a client can choose its
+own rate with `{"hz": N}` (1 to 50, per connection; check `info.features` for `readingsHz`). The
+reply carries the rate used. Each reading is a new sample, so the rate is also limited by the
+control loop (about 33-35 Hz on current firmware, lower if `update_frequency_hz` is set below
+that, which then also caps `true`); asking for more gives every sample. Firmware
+without rate support treats the object as `true`, so it is always safe to send. A non-numeric
+`hz` fails with `"code": "invalid_argument"`.
+
+**Examples:**
 ```json
 "streamReadings": false
+```
+```json
+"streamReadings": { "hz": 30, "nonce": 7 }
+```
+**Reply** (object form only):
+```json
+"streamReadings": { "nonce": 7, "hz": 30 }
 ```
  
 
@@ -283,9 +339,10 @@ The current Wi-Fi connection status.
 
 |Parameter|Type|Description|
 |---|---|---|
-|ssid|String|The connected network SSID|
-|ip|String|Device IP Address|
-|rssi|Numeric|RSSI Value (signal strength)|
+|ssid|String|The configured network SSID|
+|ip|String|Device IP Address (`""` when not connected; always `""` before 2.1.1)|
+|rssi|Numeric|RSSI Value (signal strength; `-1` when not connected; always `-1` before 2.1.1)|
+|connected|Boolean|Since 2.1.1. Whether the device is connected to the network|
 
 **Example:**
 ```json
@@ -305,7 +362,8 @@ Current SD card status.
 |Parameter|Type|Description|
 |---|---|---|
 |size|Numeric|Size of card in MB|
-|type|String|Type of card inserted|
+|sizeBytes|Numeric|Since 2.1.1. Size of card in bytes|
+|type|String|Type of card inserted (currently always empty)|
 
 **Example:**
 ```json

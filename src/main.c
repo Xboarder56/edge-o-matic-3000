@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "orgasm_control.h"
+#include "system/websocket_handler.h"
 #include "polyfill.h"
 #include "actions/http.h"
 #include "system/action_manager.h"
@@ -155,7 +156,15 @@ static void loop_task(void* args) {
         );
 
         lastTick = millis();
-        api_broadcast_readings();
+    }
+
+    // One readings frame per new control-loop sample while anyone is subscribed; the WebSocket
+    // layer paces each client to the rate it asked for (default ~15 Hz).
+    static unsigned long last_sample_ms = 0;
+    unsigned long sample_ms = orgasm_control_get_last_update_ms();
+    if (sample_ms != last_sample_ms) {
+        last_sample_ms = sample_ms;
+        if (websocket_readings_wanted()) api_broadcast_readings();
     }
 
     // Periodically print memory diagnostics

@@ -6,6 +6,7 @@
 #include "orgasm_detection.h"
 #include "system/event_manager.h"
 #include "system/websocket_handler.h"
+#include "wifi_manager.h"
 #include <ctype.h>
 #include <esp_timer.h>
 #include <string.h>
@@ -48,28 +49,39 @@ void api_broadcast_readings(void) {
     cJSON_Delete(payload);
 }
 
+void api_add_storage_status(cJSON* root) {
+    long long size = eom_hal_get_sd_size_bytes();
+    if (size < 0) size = 0;
+
+    // size in MB as documented; sizeBytes added for exact values.
+    cJSON_AddNumberToObject(root, "size", (double)(size / 1000000LL));
+    cJSON_AddNumberToObject(root, "sizeBytes", (double)size);
+    cJSON_AddStringToObject(root, "type", "");
+}
+
 void api_broadcast_storage_status(void) {
     cJSON* payload = cJSON_CreateObject();
     cJSON* root = cJSON_AddObjectToObject(payload, "sdStatus");
-
-    long long size = eom_hal_get_sd_size_bytes();
-    cJSON_AddNumberToObject(root, "size", size);
-
-    // Deprecated for now???
-    cJSON_AddStringToObject(root, "type", "");
+    api_add_storage_status(root);
 
     websocket_broadcast(payload, WS_BROADCAST_SYSTEM);
     cJSON_Delete(payload);
 }
 
+void api_add_network_status(cJSON* root) {
+    bool connected = wifi_manager_get_status() == WIFI_MANAGER_CONNECTED;
+
+    cJSON_AddStringToObject(root, "ssid", Config.wifi_ssid);
+    // ip "" and rssi -1 when not connected (the values every earlier version always sent).
+    cJSON_AddStringToObject(root, "ip", connected ? wifi_manager_get_local_ip() : "");
+    cJSON_AddNumberToObject(root, "rssi", connected ? wifi_manager_get_rssi() : -1);
+    cJSON_AddBoolToObject(root, "connected", connected);
+}
+
 void api_broadcast_network_status(void) {
     cJSON* payload = cJSON_CreateObject();
     cJSON* root = cJSON_AddObjectToObject(payload, "wifiStatus");
-
-    // TODO: Actually get this from active connection
-    cJSON_AddStringToObject(root, "ssid", Config.wifi_ssid);
-    cJSON_AddStringToObject(root, "ip", "");
-    cJSON_AddNumberToObject(root, "rssi", -1);
+    api_add_network_status(root);
 
     websocket_broadcast(payload, WS_BROADCAST_SYSTEM);
     cJSON_Delete(payload);

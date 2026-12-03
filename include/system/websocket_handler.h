@@ -5,6 +5,7 @@
 #include "console.h"
 #include "esp_err.h"
 #include "esp_http_server.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -16,6 +17,10 @@ struct websocket_client {
     int fd;
     int broadcast_flags;
     int64_t stall_since_ms;
+    // Readings rate for this client (WS_BROADCAST_READINGS): minimum spacing between readings
+    // frames and when the next one is due (esp_timer ms). Only touched on the httpd task.
+    uint16_t readings_interval_ms;
+    int64_t readings_next_ms;
 };
 
 typedef struct websocket_client websocket_client_t;
@@ -43,7 +48,30 @@ enum {
     WS_BROADCAST_EVENTS = (1 << 2),
 };
 
+// Default readings rate for {"streamReadings": true} (unchanged since 1.x: ~15 Hz).
+#define WS_READINGS_DEFAULT_HZ 15
+// Highest rate a client may request. The effective rate is also limited by the control loop,
+// which produces one new sample per tick (~33 Hz on current firmware).
+#define WS_READINGS_MAX_HZ 50
+
+// Largest inbound text frame accepted. Larger frames get an error and the session is closed
+// (the unread payload would otherwise desynchronize the stream).
+#define WS_MAX_INBOUND_FRAME 4096
+
 esp_err_t websocket_handler(httpd_req_t* req);
+
+/**
+ * Subscribe a client to readings at interval_ms spacing, or unsubscribe (enable false).
+ * Call on the httpd task (command handlers run there).
+ */
+void websocket_client_set_readings(websocket_client_t* client, bool enable, uint16_t interval_ms);
+
+// True while at least one client is subscribed to readings and no readings frame is still
+// queued. Safe from any task.
+bool websocket_readings_wanted(void);
+
+// Add an error message and a stable machine-readable code to a command response.
+void websocket_add_error(cJSON* response, const char* message, const char* code);
 
 // Server lifecycle hooks (called by http_server) so broadcasts are only queued on a running server.
 void websocket_server_started(httpd_handle_t server);

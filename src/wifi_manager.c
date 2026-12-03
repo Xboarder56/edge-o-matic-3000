@@ -229,7 +229,8 @@ wifi_manager_status_t wifi_manager_get_status(void) {
 
 int8_t wifi_manager_get_rssi(void) {
     wifi_ap_record_t ap;
-    esp_wifi_sta_get_ap_info(&ap);
+    // Not associated (e.g. the link just dropped): no valid record, report -1 like before.
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return -1;
     return ap.rssi;
 }
 

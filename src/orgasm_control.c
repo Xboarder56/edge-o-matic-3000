@@ -352,6 +352,10 @@ void orgasm_control_tick() {
     }
 }
 
+unsigned long orgasm_control_get_last_update_ms(void) {
+    return arousal_state.last_update_ms;
+}
+
 oc_bool_t orgasm_control_updated() {
     return arousal_state.update_flag;
 }

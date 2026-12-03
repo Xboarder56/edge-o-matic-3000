@@ -1,3 +1,4 @@
+#include "api/broadcast.h"
 #include "api/index.h"
 #include "eom-hal.h"
 #include "system/websocket_handler.h"
@@ -32,6 +33,19 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     cJSON_AddStringToObject(response, "serial", buf);
     cJSON_AddStringToObject(response, "hwVersion", eom_hal_get_version());
     cJSON_AddStringToObject(response, "fwVersion", EOM_VERSION);
+
+    // Additive API capabilities, so a client can tell what this firmware supports. apiLevel goes up
+    // by one with each set of additions; nothing is ever removed or renamed.
+    cJSON_AddNumberToObject(response, "apiLevel", 1);
+    cJSON* features = cJSON_AddArrayToObject(response, "features");
+    static const char* const feature_list[] = {
+        "readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
+    };
+    for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
+        cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));
+    }
+    cJSON_AddNumberToObject(response, "readingsMaxHz", WS_READINGS_MAX_HZ);
+    cJSON_AddNumberToObject(response, "maxFrame", WS_MAX_INBOUND_FRAME);
     return CMD_OK;
 }
 
@@ -41,21 +55,49 @@ static const websocket_command_t cmd_system_info_s = {
 };
 
 /**
- * {"streamReadings": true}  subscribe to readings (and system status) broadcasts.
- * {"streamReadings": false} stop readings broadcasts (system status stays subscribed).
- * Any value other than false subscribes, as before.
+ * {"streamReadings": true}        subscribe to readings (and system status) at the default rate.
+ * {"streamReadings": {"hz": 30}}  subscribe at a chosen rate (1..WS_READINGS_MAX_HZ); replies
+ *                                 {"streamReadings": {"hz": <rate used>}}.
+ * {"streamReadings": false}       stop readings broadcasts (system status stays subscribed).
+ * Any other value subscribes at the default rate, as before. Firmware without rate support treats
+ * the object form the same way, so clients can always send it.
  */
 static command_err_t
 cmd_system_stream_readings(cJSON* command, cJSON* response, websocket_client_t* client) {
     if (client == NULL) return CMD_NOT_FOUND;
 
     if (cJSON_IsFalse(command)) {
-        client->broadcast_flags &= ~WS_BROADCAST_READINGS;
-    } else {
-        client->broadcast_flags |= WS_BROADCAST_READINGS;
-        client->broadcast_flags |= WS_BROADCAST_SYSTEM;
+        websocket_client_set_readings(client, false, 0);
+        return CMD_OK;
     }
 
+    double hz = WS_READINGS_DEFAULT_HZ;
+    cJSON* hz_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "hz") : NULL;
+
+    if (hz_item != NULL) {
+        if (!cJSON_IsNumber(hz_item)) return CMD_ARG_ERR;
+        hz = hz_item->valuedouble;
+        if (!(hz >= 1)) hz = 1; // also catches NaN
+        if (hz > WS_READINGS_MAX_HZ) hz = WS_READINGS_MAX_HZ;
+        cJSON_AddNumberToObject(response, "hz", hz);
+    }
+
+    websocket_client_set_readings(client, true, (uint16_t)(1000.0 / hz + 0.5));
+    client->broadcast_flags |= WS_BROADCAST_SYSTEM;
+    return CMD_OK;
+}
+
+// {"getWiFiStatus": {}} -> {"getWiFiStatus": {"ssid", "ip", "rssi", "connected"}}
+static command_err_t
+cmd_system_get_wifi_status(cJSON* command, cJSON* response, websocket_client_t* client) {
+    api_add_network_status(response);
+    return CMD_OK;
+}
+
+// {"getSDStatus": {}} -> {"getSDStatus": {"size" (MB), "sizeBytes", "type"}}
+static command_err_t
+cmd_system_get_sd_status(cJSON* command, cJSON* response, websocket_client_t* client) {
+    api_add_storage_status(response);
     return CMD_OK;
 }
 
@@ -86,10 +128,22 @@ static const websocket_command_t cmd_system_stream_events_s = {
     .func = &cmd_system_stream_events,
 };
 
+static const websocket_command_t cmd_system_get_wifi_status_s = {
+    .command = "getWiFiStatus",
+    .func = &cmd_system_get_wifi_status,
+};
+
+static const websocket_command_t cmd_system_get_sd_status_s = {
+    .command = "getSDStatus",
+    .func = &cmd_system_get_sd_status,
+};
+
 void api_register_system(void) {
     websocket_register_command(&cmd_system_restart_s);
     websocket_register_command(&cmd_system_time_s);
     websocket_register_command(&cmd_system_info_s);
     websocket_register_command(&cmd_system_stream_readings_s);
     websocket_register_command(&cmd_system_stream_events_s);
+    websocket_register_command(&cmd_system_get_wifi_status_s);
+    websocket_register_command(&cmd_system_get_sd_status_s);
 }

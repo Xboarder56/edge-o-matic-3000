@@ -1,0 +1,124 @@
+{
+ "configList": {
+  "$version": "number",
+  "_filename": "string",
+  "arousal_decay_rate": "number",
+  "arousal_holdoff_ms": "number",
+  "bt_display_name": "string",
+  "bt_on": "bool",
+  "classic_serial": "bool",
+  "console_basic_mode": "bool",
+  "cooldown_delay_ms": "number",
+  "cooldown_random_ms": "number",
+  "denial_count_mode": "number",
+  "enable_screensaver": "bool",
+  "force_bt_coex": "bool",
+  "hostname": "string",
+  "language_file_name": "string",
+  "led_brightness": "number",
+  "mdns_enabled": "bool",
+  "motor_max_speed": "number",
+  "motor_min_speed": "number",
+  "motor_ramp_time_s": "number",
+  "nonce": "number",
+  "od_arousal_gate_percent": "number",
+  "od_clench_arousal_boost": "bool",
+  "od_clench_arousal_boost_amount": "number",
+  "od_detection_armed": "bool",
+  "od_mode": "number",
+  "od_peak_min_amplitude": "number",
+  "od_recovery_ms": "number",
+  "od_rhythmic_interval_max_ms": "number",
+  "od_rhythmic_interval_min_ms": "number",
+  "od_rhythmic_interval_variance_ms": "number",
+  "od_rhythmic_min_peaks": "number",
+  "od_rhythmic_timeout_ms": "number",
+  "od_sustained_dropout_ms": "number",
+  "od_sustained_fallback_ms": "number",
+  "od_sustained_threshold": "number",
+  "pressure_smoothing": "number",
+  "remote_update_url": "string",
+  "reverse_menu_scroll": "bool",
+  "screen_dim_seconds": "number",
+  "screen_timeout_seconds": "number",
+  "sensitivity_threshold": "number",
+  "sensor_sensitivity": "number",
+  "store_command_history": "bool",
+  "update_frequency_hz": "number",
+  "use_average_values": "bool",
+  "use_ssl": "bool",
+  "vibration_mode": "number",
+  "websocket_port": "number",
+  "wifi_key": "string",
+  "wifi_on": "bool",
+  "wifi_ssid": "string"
+ },
+ "getDevices": {
+  "devices": [],
+  "nonce": "number"
+ },
+ "getState": {
+  "arousal": "number",
+  "btOn": "bool",
+  "denials": "number",
+  "detection": {
+   "armed": "bool",
+   "state": "string"
+  },
+  "freeHeap": "number",
+  "fwVersion": "string",
+  "lock": {
+   "locked": "bool",
+   "reason": "string"
+  },
+  "millis": "number",
+  "mode": "number",
+  "motor": "number",
+  "motorMax": "number",
+  "nonce": "number",
+  "pluginControl": "bool",
+  "pressure": "number",
+  "runMode": "string",
+  "threshold": "number",
+  "wifiOn": "bool"
+ },
+ "info": {
+  "device": "string",
+  "fwVersion": "string",
+  "hwVersion": "string",
+  "nonce": "number",
+  "serial": "string"
+ },
+ "parseError": {
+  "error": "string"
+ },
+ "pluginList": {
+  "nonce": "number",
+  "plugins": [
+   {
+    "description": "string",
+    "displayName": "string",
+    "name": "string",
+    "type": "string"
+   }
+  ]
+ },
+ "readings": {
+  "arousal": "number",
+  "denials": "number",
+  "detectBaseline": "number",
+  "detectLastIntervalMs": "number",
+  "detectPeakCount": "number",
+  "detectState": "string",
+  "detectSustainedMs": "number",
+  "millis": "number",
+  "motor": "number",
+  "pavg": "number",
+  "pressure": "number",
+  "runMode": "string"
+ },
+ "unknown": {
+  "error": "string",
+  "nonce": "number"
+ }
+}
