@@ -41,6 +41,9 @@ typedef struct peer {
     struct peer_svc_node* disc_svc_next;
     int disc_svc_rc;
     SemaphoreHandle_t discover_sem;
+
+    // Link in the plugin driver's list of disconnected peers awaiting cleanup.
+    struct peer* next_released;
 } peer_t;
 
 typedef void (*bluetooth_manager_scan_callback_t)(peer_t* peer, void* arg);
@@ -68,6 +71,11 @@ int bluetooth_manager_stop_scan(void);
 int bluetooth_manager_connect(peer_t* peer);
 int bluetooth_manager_disconnect(peer_t* peer);
 int bluetooth_manager_discover_all(peer_t* peer);
+
+// Frees a peer whose connection has ended (its discovery results and the peer itself) and ends
+// its count in bluetooth_manager_has_connections(). The plugin driver calls this on the plugin
+// task once nothing references the peer any more.
+void bluetooth_manager_free_peer(peer_t* peer);
 
 #ifdef __cplusplus
 }

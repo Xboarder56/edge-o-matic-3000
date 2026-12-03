@@ -28,6 +28,15 @@ typedef struct {
 static bound_device_t _devices[DEVICE_TABLE_SIZE];
 static SemaphoreHandle_t _devices_lock = NULL;
 
+// Connection lifetime. The NimBLE host task only marks a disconnected peer and queues it here;
+// the plugin task fires the plugin's "disconnect" handler and frees the driver instance, the BLE
+// context and the peer (plugin_driver_tick -> release_disconnected). Instances are destroyed
+// only there, under the mt-actions instance list lock, so a walk or dispatch on any other task
+// either finishes before the instance goes or never sees it.
+static portMUX_TYPE _release_lock = portMUX_INITIALIZER_UNLOCKED;
+static peer_t* _released = NULL; // linked through peer->next_released
+static peer_t* _claiming = NULL; // peer inside plugin_driver_try_claim (main task); kept until done
+
 static void _device_bound(const peer_t* peer, const char* plugin) {
     if (_devices_lock == NULL || xSemaphoreTake(_devices_lock, pdMS_TO_TICKS(100)) != pdTRUE) return;
     for (int i = 0; i < DEVICE_TABLE_SIZE; i++) {
@@ -85,8 +94,13 @@ static int on_tx_complete(
     return 0;
 }
 
+// The connection has ended; the plugin task has not released it yet. Start no GATT operation.
+static bool ctx_detached(const ble_conn_ctx_t* ctx) {
+    return ctx->peer == NULL || ctx->peer->conn_handle == BLE_HS_CONN_HANDLE_NONE;
+}
+
 static void ctx_flush_tx(ble_conn_ctx_t* ctx) {
-    if (!ctx || ctx->pending_len == 0 || ctx->pending_tx_flag) return;
+    if (!ctx || ctx->pending_len == 0 || ctx->pending_tx_flag || ctx_detached(ctx)) return;
 
     // EBUSY backoff: don't hammer NimBLE while a prior GATT op is finishing
     if (ctx->retry_after && xTaskGetTickCount() < ctx->retry_after) return;
@@ -224,6 +238,18 @@ static void ble_io_close(void* device) {
 
     if (ctx->tx_mutex) {
         vSemaphoreDelete(ctx->tx_mutex);
+        ctx->tx_mutex = NULL;
+    }
+
+    // NimBLE fails every outstanding GATT procedure (calling back with ctx) before it reports the
+    // disconnect, so these are clear by now. They stay set only if the plugin task started a
+    // procedure in the instant the link went down; NimBLE then calls back after its timeout
+    // (about 30 s). Keep the context (a few hundred bytes) rather than have that write freed
+    // memory.
+    if (ctx->pending_tx_flag || ctx->op_running != BLE_OP_NONE) {
+        ESP_LOGW(TAG, "GATT operation still pending at close; keeping its context");
+        ctx->peer = NULL;
+        return;
     }
 
     free(ctx);
@@ -277,7 +303,7 @@ void plugin_driver_init(void) {
     event_manager_register_handler(EVT_EDGE_START, plugin_driver_event_handler, NULL);
 }
 
-bool plugin_driver_try_claim(peer_t* peer) {
+static bool try_claim(peer_t* peer) {
     size_t plugin_count = action_manager_get_plugin_count();
 
     for (size_t i = 0; i < plugin_count; i++) {
@@ -398,21 +424,89 @@ bool plugin_driver_try_claim(peer_t* peer) {
     return false;
 }
 
-void plugin_driver_release_peer(peer_t* peer) {
-    if (!peer) return;
+bool plugin_driver_try_claim(peer_t* peer) {
+    // If the link drops meanwhile, the plugin task leaves this peer queued until we are done.
+    portENTER_CRITICAL(&_release_lock);
+    _claiming = peer;
+    portEXIT_CRITICAL(&_release_lock);
 
-    mta_driver_instance_t* instance = (mta_driver_instance_t*)peer->driver_state;
-    if (!instance) {
-        ESP_LOGW(TAG, "release_peer: peer '%s' has no driver instance", peer->name);
-        return;
+    bool claimed = try_claim(peer);
+
+    // No driver: drop the link (a no-op if it has already gone). The plugin task then frees peer.
+    if (!claimed) bluetooth_manager_disconnect(peer);
+
+    portENTER_CRITICAL(&_release_lock);
+    _claiming = NULL;
+    portEXIT_CRITICAL(&_release_lock);
+    return claimed;
+}
+
+// NimBLE host task.
+void plugin_driver_peer_disconnected(peer_t* peer) {
+    if (peer == NULL) return;
+
+    portENTER_CRITICAL(&_release_lock);
+    peer->conn_handle = BLE_HS_CONN_HANDLE_NONE; // stops TX and GATT procedures for it
+    peer->next_released = _released;
+    _released = peer;
+    portEXIT_CRITICAL(&_release_lock);
+}
+
+static peer_t* take_released(void) {
+    peer_t* peer = NULL;
+
+    portENTER_CRITICAL(&_release_lock);
+    for (peer_t** link = &_released; *link != NULL; link = &(*link)->next_released) {
+        if (*link == _claiming) continue;
+        peer = *link;
+        *link = peer->next_released;
+        peer->next_released = NULL;
+        break;
     }
+    portEXIT_CRITICAL(&_release_lock);
 
-    ESP_LOGI(TAG, "Releasing connection for '%s'", peer->name);
+    return peer;
+}
 
-    // remove from global list first, then destroy (fires disconnect, closes I/O, frees scope)
-    mta_driver_instance_remove(instance);
-    mta_driver_instance_destroy(instance);
-    _device_released(peer);
+// Plugin task. Runs even after skipped ticks (update mode): the queue holds every ended
+// connection until then, and bluetooth_manager_has_connections() counts them meanwhile.
+static void release_disconnected(void) {
+    peer_t* peer;
+
+    while ((peer = take_released()) != NULL) {
+        mta_driver_instance_t* instance = (mta_driver_instance_t*)peer->driver_state;
+
+        if (instance != NULL) {
+            ESP_LOGI(TAG, "Releasing connection for '%s'", peer->name);
+            // Under the instance list lock: removes it, fires "disconnect", closes the BLE
+            // context (ble_io_close), frees the scope and the instance.
+            mta_driver_instance_destroy(instance);
+            _device_released(peer);
+        }
+
+        bluetooth_manager_free_peer(peer);
+    }
+}
+
+typedef struct {
+    peer_t* peer;
+} disconnect_find_t;
+
+static void disconnect_cb(mta_driver_instance_t* instance, void* arg) {
+    disconnect_find_t* f = (disconnect_find_t*)arg;
+    ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
+    if (f->peer == NULL || ctx == NULL || ctx->peer != f->peer) return;
+
+    // Still bound, so not freed: that happens only after its instance is gone, and the list lock
+    // is held here. ble_gap_terminate does not wait for the host task.
+    bluetooth_manager_disconnect(f->peer);
+    f->peer = NULL;
+}
+
+void plugin_driver_disconnect_peer(peer_t* peer) {
+    disconnect_find_t f = { .peer = peer };
+    mta_driver_instance_foreach(disconnect_cb, &f);
+    if (f.peer != NULL) ESP_LOGI(TAG, "disconnect: accessory already gone");
 }
 
 static void ctx_start_op(ble_conn_ctx_t* ctx);
@@ -436,6 +530,9 @@ static void tick_dispatch_cb(mta_driver_instance_t* instance, void* arg) {
 }
 
 void plugin_driver_tick(void) {
+    // Connections that ended since the last tick: disconnect handlers, then free.
+    release_disconnected();
+
     // Deliver a finished plugin HTTP request made by a driver instance.
     action_http_poll(true);
 
@@ -465,7 +562,7 @@ typedef struct {
 static void enum_cb(mta_driver_instance_t* instance, void* arg) {
     enum_ctx_t* ectx = (enum_ctx_t*)arg;
     ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
-    if (ctx && ctx->peer) ectx->cb(ctx->peer, ectx->arg);
+    if (ctx && !ctx_detached(ctx)) ectx->cb(ctx->peer, ectx->arg);
 }
 
 void plugin_driver_enumerate(plugin_driver_enum_cb_t cb, void* arg) {
@@ -789,6 +886,7 @@ int plugin_driver_request_op(ble_conn_ctx_t* ctx, ble_op_t op, uint16_t handle, 
 // Runs on the plugin task from plugin_driver_tick().
 static void ctx_start_op(ble_conn_ctx_t* ctx) {
     if (ctx->op_requested == BLE_OP_NONE || ctx->op_running != BLE_OP_NONE) return;
+    if (ctx_detached(ctx)) return;
     if (ctx->pending_tx_flag) return; // a write with response is in flight; start after it
 
     uint16_t conn = ctx->peer->conn_handle;
@@ -836,7 +934,7 @@ static void ctx_start_op(ble_conn_ctx_t* ctx) {
 // --- Encryption ------------------------------------------------------------------------------
 
 int plugin_driver_secure(ble_conn_ctx_t* ctx) {
-    if (ctx == NULL || ctx->peer == NULL || !rx_queue_ensure()) return -1;
+    if (ctx == NULL || ctx_detached(ctx) || !rx_queue_ensure()) return -1;
 
     uint16_t conn = ctx->peer->conn_handle;
     struct ble_gap_conn_desc desc;

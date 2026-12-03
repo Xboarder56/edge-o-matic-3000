@@ -23,8 +23,9 @@ static void on_bt_disconnect(const ui_menu_t* m, const ui_menu_item_t* item, UI_
     if (!peer) return;
 
     ui_toast_blocking("%s", _("Disconnecting..."));
-    bluetooth_manager_disconnect(peer);
-    // GAP disconnect handler frees the peer — don't touch it after this.
+    // The accessory may have dropped out since the menu was built (and peer been freed); this
+    // only disconnects it if it is still connected. Don't touch peer after this.
+    plugin_driver_disconnect_peer(peer);
     // Small delay to let the async disconnect complete before refreshing.
     vTaskDelay(pdMS_TO_TICKS(100));
     ui_menu_clear(m);

@@ -94,34 +94,47 @@ void plugin_driver_init(void);
  * creates a ble_conn_ctx_t and an mta_driver_instance_t, and fires the
  * plugin's "connect" event.
  *
+ * Call only on the main task, right after bluetooth_manager_connect() succeeded. If no plugin
+ * claims the peer, the connection is terminated here; either way the caller must not touch
+ * the peer after this returns (it is freed on the plugin task once the link is down).
+ *
  * @param peer BLE peer to claim
  * @return true if a plugin claimed the peer, false if no match
  */
 bool plugin_driver_try_claim(peer_t* peer);
 
 /**
- * @brief Release a BLE connection managed by a plugin.
+ * @brief Called by the GAP handler (NimBLE host task) when a connection has ended.
  *
- * Finds the driver instance associated with the peer, removes it from the
- * global list, and destroys it (fires "disconnect" event, frees scope and
- * BLE context).
+ * Marks the peer as disconnected so no further GATT operation is started for it, and hands it
+ * to the plugin task, which fires the plugin's "disconnect" event, frees the driver instance and
+ * BLE context, and then frees the peer (bluetooth_manager_free_peer). No plugin code runs on the
+ * host task, and nothing is freed while another task may still be using it.
  *
- * @param peer BLE peer to release
+ * @param peer The connection's peer (takes ownership)
  */
-void plugin_driver_release_peer(peer_t* peer);
+void plugin_driver_peer_disconnected(peer_t* peer);
+
+/**
+ * @brief Request disconnection of a peer obtained from plugin_driver_enumerate().
+ *
+ * Safe even if the peer has gone away since it was enumerated: does nothing then.
+ */
+void plugin_driver_disconnect_peer(peer_t* peer);
 
 /**
  * @brief Tick all active plugin connections.
  *
- * Flushes pending TX buffers for each connection. Called from the
- * plugin task loop.
+ * Releases connections that have ended, then flushes pending TX buffers for each connection.
+ * Called from the plugin task loop.
  */
 void plugin_driver_tick(void);
 
 /**
  * @brief Enumerate connected plugin-driven BLE peers.
  *
- * Calls cb for each active connection's peer.
+ * Calls cb for each active connection's peer. The peer pointer is only valid during cb; to act
+ * on it later use plugin_driver_disconnect_peer(), which checks it is still connected.
  *
  * @param cb Callback receiving each peer
  * @param arg Opaque argument passed through to cb

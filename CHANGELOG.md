@@ -50,6 +50,12 @@ edging and the orgasm detector relate, what the timing settings mean in practice
 detector. [`examples/config.json`](examples/config.json) now lists every setting at its default. The
 help text for `update_frequency_hz` and `od_clench_arousal_boost_amount` is corrected.
 
+Bluetooth accessories. A Bluetooth accessory disconnecting (switched off, battery empty, out of
+range) no longer risks a crash. Its driver used to be torn down by the Bluetooth stack while the
+plugin was still sending to it; the teardown and the plugin's `disconnect` handler now run on the
+plugin task, after everything else has finished with the accessory. Disconnecting from the
+Connected Accessories menu is safe even if the accessory has already gone.
+
 ## 2.1.0 (2026-12-02): first stable release of this fork
 
 **Community firmware, not an official Maus-Tec release.** This is the Xboarder56 fork of the

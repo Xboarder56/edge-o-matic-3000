@@ -132,7 +132,8 @@ void api_broadcast_events_init(void) {
 
 /**
  * device_connect / device_disconnect go straight to WebSocket clients, not through the event
- * manager: they fire on the Bluetooth host task, where running plugin handlers could deadlock.
+ * manager: they fire from inside driver connect/release (main and plugin tasks), and plugin
+ * handlers must not be re-entered from there.
  */
 void api_broadcast_device_event(const char* name, const char* plugin, bool connected) {
     cJSON* payload = cJSON_CreateObject();

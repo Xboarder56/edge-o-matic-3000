@@ -56,8 +56,7 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
         action_http_hold_tls(false);
 
         if (!claimed) {
-            // Disconnect is async; the GAP disconnect handler will free peer
-            bluetooth_manager_disconnect(peer);
+            // try_claim has already dropped the link; the peer is freed once it is down.
             ui_toast("%s", _("Unable to find suitable driver."));
             return;
         }

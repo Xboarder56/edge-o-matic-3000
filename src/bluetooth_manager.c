@@ -304,6 +304,14 @@ static void peer_free_discovery(peer_t* peer) {
     peer->disc_svc_next = NULL;
 }
 
+void bluetooth_manager_free_peer(peer_t* peer) {
+    if (peer == NULL) return;
+    ESP_LOGI(TAG, "Cleaning up peer '%s'", peer->name);
+    peer_free_discovery(peer);
+    free(peer);
+    connection_finished();
+}
+
 static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
     struct ble_gap_conn_desc desc;
     struct ble_hs_adv_fields fields;
@@ -393,12 +401,15 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
         {
             peer_t* peer = (peer_t*)arg;
             if (peer != NULL) {
-                ESP_LOGI(TAG, "Cleaning up peer '%s'", peer->name);
-                plugin_driver_release_peer(peer);
-                peer_free_discovery(peer);
-                free(peer);
+                // NimBLE has already failed every GATT procedure of this connection. The plugin
+                // task may still be using the peer and its driver instance, so it runs the
+                // plugin's disconnect handler and frees them (bluetooth_manager_free_peer, which
+                // also ends the connection count).
+                ESP_LOGI(TAG, "Releasing peer '%s'", peer->name);
+                plugin_driver_peer_disconnected(peer);
+            } else {
+                connection_finished();
             }
-            connection_finished();
         }
 
         return 0;
