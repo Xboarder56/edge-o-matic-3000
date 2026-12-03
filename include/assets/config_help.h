@@ -43,7 +43,7 @@ extern "C" {
 #define PRESSURE_SMOOTHING_HELP _HELPSTR("Number of samples to take an average of. Higher results in lag and lower resolution!")
 #define CLASSIC_SERIAL_HELP _HELPSTR("Output continuous stream of arousal data over serial for backwards compatibility with other software.")
 #define SENSITIVITY_THRESHOLD_HELP _HELPSTR("The arousal threshold for orgasm detection. Lower values stop sooner.")
-#define UPDATE_FREQUENCY_HZ_HELP _HELPSTR("Update frequency for pressure readings and arousal steps. Higher = crash your serial monitor.")
+#define UPDATE_FREQUENCY_HZ_HELP _HELPSTR("How often the pressure is read and arousal updated (1-100). At 50 this is about 35 times a second. Decay and ramp times do not change with it. Higher = more serial output.")
 #define SENSOR_SENSITIVITY_HELP _HELPSTR("Analog pressure prescaling. Please see instruction manual.")
 #define USE_AVERAGE_VALUES_HELP _HELPSTR("Use average values when calculating arousal. This smooths noisy data.")
 #define VIBRATION_MODE_HELP _HELPSTR("Vibration Mode for main vibrator control.")
@@ -67,7 +67,7 @@ extern "C" {
 #define OD_REBASELINE_MS_HELP _HELPSTR("0 = off. Otherwise (30000 or more): if pressure stays away from the baseline this long (ms) after a detection and has then been steady for 10 seconds (or od_recovery_ms plus 1 second, if that is longer), the detector takes the current resting pressure as its new baseline and returns to idle. This un-sticks the detector after re-inflating or a change of posture. If an orgasm lasts longer than this value and its contractions pause for about that same steady time or more and then resume, they count as a new event: extra edge-start events (one per contraction that relaxes fully in between) and, if a regular series is recognised again, a second orgasm-start event. A larger value such as 120000 makes that less likely.")
 #define OD_REBASELINE_ALL_STATES_HELP _HELPSTR("Also apply the rebaseline time before an orgasm has been detected (sustained and rhythmic phases). Fewer false detections after a posture change, but a few real ones are missed.")
 #define OD_CLENCH_AROUSAL_BOOST_HELP _HELPSTR("When enabled, sustained clenching adds to the arousal accumulator, creating a biofeedback loop during edging.")
-#define OD_CLENCH_AROUSAL_BOOST_AMOUNT_HELP _HELPSTR("Arousal points added per tick while a sustained clench is detected.")
+#define OD_CLENCH_AROUSAL_BOOST_AMOUNT_HELP _HELPSTR("Arousal points added per control step (about 35 per second) while a sustained clench is detected.")
 #define OD_DETECTION_ARMED_HELP _HELPSTR("When enabled, orgasm detection dispatches events. Disable for log-only data collection mode.")
 
 #ifdef __cplusplus

@@ -2,7 +2,7 @@
 
 Releases of this fork (Xboarder56/edge-o-matic-3000). Upstream history is in the git log.
 
-## Unreleased (feature/ws-api)
+## 2.1.1 (in development; test builds 2.1.1-dev.N)
 
 WebSocket API additions. Nothing is removed or renamed; existing clients work unchanged (checked
 with the new contract test against reply shapes recorded from 2.1.0).
@@ -43,6 +43,11 @@ boost now follow real time instead of the number of control-loop passes, at the 
   `EVT_ORGASM_START` if it recognises a regular series again. A larger value such as 120000 makes
   that less likely. Leave it off if a plugin acts on those events. `od_rebaseline_all_states`
   extends it to the phases before a detection.
+
+Documentation: [`doc/Configuration.md`](doc/Configuration.md) explains every setting, how
+edging and the orgasm detector relate, what the timing settings mean in practice and the detector
+latch. [`examples/config.json`](examples/config.json) now lists every setting at its default. The
+help text for `update_frequency_hz` and `od_clench_arousal_boost_amount` is corrected.
 
 ## 2.1.0 (2026-12-02): first stable release of this fork
 
