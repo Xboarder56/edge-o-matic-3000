@@ -7,7 +7,15 @@
 #include "ui/ui.h"
 #include "util/i18n.h"
 
+#include "assets/config_help.h"
+
 extern void edging_stats_page_reset_denial_count(void);
+void on_config_save(int value, int final, UI_INPUT_ARG_TYPE arg);
+
+static const ui_input_toggle_t RECORD_AUTO_SESSIONS_INPUT = {
+    ToggleInputValues("Auto-Record Sessions", &Config.record_auto_sessions, on_config_save),
+    .input.help = RECORD_AUTO_SESSIONS_HELP,
+};
 
 static void on_denial_mode_save(const ui_input_select_option_t* option, int final, UI_INPUT_ARG_TYPE arg) {
     if (final) {
@@ -58,6 +66,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     } else {
         ui_menu_add_item(m, _("Start Recording"), on_start_recording, NULL);
     }
+    ui_menu_add_input(m, (ui_input_t*)&RECORD_AUTO_SESSIONS_INPUT);
 
     ui_menu_add_item(m, _("Reset Denial Count"), on_reset_denial_count, NULL);
     ui_menu_add_input(m, (ui_input_t*)&DENIAL_COUNT_MODE_INPUT);

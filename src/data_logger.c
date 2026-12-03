@@ -68,6 +68,8 @@ static struct {
     sample_block_t* last;
     unsigned long recording_start_ms;
     FILE* logfile;
+    // The current recording was started by record_auto_sessions, so the session end stops it.
+    bool auto_started;
 } logger_state;
 
 // The serial protocol starts at average pressure. SD rows prefix it with time and raw pressure
@@ -204,6 +206,7 @@ void data_logger_start_recording(void) {
     if (logger_state.logfile) {
         data_logger_stop_recording();
     }
+    logger_state.auto_started = false;
 
     ui_toast_blocking("%s", _("Preapring recording..."));
 
@@ -257,6 +260,7 @@ void data_logger_start_recording(void) {
 }
 
 bool data_logger_finish_recording(void) {
+    logger_state.auto_started = false;
     if (!logger_state.logfile) return true;
     ui_toast_blocking("%s", _("Stopping..."));
     ESP_LOGI(TAG, "Closing logfile.");
@@ -271,7 +275,37 @@ bool data_logger_is_recording(void) {
     return logger_state.logfile != NULL;
 }
 
+/**
+ * record_auto_sessions: start a recording when a session starts (control leaves manual) and stop
+ * it when the session ends (back to manual), but only a recording started this way. This runs
+ * on the control task, from data_logger_tick, because the logger has no lock: mode changes also
+ * come from the WebSocket and plugin tasks. Acts only on the change of mode, so a missing SD card
+ * gives one error toast per session, not one per tick.
+ */
+static void auto_record_tick(void) {
+    static int last_session_mode = -1;
+    int mode = orgasm_control_get_output_mode();
+    if (last_session_mode < 0) {
+        // First tick after boot: a session already running is not a session start.
+        last_session_mode = mode;
+        return;
+    }
+    bool was_session = last_session_mode != OC_MANUAL_CONTROL;
+    bool is_session = mode != OC_MANUAL_CONTROL;
+    last_session_mode = mode;
+
+    if (!was_session && is_session) {
+        if (Config.record_auto_sessions && !logger_state.logfile) {
+            data_logger_start_recording();
+            logger_state.auto_started = (logger_state.logfile != NULL);
+        }
+    } else if (was_session && !is_session) {
+        if (logger_state.auto_started) data_logger_finish_recording();
+    }
+}
+
 void data_logger_tick(unsigned long tick_ms) {
+    auto_record_tick();
     if (!logger_state.logfile && !Config.classic_serial) return;
 
     recording_sample_t sample = {

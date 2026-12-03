@@ -53,5 +53,6 @@
   "od_detection_armed": true,
   "vibration_mode": 1,
   "denial_count_mode": 0,
+  "record_auto_sessions": false,
   "remote_update_url": "https://xboarder56.github.io/edge-o-matic-3000"
 }

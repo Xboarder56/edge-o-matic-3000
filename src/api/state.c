@@ -4,6 +4,7 @@
  */
 #include "api/index.h"
 #include "config.h"
+#include "data_logger.h"
 #include "drivers/plugin_driver.h"
 #include "eom-hal.h"
 #include "esp_heap_caps.h"
@@ -41,6 +42,7 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(response, "pressure", orgasm_control_get_last_pressure());
     cJSON_AddNumberToObject(response, "denials", edging_stats_page_get_denial_count());
     cJSON_AddBoolToObject(response, "pluginControl", orgasm_control_is_plugin_control());
+    cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
 
     cJSON* lock = cJSON_AddObjectToObject(response, "lock");
     cJSON_AddBoolToObject(lock, "locked", control_lock_is_locked());

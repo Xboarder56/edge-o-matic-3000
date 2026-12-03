@@ -46,6 +46,7 @@ extern "C" {
 #define UPDATE_FREQUENCY_HZ_HELP _HELPSTR("How often the pressure is read and arousal updated (1-100). At 50 this is about 35 times a second. Decay and ramp times do not change with it. Higher = more serial output.")
 #define SENSOR_SENSITIVITY_HELP _HELPSTR("Analog pressure prescaling. Please see instruction manual.")
 #define USE_AVERAGE_VALUES_HELP _HELPSTR("Use average values when calculating arousal. This smooths noisy data.")
+#define RECORD_AUTO_SESSIONS_HELP _HELPSTR("Start an SD-card recording (CSV) each time a session starts (automatic or plugin control) and stop it when you return to manual. A recording you start or stop yourself is left alone. Needs an SD card.")
 #define VIBRATION_MODE_HELP _HELPSTR("Vibration Mode for main vibrator control.")
 
 #define AROUSAL_DECAY_RATE_HELP _HELPSTR("How slowly arousal fades (1-99). Lower values mean faster decay. The default 60 keeps about two thirds per second. Arousal also falls by at least 35 points per second, so high values act much alike. With arousal_decay_mode 1 it is simply the percentage kept per second.")

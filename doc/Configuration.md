@@ -109,6 +109,14 @@ for about 10 seconds and then resume, the detector reports them as a new event (
 `EVT_EDGE_START`, possibly a second `EVT_ORGASM_START`). A longer value makes that less likely.
 Leave it off if a plugin counts orgasm events.
 
+## Recording
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time a session starts (automatic or plugin control) and stop it on return to manual. A recording started or stopped by hand from the Edging menu is left alone. |
+
+A recording holds up to 15 seconds of readings in memory between writes to the card.
+
 ## Updates
 
 | Setting | Default | Meaning |

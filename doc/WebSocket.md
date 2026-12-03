@@ -46,7 +46,8 @@ build supports (since 2.1.1):
 "info": {
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
-    "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents"],
+    "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
+                 "recordingState"],
     "readingsMaxHz": 50,
     "maxFrame": 4096
 }
@@ -226,6 +227,7 @@ connecting without waiting for `readings`. Supports `nonce`.
 |pressure|Numeric|Last pressure reading|
 |denials|Numeric|Denials since boot or the last reset|
 |pluginControl|Boolean|A plugin holds motor control|
+|recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
 |lock|Object|`{"locked": bool, "reason": string}`: the button/encoder lock|
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|
 |wifiOn, btOn|Boolean|Configured radio state|
