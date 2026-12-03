@@ -511,12 +511,23 @@ float orgasm_control_get_arousal_percent() {
 }
 
 void orgasm_control_increment_arousal_threshold(int threshold) {
-    orgasm_control_set_arousal_threshold(Config.sensitivity_threshold + threshold);
+    int current = Config.sensitivity_threshold;
+    long next = (long)current + threshold;
+    if (threshold > 0) {
+        // The knob had no upper end: a long turn could set a limit arousal never reaches, so the
+        // motor never stopped. Stop where the menu stops, without lowering a higher value that was
+        // set on purpose in the config file or over the API.
+        int cap = current > OC_AROUSAL_LIMIT_MENU_MAX ? current : OC_AROUSAL_LIMIT_MENU_MAX;
+        if (next > cap) next = cap;
+    }
+    orgasm_control_set_arousal_threshold((int)next);
 }
 
 void orgasm_control_set_arousal_threshold(int threshold) {
     // Sensitivity threshold of 0 prevents horrible issues from happening.
     // It also prevents confusing the customers, which is a big win I'd say.
+    // The top matches the config file limit (arousal is a 16-bit value).
+    if (threshold > 65535) threshold = 65535;
     Config.sensitivity_threshold = threshold >= 10 ? threshold : 10;
     config_enqueue_save(300);
 }

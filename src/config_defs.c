@@ -299,7 +299,8 @@ static void _validate_ranges(config_t* cfg) {
         }
         CLAMP(od_auto_rezero_ms, min_ms, INT_MAX);
     }
-    CLAMP(od_clench_arousal_boost_amount, 0, INT_MAX);
+    // Same range as the menu. Larger values turned one clench into an instant denial.
+    CLAMP(od_clench_arousal_boost_amount, 0, 50);
 }
 
 static void _validate_config(config_t* cfg) {

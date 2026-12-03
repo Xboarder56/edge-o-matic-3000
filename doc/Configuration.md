@@ -49,7 +49,7 @@ time and are unchanged.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `sensitivity_threshold` | 600 | The Arousal Limit: arousal at which the motor stops. Lower stops sooner. |
+| `sensitivity_threshold` | 600 | The Arousal Limit: arousal at which the motor stops. Lower stops sooner. 10-2048 from the menu and the main-screen knob; up to 65535 in the config file or over the API. |
 | `motor_min_speed`, `motor_max_speed` | 10, 128 | Speed range of the automatic ramp (0-255). |
 | `motor_ramp_time_s` | 30 | See the timing table. |
 | `cooldown_delay_ms` | 1000 | Pause after a denial before the motor restarts. |
@@ -81,7 +81,7 @@ time and are unchanged.
 | `od_auto_rezero_ms` | 0 | Un-stick the detector, see below. 0 off; otherwise 30000 or more. |
 | `od_auto_rezero_before_orgasm` | false | Also re-zero before an orgasm has been reported. |
 | `od_clench_arousal_boost` | false | While a clench is detected, add to arousal (so a clench brings the stop sooner). This is the only way the detector affects the motor. |
-| `od_clench_arousal_boost_amount` | 5 | See the timing table. |
+| `od_clench_arousal_boost_amount` | 5 | 0-50. See the timing table. |
 
 ### A stuck detector and `od_auto_rezero_ms`
 

@@ -1,6 +1,7 @@
 #include "assets/config_help.h"
 #include "config.h"
 #include "esp_log.h"
+#include "orgasm_control.h"
 #include "ui/menu.h"
 #include "util/unit_str.h"
 #include <math.h>
@@ -90,7 +91,7 @@ static const ui_input_numeric_t AROUSAL_HOLDOFF_INPUT = {
 
 static const ui_input_numeric_t AROUSAL_LIMIT_INPUT = {
     UnsignedInputValues("Arousal Limit", &Config.sensitivity_threshold, "", on_config_save),
-    .max = 2048,
+    .max = OC_AROUSAL_LIMIT_MENU_MAX,
     .input.help = SENSITIVITY_THRESHOLD_HELP
 };
 

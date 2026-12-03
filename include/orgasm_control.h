@@ -54,6 +54,11 @@ oc_bool_t orgasm_control_updated(void);
 // esp_timer ms of the last control-loop sample; changes once per tick.
 unsigned long orgasm_control_get_last_update_ms(void);
 void orgasm_control_clear_update_flag(void);
+// Highest Arousal Limit the settings menu, the main-screen knob and the plugin "adjust" action
+// reach. A higher value can still be set in the config file, over the API or by a plugin "set".
+#define OC_AROUSAL_LIMIT_MENU_MAX 2048
+// Change the Arousal Limit by a step (knob, plugin action). Raising stops at
+// OC_AROUSAL_LIMIT_MENU_MAX, or at the current value if that is already higher.
 void orgasm_control_increment_arousal_threshold(int threshold);
 void orgasm_control_set_arousal_threshold(int threshold);
 int orgasm_control_get_arousal_threshold(void);

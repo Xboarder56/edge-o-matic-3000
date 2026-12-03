@@ -63,6 +63,11 @@ plugin was still sending to it; the teardown and the plugin's `disconnect` handl
 plugin task, after everything else has finished with the accessory. Disconnecting from the
 Connected Accessories menu is safe even if the accessory has already gone.
 
+Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
+stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
+the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu
+(a config file could hold any value, and a large one made one clench an instant denial).
+
 ## 2.1.0 (2026-12-02): first stable release of this fork
 
 **Community firmware, not an official Maus-Tec release.** This is the Xboarder56 fork of the
