@@ -12,7 +12,7 @@ static const char* TAG = "orgasm_detection";
 // How long the pressure must have been steady before a stale baseline is re-seeded. Contractions
 // of one orgasm can pause; a pause shorter than this never ends the DETECTED state. If
 // od_recovery_ms plus one second is longer, that applies instead.
-#define OD_REBASELINE_QUIET_MS 10000UL
+#define OD_AUTO_REZERO_QUIET_MS 10000UL
 
 // A gap between two readings longer than this starts the steady run again. It has to be shorter
 // than a contraction, so that a blocked main loop cannot hide one, and longer than any ordinary
@@ -276,21 +276,21 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
     // itself has moved up (the plug was inflated or re-seated, the user changed posture), that
     // never happens and the detector reports nothing more for the rest of the session. A muscle
     // contraction relaxes again; a new resting level does not. So when the detector has been in
-    // DETECTED with the pressure away from the baseline for od_rebaseline_ms, and the pressure is
+    // DETECTED with the pressure away from the baseline for od_auto_rezero_ms, and the pressure is
     // steady, take the current resting level as the new baseline and return to IDLE. Nothing
     // changes before that time has passed, and nothing changes before an orgasm has been
-    // reported. od_rebaseline_ms 0 (the default) switches this off.
+    // reported. od_auto_rezero_ms 0 (the default) switches this off.
     //
-    // The pressure must be steady because an orgasm can last longer than od_rebaseline_ms. A
+    // The pressure must be steady because an orgasm can last longer than od_auto_rezero_ms. A
     // baseline set between two contractions would make each further contraction look like the
     // start of a new event, and a second orgasm would be reported. While the pressure still
     // swings, the timer keeps running and the re-seed follows once the pressure has been steady
-    // for OD_REBASELINE_QUIET_MS. Contractions that resume after a longer pause than that are
+    // for OD_AUTO_REZERO_QUIET_MS. Contractions that resume after a longer pause than that are
     // reported as a new event (extra edge starts, and a second orgasm start if they form a regular
     // series again); no fixed time can rule that out, which is why this is off unless
-    // od_rebaseline_ms is set.
+    // od_auto_rezero_ms is set.
     //
-    // With od_rebaseline_all_states the same release also applies to SUSTAINED and RHYTHMIC. That
+    // With od_auto_rezero_before_orgasm the same release also applies to SUSTAINED and RHYTHMIC. That
     // stops a stale SUSTAINED state from reporting an orgasm the next time arousal reaches the
     // gate, but a stale SUSTAINED state also keeps listening for rhythmic contractions without
     // the dropout rule, so a few detections that depend on that are lost.
@@ -301,16 +301,16 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
     // range, a resting level at the edge of it would restart the timer on every noisy reading
     // without ever staying inside for od_recovery_ms, and the detector would stay stuck.
     bool timer_restart = (pressure_above_baseline < Config.od_sustained_threshold / 4);
-    bool watched = Config.od_rebaseline_all_states ? (det.state != OD_STATE_IDLE)
+    bool watched = Config.od_auto_rezero_before_orgasm ? (det.state != OD_STATE_IDLE)
                                                    : (det.state == OD_STATE_DETECTED);
-    int rebaseline_ms = Config.od_rebaseline_ms;
+    int rezero_ms = Config.od_auto_rezero_ms;
     if (!watched || timer_restart) {
         det.last_near_baseline_ms = now;
-    } else if (rebaseline_ms > 0 &&
-               (now - det.last_near_baseline_ms) > (unsigned long)rebaseline_ms) {
+    } else if (rezero_ms > 0 &&
+               (now - det.last_near_baseline_ms) > (unsigned long)rezero_ms) {
         // Never shorter than the normal recovery plus a second: where the normal recovery rule
         // applies, it decides first.
-        unsigned long quiet_ms = OD_REBASELINE_QUIET_MS;
+        unsigned long quiet_ms = OD_AUTO_REZERO_QUIET_MS;
         if (Config.od_recovery_ms > 0 &&
             (unsigned long)Config.od_recovery_ms + 1000UL > quiet_ms) {
             quiet_ms = (unsigned long)Config.od_recovery_ms + 1000UL;
@@ -318,7 +318,7 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
         if ((now - det.steady_start_ms) >= quiet_ms) {
             det.baseline = (float)det.steady_min;
             ESP_LOGI(
-                TAG, "Baseline stale for %d ms, re-seeded at %.0f", rebaseline_ms, det.baseline
+                TAG, "Detector stuck for %d ms, re-zeroed at %.0f", rezero_ms, det.baseline
             );
             _reset_to_idle();
             det.last_near_baseline_ms = now;

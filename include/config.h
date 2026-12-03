@@ -198,9 +198,9 @@ struct config {
     // event: extra EVT_EDGE_START events, at least one and one for each contraction that relaxes
     // fully before the next, and a second EVT_ORGASM_START if a regular series is recognised
     // again. A larger value such as 120000 makes that less likely.
-    int od_rebaseline_ms;
-    // Apply od_rebaseline_ms to the SUSTAINED and RHYTHMIC states as well.
-    bool od_rebaseline_all_states;
+    int od_auto_rezero_ms;
+    // Apply od_auto_rezero_ms to the SUSTAINED and RHYTHMIC states as well.
+    bool od_auto_rezero_before_orgasm;
     // Feed clench events back into arousal accumulator.
     bool od_clench_arousal_boost;
     // Arousal boost per tick while in sustained phase.

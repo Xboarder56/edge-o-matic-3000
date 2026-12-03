@@ -31,22 +31,23 @@ boost now follow real time instead of the number of control-loop passes, at the 
   slower below 50 (at 34, about 61 s before and about 85 s now).
 - Arousal starts at 0 at power-on instead of jumping to the resting pressure, and stops at 65535
   instead of wrapping around.
-- **New setting `od_rebaseline_ms`, off (0) by default** (config file or `configSet`): un-sticks
-  the orgasm detector. Once the resting pressure has moved up (re-inflating, a change of posture)
-  the detector can stay in its "detected" state for the rest of the session and report nothing
-  more. With a value of 30000 or more it takes the current resting pressure as its new baseline
-  after that many ms away from the old one, once the pressure has been steady for 10 seconds.
-  **Known side effect when on:** if an orgasm lasts longer than the set time and its contractions
-  pause for about 10 seconds or more (or `od_recovery_ms` plus 1 second, if that is longer) and
-  then resume, the detector takes them for a new event. It reports extra `EVT_EDGE_START` events,
-  at least one and one for each contraction that relaxes fully before the next, and a second
-  `EVT_ORGASM_START` if it recognises a regular series again. A larger value such as 120000 makes
-  that less likely. Leave it off if a plugin acts on those events. `od_rebaseline_all_states`
-  extends it to the phases before a detection.
+- **New setting `od_auto_rezero_ms`, off (0) by default** (config file or `configSet`): un-sticks
+  the orgasm detector. The detector measures clenches against the resting pressure; once the
+  resting pressure has moved up (re-inflating, a change of position) it can stay in its "detected"
+  state for the rest of the session and report nothing more. With a value of 30000 or more
+  (120000 is a good value) it re-zeroes on the current pressure after that many ms off the old
+  resting level, once the pressure has been steady for 10 seconds. It does not affect the motor or
+  edging. **Known side effect when on:** if an orgasm lasts longer than the set time and its
+  contractions pause for about 10 seconds or more (or `od_recovery_ms` plus 1 second, if that is
+  longer) and then resume, the detector takes them for a new event. It reports extra
+  `EVT_EDGE_START` events, at least one and one for each contraction that relaxes fully before the
+  next, and a second `EVT_ORGASM_START` if it recognises a regular series again. A larger value
+  makes that less likely. Leave it off if a plugin counts those events.
+  `od_auto_rezero_before_orgasm` also applies it before an orgasm has been reported.
 
 Documentation: [`doc/Configuration.md`](doc/Configuration.md) explains every setting, how
-edging and the orgasm detector relate, what the timing settings mean in practice and the detector
-latch. [`examples/config.json`](examples/config.json) now lists every setting at its default. The
+edging and the orgasm detector relate, what the timing settings mean in practice and the stuck
+detector. [`examples/config.json`](examples/config.json) now lists every setting at its default. The
 help text for `update_frequency_hz` and `od_clench_arousal_boost_amount` is corrected.
 
 ## 2.1.0 (2026-12-02): first stable release of this fork

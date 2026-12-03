@@ -78,29 +78,36 @@ time and are unchanged.
 | `od_rhythmic_interval_variance_ms` | 200 | How regular the series must be. |
 | `od_rhythmic_timeout_ms` | 1500 | No contraction for this long: back to the sustained path. |
 | `od_recovery_ms` | 3000 | Time back at the baseline after a detection before the detector is idle again. |
-| `od_rebaseline_ms` | 0 | Latch release, see below. 0 off; otherwise 30000 or more. |
-| `od_rebaseline_all_states` | false | Apply the latch release before a detection too. |
+| `od_auto_rezero_ms` | 0 | Un-stick the detector, see below. 0 off; otherwise 30000 or more. |
+| `od_auto_rezero_before_orgasm` | false | Also re-zero before an orgasm has been reported. |
 | `od_clench_arousal_boost` | false | While a clench is detected, add to arousal (so a clench brings the stop sooner). This is the only way the detector affects the motor. |
 | `od_clench_arousal_boost_amount` | 5 | See the timing table. |
 
-### The detector latch and `od_rebaseline_ms`
+### A stuck detector and `od_auto_rezero_ms`
 
-The detector compares the pressure with a resting **baseline**. Once it has left idle, the baseline
-can only move down. If the resting pressure then rises and stays up (the plug re-inflated, a change
-of posture, the plug settling), every reading looks like a clench: the detector stays in its
-detected state for the rest of the session and sends no more events. That is the latch. It does
-not affect arousal or the motor (unless `od_clench_arousal_boost` is on); it silences the
-detector's events and log entries.
+The detector measures clenches against your **resting pressure** (its zero point). While nothing is
+happening, that zero point slowly follows the pressure up and down. Once the detector thinks a
+clench has started, it holds the zero point (it may only move down), so that a long clench is not
+mistaken for the new resting level.
 
-With `od_rebaseline_ms` set (120000, two minutes, is a sensible value), once the pressure has stayed
-away from the baseline that long **and** has been steady for 10 seconds (or `od_recovery_ms` plus
-1 second, if longer), the detector takes the current resting pressure as its new baseline and
-returns to idle.
+If the resting pressure itself rises at that moment and stays up (the plug re-inflated, a change of
+position, the plug settling), every later reading looks like a clench. The detector reports an
+orgasm and then waits for the pressure to return to the old zero point, which never happens: it
+stays in its detected state for the rest of the session and reports nothing more. Like a kitchen
+scale zeroed with a light bowl that then gets a heavier one: it shows "weight added" forever.
+
+This does not affect arousal, the motor or edging (unless `od_clench_arousal_boost` is on). It
+silences the detector's events and its columns in recordings.
+
+With `od_auto_rezero_ms` set (120000, two minutes, is a good value), once the pressure has stayed
+off the old zero point that long **and** has been steady for 10 seconds (or `od_recovery_ms` plus
+1 second, if longer), the detector re-zeroes on the current pressure and starts watching again. A
+real orgasm does not stay steady for 10 seconds; a new resting level does.
 
 Side effect when on: if a single orgasm lasts longer than that time, and its contractions pause
 for about 10 seconds and then resume, the detector reports them as a new event (extra
 `EVT_EDGE_START`, possibly a second `EVT_ORGASM_START`). A longer value makes that less likely.
-Leave it off if a plugin relies on exactly one orgasm event per orgasm.
+Leave it off if a plugin counts orgasm events.
 
 ## Updates
 

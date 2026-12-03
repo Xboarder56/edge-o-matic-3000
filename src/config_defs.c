@@ -285,19 +285,19 @@ static void _validate_ranges(config_t* cfg) {
     CLAMP(od_arousal_gate_percent, 0, 100);
     CLAMP(od_recovery_ms, 0, INT_MAX);
     // 0 is off. Anything shorter than 30 s could end DETECTED while an orgasm is still going on.
-    // With od_rebaseline_all_states it must also leave the sustained fallback time, and a second
+    // With od_auto_rezero_before_orgasm it must also leave the sustained fallback time, and a second
     // on top, to pass first. A value raised for that reason stays raised when
-    // od_rebaseline_all_states is turned off again: the original value is not kept anywhere, and
+    // od_auto_rezero_before_orgasm is turned off again: the original value is not kept anywhere, and
     // the longer time is valid and the more cautious of the two.
-    CLAMP(od_rebaseline_ms, 0, INT_MAX);
-    if (cfg->od_rebaseline_ms != 0) {
+    CLAMP(od_auto_rezero_ms, 0, INT_MAX);
+    if (cfg->od_auto_rezero_ms != 0) {
         int min_ms = 30000;
-        if (cfg->od_rebaseline_all_states && cfg->od_sustained_fallback_ms > min_ms - 1000) {
+        if (cfg->od_auto_rezero_before_orgasm && cfg->od_sustained_fallback_ms > min_ms - 1000) {
             min_ms = cfg->od_sustained_fallback_ms > INT_MAX - 1000
                          ? INT_MAX
                          : cfg->od_sustained_fallback_ms + 1000;
         }
-        CLAMP(od_rebaseline_ms, min_ms, INT_MAX);
+        CLAMP(od_auto_rezero_ms, min_ms, INT_MAX);
     }
     CLAMP(od_clench_arousal_boost_amount, 0, INT_MAX);
 }
