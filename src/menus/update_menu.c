@@ -78,8 +78,16 @@ static void on_local_update_found(const um_update_info_t* info, void* arg) {
 }
 
 static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
-    // Some BLE drivers run independent patterns. There is no shared stop/ack command.
-    // Pairing starts from the main UI, so no new connection can start inside this menu.
+    // Some BLE drivers run independent patterns. There is no shared stop/ack command, so
+    // disconnect them: each plugin's disconnect handler runs on the plugin task, so this must
+    // finish before update mode pauses it. Pairing starts from the main UI, so no new connection
+    // can start inside this menu.
+    if (bluetooth_manager_has_connections()) {
+        ui_toast_blocking("%s", _("Disconnecting accessories..."));
+        bluetooth_manager_disconnect_all(BLUETOOTH_DISCONNECT_TIMEOUT_MS);
+        ui_toast_clear();
+    }
+    // One that did not go in time: refuse, as before.
     if (bluetooth_manager_has_connections()) {
         ui_toast("%s", _("Stop and disconnect Bluetooth accessories first."));
         return;

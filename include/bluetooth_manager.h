@@ -64,6 +64,15 @@ bool bluetooth_manager_start(void);
 #define BLUETOOTH_CONNECT_NO_RESULT (-1)
 bool bluetooth_manager_has_connections(void);
 
+// How long bluetooth_manager_disconnect_all() waits before giving up, for the menus.
+#define BLUETOOTH_DISCONNECT_TIMEOUT_MS 3000
+
+// Asks every accessory to disconnect, then waits (polling, up to timeout_ms) until each
+// connection has been released: the plugin's disconnect handler has run and the peer is freed.
+// The release happens on the plugin task, so call this from another task, and before update mode
+// pauses the plugin task. Returns whether no connection is left.
+bool bluetooth_manager_disconnect_all(uint32_t timeout_ms);
+
 void bluetooth_manager_start_advertising(void);
 void bluetooth_manager_stop_advertising(void);
 void bluetooth_manager_start_scan(bluetooth_manager_scan_callback_t on_result, void* arg);

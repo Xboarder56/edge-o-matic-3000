@@ -31,13 +31,13 @@ static void on_bluetooth_state_save(int value, int final, UI_INPUT_ARG_TYPE arg)
     if (!final) return;
 
     if (!value) {
-        // A plugin's disconnect handler would run after the stack is gone, and some drivers run
-        // patterns on their own; same rule as the Update menu.
+        // Disconnect accessories first, while the stack still runs, so each plugin's disconnect
+        // handler can still reach its accessory (some drivers run patterns on their own). If one
+        // does not go in time, deinit releases it anyway.
         if (bluetooth_manager_has_connections()) {
-            Config.bt_on = true;
-            ui_toast("%s", _("Stop and disconnect Bluetooth accessories first."));
-            ui_reenter_menu();
-            return;
+            ui_toast_blocking("%s", _("Disconnecting accessories..."));
+            bluetooth_manager_disconnect_all(BLUETOOTH_DISCONNECT_TIMEOUT_MS);
+            ui_toast_clear();
         }
         bluetooth_manager_deinit();
     } else if (!bluetooth_manager_start()) {

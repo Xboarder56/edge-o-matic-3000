@@ -556,6 +556,18 @@ void plugin_driver_disconnect_peer(peer_t* peer) {
     if (f.peer != NULL) ESP_LOGI(TAG, "disconnect: accessory already gone");
 }
 
+static void disconnect_all_cb(mta_driver_instance_t* instance, void* arg) {
+    (void)arg;
+    ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
+    // Pinned by the walk, so ctx and its peer are not freed meanwhile (see disconnect_cb). A peer
+    // whose connection already ended has conn_handle NONE: nothing to do.
+    if (ctx != NULL && ctx->peer != NULL) bluetooth_manager_disconnect(ctx->peer);
+}
+
+void plugin_driver_disconnect_all(void) {
+    mta_driver_instance_foreach(disconnect_all_cb, NULL);
+}
+
 static void ctx_start_op(ble_conn_ctx_t* ctx);
 static void rx_deliver_all(void);
 

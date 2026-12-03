@@ -218,6 +218,22 @@ int bluetooth_manager_connect(peer_t* peer) {
     return _connect_status;
 }
 
+bool bluetooth_manager_disconnect_all(uint32_t timeout_ms) {
+    if (!bluetooth_manager_has_connections()) return true;
+
+    plugin_driver_disconnect_all();
+
+    TickType_t start = xTaskGetTickCount();
+    while (bluetooth_manager_has_connections()) {
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(timeout_ms)) {
+            ESP_LOGW(TAG, "Accessories still connected after %u ms", (unsigned)timeout_ms);
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
+}
+
 int bluetooth_manager_disconnect(peer_t* peer) {
     int rc;
 

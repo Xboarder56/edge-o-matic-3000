@@ -142,6 +142,14 @@ void plugin_driver_bluetooth_stopped(void);
 void plugin_driver_disconnect_peer(peer_t* peer);
 
 /**
+ * @brief Request disconnection of every accessory bound to a driver plugin.
+ *
+ * Returns at once; each connection is released on the plugin task when its disconnect arrives
+ * (see bluetooth_manager_disconnect_all()).
+ */
+void plugin_driver_disconnect_all(void);
+
+/**
  * @brief Tick all active plugin connections.
  *
  * Releases connections that have ended, then flushes pending TX buffers for each connection.
