@@ -12,6 +12,7 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
+#include <string.h>
 
 static const char* TAG = "bluetooth_manager";
 static bluetooth_manager_scan_callback_t _scan_callback;
@@ -24,13 +25,53 @@ static bool _running;
 static volatile int _connect_status;
 // Includes a connection from submission until failure or completion of disconnect cleanup.
 // A peer is counted even when no plugin has claimed it.
+//
+// Accounting. Invariant, under connection_lock:
+//   connections == (attempt_state == ATTEMPT_PENDING ? 1 : 0)
+//                  + links whose CONNECT success was seen and whose release has not finished.
+//  - bluetooth_manager_connect() adds 1 and sets PENDING. PENDING is cleared exactly once, each
+//    time with its matching change: ble_gap_connect() fails (no event follows): -1; the CONNECT
+//    event for it arrives first: -1 on an error, kept on success (the link now holds it); or
+//    it gives up waiting (BLUETOOTH_CONNECT_NO_RESULT): -1, attempt marked abandoned.
+//  - Any other CONNECT event (one for an abandoned attempt): nothing on an error; +1 on success
+//    (the link holds it), and the link is terminated since nobody owns it.
+//  - A link's DISCONNECT ends its count: on the plugin task (bluetooth_manager_free_peer()) or
+//    directly when the event carries no peer.
+// The give-up and the handler test and change attempt_state in one critical section, so exactly
+// one of them clears PENDING. This holds whichever attempt an event is attributed to.
 static portMUX_TYPE connection_lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned connections;
+// Handles of the links that are up (CONNECT success until DISCONNECT), claimed by a plugin or
+// not, so bluetooth_manager_disconnect_all() can end every one of them. Under connection_lock.
+static uint16_t live_handles[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+static size_t live_count;
+// The connection attempt bluetooth_manager_connect() is waiting for. NimBLE runs one connect
+// procedure at a time (ble_gap_connect() returns BLE_HS_EALREADY while one is pending), so a
+// CONNECT event that does not match it belongs to an earlier, abandoned attempt. Under
+// connection_lock.
+typedef enum { ATTEMPT_NONE, ATTEMPT_PENDING, ATTEMPT_ABANDONED } attempt_state_t;
+static attempt_state_t attempt_state;
+static const peer_t* attempt_peer;
 
 static void connection_finished(void) {
     portENTER_CRITICAL(&connection_lock);
     if (connections > 0) --connections;
     portEXIT_CRITICAL(&connection_lock);
+}
+
+// connection_lock held.
+static void track_handle_locked(uint16_t handle) {
+    if (live_count < CONFIG_BT_NIMBLE_MAX_CONNECTIONS) live_handles[live_count++] = handle;
+}
+
+// connection_lock held.
+static void untrack_handle_locked(uint16_t handle) {
+    for (size_t i = 0; i < live_count; i++) {
+        if (live_handles[i] == handle) {
+            live_handles[i] = live_handles[--live_count];
+            return;
+        }
+    }
 }
 
 bool bluetooth_manager_has_connections(void) {
@@ -88,6 +129,12 @@ void bluetooth_manager_init(void) {
 
     if (_running) return;
     _ble_connect_sem = xSemaphoreCreateBinary();
+    // Nothing from a previous run can still arrive: the host task has ended.
+    portENTER_CRITICAL(&connection_lock);
+    attempt_state = ATTEMPT_NONE;
+    attempt_peer = NULL;
+    live_count = 0;
+    portEXIT_CRITICAL(&connection_lock);
 
     esp_nimble_hci_and_controller_init();
     nimble_port_init();
@@ -121,8 +168,19 @@ bool bluetooth_manager_deinit(void) {
     // connection is still up and then calls NimBLE; it can be held up between the two (e.g. on
     // its TX mutex). Stopping NimBLE under it would crash. Once every connection has been
     // released no plugin has a connection left to call NimBLE for, so stop only then.
-    if (bluetooth_manager_has_connections()) {
-        ESP_LOGW(TAG, "Not stopping Bluetooth: accessories still connected");
+    portENTER_CRITICAL(&connection_lock);
+    unsigned counted = connections;
+    size_t live = live_count;
+    uint16_t handles[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    memcpy(handles, live_handles, live * sizeof(handles[0]));
+    portEXIT_CRITICAL(&connection_lock);
+    if (counted != 0) {
+        // Logged so that a leaked count shows up on the serial console.
+        ESP_LOGW(
+            TAG, "Not stopping Bluetooth: %u connection(s) counted, %u link(s) up", counted,
+            (unsigned)live
+        );
+        for (size_t i = 0; i < live; i++) ESP_LOGW(TAG, "  link up: handle %u", handles[i]);
         return false;
     }
 
@@ -202,9 +260,16 @@ int bluetooth_manager_connect(peer_t* peer) {
 
     portENTER_CRITICAL(&connection_lock);
     ++connections;
+    attempt_state = ATTEMPT_PENDING;
+    attempt_peer = peer;
     portEXIT_CRITICAL(&connection_lock);
     rc = ble_gap_connect(own_addr_type, &peer->addr, 30000, NULL, blecent_gap_event, (void*)peer);
     if (rc != 0) {
+        // No GAP event follows.
+        portENTER_CRITICAL(&connection_lock);
+        attempt_state = ATTEMPT_NONE;
+        attempt_peer = NULL;
+        portEXIT_CRITICAL(&connection_lock);
         connection_finished();
         ESP_LOGE(
             TAG,
@@ -224,7 +289,19 @@ int bluetooth_manager_connect(peer_t* peer) {
         ESP_LOGE(TAG, "No connection result after 35 s; cancelling");
         ble_gap_conn_cancel();
         if (xSemaphoreTake(_ble_connect_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
-            return BLUETOOTH_CONNECT_NO_RESULT;
+            // Give up, unless the event came in just now. Whoever changes attempt_state first
+            // (here or the GAP handler) accounts for the attempt.
+            portENTER_CRITICAL(&connection_lock);
+            bool abandoned = attempt_state == ATTEMPT_PENDING;
+            if (abandoned) {
+                attempt_state = ATTEMPT_ABANDONED;
+                if (connections > 0) --connections;
+            }
+            portEXIT_CRITICAL(&connection_lock);
+            if (abandoned) return BLUETOOTH_CONNECT_NO_RESULT;
+            // The handler took it: it signals right after deciding (every path for the current
+            // attempt does), so this wait is short, and its result is final.
+            xSemaphoreTake(_ble_connect_sem, portMAX_DELAY);
         }
     }
 
@@ -245,7 +322,33 @@ bool bluetooth_manager_disconnect_all(void) {
     // this blocks the UI. Only the task watchdog's idle-task check is enabled, which the delay
     // below keeps fed. Running out of time means the stack is misbehaving: callers then leave
     // Bluetooth on (bluetooth_manager_deinit() refuses anyway).
-    uint32_t timeout_ms = plugin_driver_disconnect_all() + BLUETOOTH_DISCONNECT_MARGIN_MS;
+    // Every link that is up, claimed by a plugin or not (e.g. one whose terminate failed after no
+    // driver matched it). A connection that is counted but no longer up is already being
+    // released on the plugin task. No new link can come up meanwhile: connecting runs on this
+    // (main) task.
+    portENTER_CRITICAL(&connection_lock);
+    size_t count = live_count;
+    uint16_t handles[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    memcpy(handles, live_handles, count * sizeof(handles[0]));
+    portEXIT_CRITICAL(&connection_lock);
+
+    uint32_t longest_ms = 0;
+    for (size_t i = 0; i < count; i++) {
+        struct ble_gap_conn_desc desc;
+        // Current value (a connection parameter update may have changed it since connecting).
+        if (ble_gap_conn_find(handles[i], &desc) == 0) {
+            uint32_t ms = (uint32_t)desc.supervision_timeout * 10; // 10 ms units
+            if (ms > longest_ms) longest_ms = ms;
+        }
+        // Same reason as bluetooth_manager_disconnect(). Already ending (EALREADY) or gone
+        // (ENOTCONN) is fine.
+        int rc = ble_gap_terminate(handles[i], BLE_ERR_REM_USER_CONN_TERM);
+        if (rc != 0 && rc != BLE_HS_EALREADY && rc != BLE_HS_ENOTCONN) {
+            ESP_LOGW(TAG, "Terminating handle %u failed; rc=%d", handles[i], rc);
+        }
+    }
+
+    uint32_t timeout_ms = longest_ms + BLUETOOTH_DISCONNECT_MARGIN_MS;
     if (timeout_ms < BLUETOOTH_DISCONNECT_MIN_WAIT_MS) timeout_ms = BLUETOOTH_DISCONNECT_MIN_WAIT_MS;
     if (timeout_ms > BLUETOOTH_DISCONNECT_MAX_WAIT_MS) timeout_ms = BLUETOOTH_DISCONNECT_MAX_WAIT_MS;
 
@@ -403,10 +506,48 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
         // Do something with this event...
         return 0;
 
-    case BLE_GAP_EVENT_CONNECT:
+    case BLE_GAP_EVENT_CONNECT: {
         /* A new connection was established or a connection attempt failed. */
-        if (event->connect.status != 0) {
-            connection_finished();
+        // Decide, together with the accounting, whether bluetooth_manager_connect() is still
+        // waiting for this attempt (see "Accounting" at the top).
+        bool up = event->connect.status == 0;
+        portENTER_CRITICAL(&connection_lock);
+        bool current = attempt_state == ATTEMPT_PENDING && attempt_peer == arg;
+        if (current || attempt_peer == arg) {
+            attempt_state = ATTEMPT_NONE;
+            attempt_peer = NULL;
+        }
+        if (current) {
+            if (!up && connections > 0) --connections;
+        } else if (up) {
+            ++connections; // abandoned attempt's link: its DISCONNECT decrements
+        }
+        if (up) track_handle_locked(event->connect.conn_handle);
+        portEXIT_CRITICAL(&connection_lock);
+
+        if (!current) {
+            // bluetooth_manager_connect() gave up on this attempt and its caller let go of the
+            // peer without freeing it (NimBLE could still use it).
+            peer_t* peer = (peer_t*)arg;
+            ESP_LOGW(
+                TAG, "Late result for an abandoned connection attempt; status=%d",
+                event->connect.status
+            );
+            // After an error there is nothing to do; the peer stays allocated as the caller left
+            // it (a menu item may still point at it).
+            if (!up) return 0;
+            // Nobody owns this link: drop it. Its DISCONNECT frees the peer and ends the count;
+            // if terminating fails, it stays tracked for bluetooth_manager_disconnect_all().
+            if (peer != NULL) {
+                peer->conn_handle = event->connect.conn_handle;
+                bluetooth_manager_disconnect(peer);
+            } else {
+                ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            }
+            return 0;
+        }
+
+        if (!up) {
             /* Connection attempt failed; resume scanning. */
             ESP_LOGI(TAG, "ERROR: Connection failed; status=%d", event->connect.status);
             // blecent_scan();
@@ -428,24 +569,19 @@ static int blecent_gap_event(struct ble_gap_event* event, void* arg) {
             }
 
             peer->conn_handle = event->connect.conn_handle;
-
-            /* Remember peer. */
-            // rc = peer_add(event->connect.conn_handle);
-            if (rc != 0) {
-                ESP_LOGE(TAG, "Failed to add peer; rc=%d", rc);
-                bluetooth_manager_disconnect(peer);
-                return 0;
-            }
-
             _connect_status = 0;
             xSemaphoreGive(_ble_connect_sem);
         }
 
         return 0;
+    }
 
     case BLE_GAP_EVENT_DISCONNECT:
         /* Connection terminated (remote or local). */
         ESP_LOGI(TAG, "disconnect; reason=%d", event->disconnect.reason);
+        portENTER_CRITICAL(&connection_lock);
+        untrack_handle_locked(event->disconnect.conn.conn_handle);
+        portEXIT_CRITICAL(&connection_lock);
 
         {
             peer_t* peer = (peer_t*)arg;

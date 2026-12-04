@@ -63,7 +63,9 @@ bool bluetooth_manager_start(void);
 
 // bluetooth_manager_connect() returns this only if NimBLE never reported the outcome of the
 // attempt (not expected: it reports a timeout after 30 s). The caller must then NOT free the
-// peer, because NimBLE may still reference it as the GAP callback argument.
+// peer, because NimBLE may still reference it as the GAP callback argument. The attempt no longer
+// counts as a connection. Should its result still arrive, a link that came up is dropped (and the
+// peer is freed once it is down, as for any link); after an error the peer stays allocated.
 #define BLUETOOTH_CONNECT_NO_RESULT (-1)
 bool bluetooth_manager_has_connections(void);
 
@@ -72,7 +74,8 @@ bool bluetooth_manager_has_connections(void);
 #define BLUETOOTH_DISCONNECT_MARGIN_MS 1000
 #define BLUETOOTH_DISCONNECT_MAX_WAIT_MS 10000
 
-// Asks every accessory to disconnect, then waits (polling) until each connection has been
+// Asks every connected accessory to disconnect (every link that is up, whether a plugin claimed
+// it or not), then waits (polling) until each connection has been
 // released: the plugin's disconnect handler has run and the peer is freed. The wait lasts as long
 // as the slowest link may take to end (its supervision timeout plus a margin, at least 3 s, at
 // most 10 s), so it times out only if the stack misbehaves. The release happens on the plugin
