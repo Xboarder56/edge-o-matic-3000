@@ -45,6 +45,18 @@ void api_broadcast_readings(void) {
     cJSON_AddNumberToObject(root, "detectSustainedMs", orgasm_detection_get_sustained_ms());
     cJSON_AddNumberToObject(root, "detectLastIntervalMs", orgasm_detection_get_last_interval_ms());
 
+    // The rest of what a recording row holds, and which control sample this is (2.1.1). The
+    // sample's number, time, limit, low point and control state are one snapshot.
+    orgasm_control_sample_info_t sample;
+    orgasm_control_get_sample_info(&sample);
+    cJSON_AddNumberToObject(root, "threshold", sample.threshold);
+    cJSON_AddStringToObject(root, "detectMode", orgasm_detection_last_was_rhythmic() ? "R" : "S");
+    cJSON_AddNumberToObject(root, "seq", sample.seq);
+    cJSON_AddNumberToObject(root, "sampleMs", sample.sample_ms);
+    cJSON_AddStringToObject(root, "ctl", sample.ctl);
+    cJSON_AddNumberToObject(root, "ctlLeftMs", sample.ctl_left_ms);
+    cJSON_AddNumberToObject(root, "trough", sample.trough);
+
     websocket_broadcast(payload, WS_BROADCAST_READINGS);
     cJSON_Delete(payload);
 }
@@ -111,6 +123,10 @@ static void _on_device_event(
 
     if (!strcmp(event, EVT_MODE_SET)) {
         cJSON_AddStringToObject(root, "runMode", orgasm_control_get_output_mode_str());
+    } else if (!strcmp(event, EVT_ORGASM_DENIAL)) {
+        // Set only while the control loop dispatches its denial, which is when this runs.
+        const char* reason = orgasm_control_get_denial_reason();
+        if (reason != NULL) cJSON_AddStringToObject(root, "reason", reason);
     } else if (!strcmp(event, EVT_LOCK_CHANGED)) {
         cJSON_AddBoolToObject(root, "locked", event_arg_int != 0);
         cJSON_AddStringToObject(root, "reason", event_arg_ptr ? (const char*)event_arg_ptr : "");

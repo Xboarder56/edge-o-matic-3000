@@ -5,6 +5,11 @@
 #include "eom-hal.h"
 #include "system/websocket_handler.h"
 #include "ui/ui.h"
+#include "util/config_schema.h"
+#include "util/json_print.h"
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 
 static command_err_t cmd_config_list(cJSON* command, cJSON* response, websocket_client_t* client) {
     cJSON_AddStringToObject(response, "_filename", Config._filename);
@@ -85,7 +90,116 @@ static const websocket_command_t cmd_config_set_s = {
     .func = &cmd_config_set,
 };
 
+// Most JSON text of setting descriptions in one configSchema reply. The whole schema is about
+// 10 KB with help texts, more than is worth holding in memory at once on this device, so it is
+// sent in pages: one page costs this much heap twice over for a moment (the page, then the reply
+// frame that contains it).
+#define CONFIG_SCHEMA_PAGE_BYTES 3072
+
+/**
+ * {"configSchema": {}}                 first page of the description of every setting
+ * {"configSchema": {"offset": N}}      the page starting at setting number N
+ * {"configSchema": {"key": "od_mode"}} one setting
+ * {"configSchema": {"help": false}}    leave the help texts out (the whole schema in two pages)
+ *
+ * Replies {"total", "offset", "count", "items": [...]} and, while settings remain, "next": the
+ * offset to ask for. The descriptions come from the config definitions themselves; see
+ * util/config_schema.h. Current values are not included (configList has them).
+ */
+static command_err_t
+cmd_config_schema(cJSON* command, cJSON* response, websocket_client_t* client) {
+    cJSON* offset_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "offset") : NULL;
+    cJSON* key_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "key") : NULL;
+    cJSON* help_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "help") : NULL;
+
+    size_t total = config_schema_count();
+    size_t offset = 0;
+
+    if (offset_item != NULL) {
+        double value = offset_item->valuedouble;
+        if (!cJSON_IsNumber(offset_item) || !(value >= 0 && value <= (double)total) ||
+            value != (double)(size_t)value) {
+            return CMD_ARG_ERR;
+        }
+        offset = (size_t)value;
+    }
+    if (key_item != NULL && (!cJSON_IsString(key_item) || key_item->valuestring == NULL)) {
+        return CMD_ARG_ERR;
+    }
+    if (help_item != NULL && !cJSON_IsBool(help_item)) return CMD_ARG_ERR;
+    bool with_help = help_item == NULL || cJSON_IsTrue(help_item);
+
+    char* items = malloc(CONFIG_SCHEMA_PAGE_BYTES);
+    if (items == NULL) {
+        websocket_add_error(response, "Out of memory", "no_memory");
+        return CMD_FAIL;
+    }
+
+    size_t used = 0, count = 0, index = offset;
+    items[used++] = '[';
+
+    for (; index < total; index++) {
+        config_schema_item_t item;
+        if (!config_schema_get(index, &Config, &item)) {
+            free(items);
+            websocket_add_error(response, "Out of memory", "no_memory");
+            return CMD_FAIL;
+        }
+        if (key_item != NULL && strcasecmp(key_item->valuestring, item.key) != 0) continue;
+
+        // Room for a separating comma before the item and the closing bracket after it.
+        size_t room = CONFIG_SCHEMA_PAGE_BYTES - used - 2;
+        int len = config_schema_write_item(items + used + (count > 0), room, &item, with_help);
+        if (len < 0) {
+            if (count > 0) break; // the page is full: this setting starts the next one
+            free(items);
+            websocket_add_error(response, "Setting description too large", "failed");
+            return CMD_FAIL;
+        }
+        if (count > 0) items[used++] = ',';
+        used += (size_t)len;
+        count++;
+
+        if (key_item != NULL) {
+            offset = index;
+            index = total - 1; // one setting was asked for and found: no "next"
+        }
+    }
+
+    items[used++] = ']';
+    items[used] = '\0';
+
+    if (key_item != NULL && count == 0) {
+        free(items);
+        websocket_add_error(response, "No such setting", "not_found");
+        return CMD_NOT_FOUND;
+    }
+
+    // A reply that lost a field to a failed allocation must not pass for a whole one: without
+    // "next" a client would take the schema for complete.
+    bool added = cJSON_AddNumberToObject(response, "total", total) != NULL &&
+                 cJSON_AddNumberToObject(response, "offset", offset) != NULL &&
+                 cJSON_AddNumberToObject(response, "count", count) != NULL &&
+                 (index >= total || cJSON_AddNumberToObject(response, "next", index) != NULL);
+
+    // The page is already JSON: hand the buffer to the reply as it is (cJSON frees it).
+    if (!added) {
+        free(items);
+    } else if (json_add_owned(response, "items", items, true)) {
+        return CMD_OK;
+    }
+
+    websocket_add_error(response, "Out of memory", "no_memory");
+    return CMD_FAIL;
+}
+
+static const websocket_command_t cmd_config_schema_s = {
+    .command = "configSchema",
+    .func = &cmd_config_schema,
+};
+
 void api_register_config(void) {
+    websocket_register_command(&cmd_config_schema_s);
     websocket_register_command(&cmd_config_list_s);
     websocket_register_command(&cmd_config_load_s);
     websocket_register_command(&cmd_config_save_s);

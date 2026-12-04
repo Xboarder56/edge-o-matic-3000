@@ -41,13 +41,14 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     static const char* const feature_list[] = {
         "readingsHz",  "errorCodes",   "getWiFiStatus", "getSDStatus",
         "getState",    "streamEvents", "recordingState", "mark",
-        "calibration",
+        "calibration", "configSchema", "readingsFull",   "denialReason",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));
     }
     cJSON_AddNumberToObject(response, "readingsMaxHz", WS_READINGS_MAX_HZ);
     cJSON_AddNumberToObject(response, "maxFrame", WS_MAX_INBOUND_FRAME);
+    cJSON_AddNumberToObject(response, "maxDepth", WS_MAX_JSON_DEPTH);
     return CMD_OK;
 }
 

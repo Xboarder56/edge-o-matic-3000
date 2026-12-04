@@ -47,9 +47,10 @@ build supports (since 2.1.1):
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
-                 "recordingState", "mark", "calibration"],
+                 "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason"],
     "readingsMaxHz": 50,
-    "maxFrame": 4096
+    "maxFrame": 4096,
+    "maxDepth": 8
 }
 ```
 
@@ -59,11 +60,20 @@ build supports (since 2.1.1):
 2.1.1, adds a stable `code` string meant for programs: `unknown_command` (`"error": "NOT
 IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update in progress),
 `invalid_argument` (`errno` 1), `failed` (`errno` -1), `not_found` (`errno` 255),
-`subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`.
+`subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`,
+`nesting_too_deep`, `no_memory` (the device could not build the reply; try again).
 
 **Frame size.** Inbound frames larger than `maxFrame` bytes (4096) are answered with
 `{"error": "Frame too large", "code": "frame_too_large"}` and the connection is closed. A full
 `configSet` is about 1.5 KB.
+
+**Nesting.** A message with more than `maxDepth` levels (8) of nested objects and arrays is
+answered with `{"error": "JSON nested too deeply", "code": "nesting_too_deep"}` and is not
+parsed; the connection stays open. Commands use two levels. Firmware that does not report
+`maxDepth` has no such check: do not send it deeply nested messages.
+
+**Memory.** When the device cannot build a reply, the command is not run and the reply is
+`{"error": "Out of memory", "code": "no_memory"}`, at the top level or under the command's name.
 
 A contract test (`tools/ws-stress/ws_contract.py`) checks every build against reply shapes recorded
 from 2.1.0, so a change that would break an existing client fails the test.
@@ -99,6 +109,80 @@ Requests all config values to be sent.
 "configList": null
 ```
  
+
+### `configSchema`
+Describes every setting: its key, type, default, limits, unit and help text, so a client can
+build a settings form without a list of its own (check `info.features` for `configSchema`). The
+descriptions are generated from the same definitions the firmware loads and saves settings with.
+Current values are not included; `configList` has those.
+
+The whole description is about 11 KB, more than the device should hold in memory at once, so
+it comes in pages of at most 3 KB. Ask for the first page, then for the page at `next` until a
+reply has no `next`.
+
+**Arguments** (all optional):
+
+|Argument|Type|Description|
+|---|---|---|
+|offset|Numeric|Number of the first setting wanted (default 0)|
+|key|String|Describe this one setting only (any letter case)|
+|help|Boolean|`false` leaves the help texts out: the whole schema then fits two pages|
+|nonce|Numeric|Returned in response|
+
+**Example:**
+```json
+"configSchema": { "offset": 0, "nonce": 5 }
+```
+
+**Response:**
+
+|Parameter|Type|Description|
+|---|---|---|
+|total|Numeric|Number of settings|
+|offset|Numeric|Number of the first setting in `items`|
+|count|Numeric|Number of settings in `items`|
+|next|Numeric|`offset` to ask for next; absent on the last page|
+|items|Array|One object per setting, in `configList` order|
+
+Each item:
+
+|Field|Type|Description|
+|---|---|---|
+|key|String|Name of the setting, as in `configList` and `configSet`|
+|type|String|`"int"`, `"bool"`, `"string"` or `"enum"` (a number that stands for one of a few choices)|
+|default|\<any>|Value after a factory reset; `null` for a string that has none|
+|min, max|Numeric|Smallest and largest value the firmware accepts. Absent where there is no limit of its own (a time in ms may be any positive number)|
+|minNonZero|Numeric|The setting is either 0 (off) or at least this|
+|maxLen|Numeric|Longest string kept, in bytes|
+|values|Array|Names of an enum's choices, for the numbers 0 upwards|
+|unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
+|secret|Boolean|`true` for the Wi-Fi password: do not display its value|
+|help|String|Help text, as shown on the device. Nine settings have none|
+
+`min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few
+depend on another setting (`motor_min_speed` cannot exceed `motor_max_speed`,
+`od_rhythmic_interval_max_ms` cannot be below `od_rhythmic_interval_min_ms`), so read the schema
+again after changing those. `configSet` corrects an out-of-range value instead of refusing it.
+
+```json
+"configSchema": {
+    "nonce": 5, "total": 60, "offset": 0, "count": 26, "next": 26,
+    "items": [
+        {"key": "wifi_ssid", "type": "string", "default": "", "maxLen": 64, "help": "Your WiFi SSID."},
+        {"key": "wifi_key", "type": "string", "default": "", "maxLen": 64, "secret": true, "help": "…"},
+        {"key": "motor_max_speed", "type": "int", "default": 128, "min": 0, "max": 255, "help": "…"},
+        {"key": "update_frequency_hz", "type": "int", "default": 50, "min": 1, "max": 100, "unit": "Hz", "help": "…"},
+        {"key": "od_mode", "type": "enum", "default": 0, "min": 0, "max": 2,
+         "values": ["auto", "rhythmic", "sustained"], "help": "…"},
+        {"key": "od_auto_rezero_ms", "type": "int", "default": 0, "min": 0, "minNonZero": 30000, "unit": "ms", "help": "…"}
+    ]
+}
+```
+
+Errors: `invalid_argument` (an `offset` that is not a whole number from 0 to `total`, a `key` that
+is not a string, a `help` that is not a boolean), `not_found` (no setting with that `key`),
+`no_memory`. A reply with an error has no `items`.
+
 
 ### `serialCmd`	
 Execute a string as a serial command.
@@ -223,7 +307,7 @@ connecting without waiting for `readings`. Supports `nonce`.
 |motor|Numeric|Current motor speed (0-255)|
 |motorMax|Numeric|Configured maximum motor speed|
 |arousal|Numeric|Current arousal value|
-|threshold|Numeric|Arousal threshold (`sensitivity_threshold`)|
+|threshold|Numeric|Arousal threshold (`sensitivity_threshold`) as configured. The limit in effect, with a plugin's offset, is `threshold` in `readings`|
 |pressure|Numeric|Last pressure reading|
 |denials|Numeric|Denials since boot or the last reset|
 |pluginControl|Boolean|A plugin holds motor control|
@@ -402,8 +486,9 @@ Current SD card status.
  
 
 ### `readings`
-A collection of current readings and device status. This is streamed at the global update frequency, unless disabled, 
-and is used for providing real-time updates to your application.
+A collection of current readings and device status, for clients subscribed with `streamReadings`.
+One frame is built for each sample of the control loop (about 35 a second) and each client gets
+as many of them as the rate it asked for allows (15 a second unless it asked for more).
 
 **Parameters:**
 
@@ -414,16 +499,51 @@ and is used for providing real-time updates to your application.
 |motor|Numeric|Current vibrator speed|
 |arousal|Numeric|Current arousal value|
 |denials|Numeric|Denials since boot or "Reset Denial Count", as on the device screen (2.1.0-rc.3+)|
-|millis|Numeric|Millisecond timestamp|
+|millis|Numeric|Millisecond timestamp of the moment the frame was built (send time)|
+|runMode|String|`MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (spelled so) or `PLUGIN_CONTROL`|
+|detectState|String|State of the orgasm detector|
+|detectBaseline|Numeric|The detector's resting pressure|
+|detectPeakCount, detectSustainedMs, detectLastIntervalMs|Numeric|The detector's count of rhythmic peaks, time in a sustained clench, and time between the last two peaks|
+
+Since 2.1.1 (check `info.features` for `readingsFull`), every frame also says which control
+sample it is and carries the rest of what a row of an SD-card recording holds:
+
+|Parameter|Type|Description|
+|---|---|---|
+|seq|Numeric|Number of the control sample this frame describes, counted from 1 at power-on; one more for every sample the control loop takes. A step of more than 1 between two frames means that many samples minus one were not sent to you (your rate is lower than the sample rate, or the device or network was busy). The same number twice is the same sample sent again.|
+|sampleMs|Numeric|Time of that sample, on the same clock as `millis`. `millis` is when the frame was built, a moment later. Rows of a recording are timed by this clock: the recording's `millis` column is `sampleMs` minus the time the recording started.|
+|threshold|Numeric|The limit arousal was compared with in that sample: `sensitivity_threshold` plus the offset a plugin has set, never less than 10. This is the recording's `sensitivity_threshold` column. `getState` reports the configured `sensitivity_threshold` without the offset.|
+|detectMode|String|`"R"` if the orgasm detector's last detection was by rhythm, `"S"` if by sustained clench (and before any detection): the recording's `detect_mode_used` column.|
+|ctl|String|What automatic mode is doing: `"running"` (motor on, watching the limit), `"cooldown"` (motor stopped after a denial) or `"resuming"` (motor restarted, `arousal_holdoff_ms` not over yet). Only automatic mode changes it; in manual and plugin mode it keeps its last value, so read it together with `runMode`.|
+|ctlLeftMs|Numeric|Milliseconds of cooldown left at that sample: `cooldown_delay_ms` plus the random extra time drawn for this cooldown (up to `cooldown_random_ms`), minus the time spent. A squeeze that takes arousal over the limit during the cooldown starts it again. 0 when not in an automatic-mode cooldown.|
+|trough|Numeric|The low point squeezes are measured from, in pressure units (0-65535): the lowest pressure since the last squeeze that counted (the averaged pressure with `use_average_values`), following the pressure slowly upward if `arousal_drift_follow_s` is set. When the pressure turns down after rising at least `arousal_peak_min_amplitude` above it (a tenth of the limit if that is 0), the height above `trough` is added to arousal. It is not the orgasm detector's `detectBaseline`. Recordings have no column for it.|
+
+`seq`, `sampleMs`, `threshold`, `ctl`, `ctlLeftMs` and `trough` are stored together at the end
+of a control sample and read together, so they always describe the same sample. The other values
+are read when the frame is built, before the next sample is taken.
 
 **Example:**
 ```json
 "readings": {
     "pressure": 1029,
     "pavg": 1028,
-    "motor": 255,
-    "arousal": 10,
-    "millis": 198452
+    "motor": 0,
+    "arousal": 612,
+    "denials": 12,
+    "millis": 198455,
+    "runMode": "AUTOMAITC_CONTROL",
+    "detectState": "IDLE",
+    "detectBaseline": 1028,
+    "detectPeakCount": 0,
+    "detectSustainedMs": 0,
+    "detectLastIntervalMs": 0,
+    "threshold": 600,
+    "detectMode": "S",
+    "seq": 7012,
+    "sampleMs": 198452,
+    "ctl": "cooldown",
+    "ctlLeftMs": 1240,
+    "trough": 1020
 }
 ```
 
@@ -444,6 +564,7 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 |millis|Numeric|Millisecond timestamp|
 |runMode|String|`mode_set` only: the new run mode (e.g. `MANUAL_CONTROL`)|
 |locked, reason|Boolean, String|`lock_changed` only (2.1.0-rc.5+)|
+|reason|String|`orgasm_denial` (2.1.1+, `info.features` has `denialReason`): `"limit"` when arousal was over the limit (`threshold` in `readings`), `"earlyStop"` when it was not yet, and the motor was stopped because the squeeze still rising would take it over (`arousal_early_stop`). Plugins receive the event unchanged.|
 |device, plugin|String|`device_connect` / `device_disconnect` only: device name and driver plugin (2.1.0-rc.5+)|
 |recording|Boolean|`mark` only (2.1.1+): the mark was written into an SD-card recording. Sent for marks from the knob and from the `mark` command; a mark is not a plugin event.|
 
@@ -452,6 +573,7 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 "event": {
     "name": "orgasm_denial",
     "value": 612,
-    "millis": 198452
+    "millis": 198452,
+    "reason": "limit"
 }
 ```

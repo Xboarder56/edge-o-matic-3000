@@ -5,7 +5,10 @@
 #include "config.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "util/config_schema.h"
+#include <limits.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,7 +22,11 @@ enum _config_def_operation {
     CFG_SET,
 
     // Merge the target JSON object into the config, leaving missing entries alone
-    CFG_MERGE
+    CFG_MERGE,
+
+    // Describe every entry (key, type, default, storage) to the visitor passed in out_val; no
+    // config is read or written. See config_schema_get().
+    CFG_SCHEMA
 };
 
 typedef enum migration_result {
@@ -76,6 +83,26 @@ void cfg_reset_string_ptr(char** dst, const char* default_ptr);
 /** Logs a value that does not fit its field's type and returns false. */
 bool cfg_reject_range(const char* name, int value);
 
+// CFG_SCHEMA: called once per entry by the CFG_* macros, in the order of the list in config.c.
+void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
+
+// Smallest and largest int a numeric field can hold (uint8_t: 0 and 255; int: INT_MIN, INT_MAX).
+#define CFG_FIELD_UNSIGNED(field) ((__typeof__(field))-1 > 0)
+#define CFG_FIELD_BITS(field) (sizeof(field) * 8 - (CFG_FIELD_UNSIGNED(field) ? 0 : 1))
+#define CFG_FIELD_MIN(field) (CFG_FIELD_UNSIGNED(field) ? 0 : INT_MIN)
+// The "% 31" only keeps the shift in range in the branch that is not taken for an int.
+#define CFG_FIELD_MAX(field)                                                                       \
+    (CFG_FIELD_BITS(field) >= 31 ? INT_MAX : (int)((1u << (CFG_FIELD_BITS(field) % 31)) - 1u))
+
+#define CFG_SCHEMA_VISIT(name, ...)                                                                \
+    cfg_schema_visit(                                                                              \
+        (void*)out_val,                                                                            \
+        &(config_schema_item_t){ .key = #name,                                                     \
+                                 .offset = offsetof(config_t, name),                               \
+                                 .size = sizeof(cfg->name),                                        \
+                                 __VA_ARGS__ }                                                     \
+    )
+
 // In CFG_SET from JSON, a missing or rejected key takes its default; CFG_MERGE leaves it alone.
 #define CFG_JSON_ITEM(name)                                                                        \
     cJSON* item = cJSON_GetObjectItem(root, #name);                                                \
@@ -102,6 +129,11 @@ bool cfg_reject_range(const char* name, int value);
         } else {                                                                                   \
             if (operation == CFG_SET && key == NULL) {                                             \
                 strlcpy(cfg->name, default, sizeof(cfg->name));                                    \
+            } else if (operation == CFG_SCHEMA) {                                                  \
+                CFG_SCHEMA_VISIT(                                                                  \
+                    name, .type = CONFIG_SCHEMA_STRING, .default_str = default,                    \
+                    .max_len = sizeof(cfg->name) - 1                                               \
+                );                                                                                 \
             }                                                                                      \
         }                                                                                          \
     }
@@ -127,6 +159,8 @@ bool cfg_reject_range(const char* name, int value);
         } else {                                                                                   \
             if (operation == CFG_SET && key == NULL) {                                             \
                 cfg_reset_string_ptr(&cfg->name, default);                                         \
+            } else if (operation == CFG_SCHEMA) {                                                  \
+                CFG_SCHEMA_VISIT(name, .type = CONFIG_SCHEMA_STRING, .default_str = default);      \
             }                                                                                      \
         }                                                                                          \
     }
@@ -138,7 +172,7 @@ bool cfg_reject_range(const char* name, int value);
          ? (cfg->name = (__typeof__(cfg->name))(value), true)                                      \
          : cfg_reject_range(#name, (value)))
 
-#define CFG_NUMBER(name, default)                                                                  \
+#define CFG_NUMBER_AS(name, default, schema_type)                                                  \
     {                                                                                              \
         if (root != NULL) {                                                                        \
             if (operation == CFG_SET || operation == CFG_MERGE) {                                  \
@@ -162,12 +196,19 @@ bool cfg_reject_range(const char* name, int value);
         } else {                                                                                   \
             if (operation == CFG_SET && key == NULL) {                                             \
                 cfg->name = default;                                                               \
+            } else if (operation == CFG_SCHEMA) {                                                  \
+                CFG_SCHEMA_VISIT(                                                                  \
+                    name, .type = schema_type, .default_int = default,                             \
+                    .min = CFG_FIELD_MIN(cfg->name), .max = CFG_FIELD_MAX(cfg->name)               \
+                );                                                                                 \
             }                                                                                      \
         }                                                                                          \
     }
 
+#define CFG_NUMBER(name, default) CFG_NUMBER_AS(name, default, CONFIG_SCHEMA_INT)
+
 // Enum fields are stored as int; the type argument is kept for readability at the call site.
-#define CFG_ENUM(name, type, default) CFG_NUMBER(name, default)
+#define CFG_ENUM(name, type, default) CFG_NUMBER_AS(name, default, CONFIG_SCHEMA_ENUM)
 
 #define CFG_BOOL(name, default)                                                                    \
     {                                                                                              \
@@ -190,6 +231,8 @@ bool cfg_reject_range(const char* name, int value);
         } else {                                                                                   \
             if (operation == CFG_SET && key == NULL) {                                             \
                 cfg->name = default;                                                               \
+            } else if (operation == CFG_SCHEMA) {                                                  \
+                CFG_SCHEMA_VISIT(name, .type = CONFIG_SCHEMA_BOOL, .default_int = default);        \
             }                                                                                      \
         }                                                                                          \
     }
@@ -204,6 +247,17 @@ void config_load_default(config_t* cfg);
 void config_to_json(cJSON* root, config_t* cfg);
 void json_to_config(cJSON* root, config_t* cfg);
 void json_to_config_merge(cJSON* root, config_t* cfg);
+
+/** Number of settings in the CFG_* list (src/config.c). */
+size_t config_schema_count(void);
+/**
+ * Describe setting number `index` (0 to config_schema_count() - 1, in the order of configList).
+ * min and max are what the range check allows with the settings in `cfg` as they are now: a few
+ * limits depend on another setting (motor_min_speed cannot exceed motor_max_speed).
+ *
+ * @return false if there is no such setting or memory ran out.
+ */
+bool config_schema_get(size_t index, const config_t* cfg, config_schema_item_t* item);
 migration_result_t config_system_migrate(cJSON* root);
 
 #ifdef __cplusplus

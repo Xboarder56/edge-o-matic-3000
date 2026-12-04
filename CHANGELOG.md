@@ -20,8 +20,35 @@ with the new contract test against reply shapes recorded from 2.1.0).
   (previously any size was allocated).
 - **`getState`** reports `recording` (true while an SD-card recording runs; feature
   `recordingState`).
+- **`readings` frames carry everything a recording row has, and say which sample they are**
+  (`info.features`: `readingsFull`). New fields, about 110 bytes more per frame: `seq` (number
+  of the control sample; a gap means samples you were not sent), `sampleMs` (time of the sample;
+  `millis` stays the send time), `threshold` (the limit in effect, with a plugin's offset, as in
+  the recording), `detectMode` (`R`/`S`, as in the recording), `ctl` (`running`, `cooldown` or
+  `resuming`) with `ctlLeftMs` (cooldown time left, random extra included), and `trough` (the low
+  point squeezes are measured from). Nothing about the frame rate or the control loop changes.
+- **The `orgasm_denial` event says why** (`denialReason`): `"reason": "limit"` when arousal was
+  over the limit, `"earlyStop"` when the Early Stop setting stopped the motor on a squeeze still
+  rising. Plugins get the event exactly as before.
+- **New command `configSchema`**: describes every setting (key, type, default, smallest and
+  largest value, choices, unit, help text), so an app can build its settings screen from the
+  device instead of from a list of its own. It is generated from the definitions the firmware
+  itself uses, so it cannot fall behind when a setting is added. It comes in pages of at most
+  3 KB (four with help texts, two without). It never contains the value of a setting; the Wi-Fi
+  password is marked `"secret": true`. `tools/ws-stress/ws_contract.py --schema` checks it
+  against `configList`.
+- **Deeply nested messages are refused** (`"code": "nesting_too_deep"`) instead of parsed.
+  More than 8 levels of `{`/`[` in one message never happens in a real command (they use two),
+  but by the size of the parser's stack frames about 25 levels would overflow the server task's
+  stack and restart the device (not tried on a device). The connection stays open.
+- A reply the device has no memory left to build now comes back as `"code": "no_memory"`
+  instead of crashing, and the command is not run. Replies are built in one block of memory of
+  their own size; a 3 KB reply used to need about 9 KB for a moment. `info` reports the nesting
+  limit as `maxDepth`. Messages over 512 bytes are logged to the serial port by size and first
+  characters only, and anything that names `wifi_key` in any spelling is logged by size only.
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
-  `mark` command.
+  `mark` command, `--limits` the frame-size and nesting limits, `--readings` the new readings
+  fields (and the denial reason, if a denial happens while it runs).
 
 Edging. **Early Stop: new setting `arousal_early_stop`, off by default** (Edging Settings:
 "Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the

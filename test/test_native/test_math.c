@@ -13,6 +13,58 @@ void test_add(void) {
     TEST_ASSERT_EQUAL_INT(3, add(1, 2));
 }
 
+// test_json_scan.c
+void test_json_depth_of_ordinary_commands(void);
+void test_json_depth_ignores_brackets_inside_strings(void);
+void test_json_depth_of_a_frame_full_of_brackets(void);
+void test_json_depth_counts_the_deepest_point_not_the_total(void);
+void test_json_check_accepts_well_formed_json(void);
+void test_json_check_refuses_broken_json(void);
+void test_json_check_can_require_an_object(void);
+void test_json_check_stops_at_its_depth_limit(void);
+void test_json_check_tracks_objects_and_arrays_at_every_depth(void);
+void test_json_check_stays_failed(void);
+// end of test_json_scan.c
+
+// test_redact.c
+void test_redact_config_get_prints_stars(void);
+void test_redact_every_occurrence(void);
+void test_redact_short_password_gets_as_many_stars_as_it_had(void);
+void test_redact_without_a_password_changes_nothing(void);
+void test_redact_config_list_hides_the_member_whatever_it_holds(void);
+void test_redact_member_with_escaped_quotes(void);
+void test_redact_member_cut_off_by_the_size_limit(void);
+void test_redact_other_members_are_left_alone(void);
+void test_redact_password_cut_off_by_the_size_limit(void);
+void test_redact_mentions_secret_in_any_form(void);
+// end of test_redact.c
+
+// test_config_schema.c
+void test_schema_lists_every_setting_once(void);
+void test_schema_types_and_defaults_come_from_the_list(void);
+void test_schema_storage_matches_the_config_struct(void);
+void test_schema_units_come_from_the_key(void);
+void test_schema_only_the_wifi_password_is_secret(void);
+void test_schema_every_help_text_belongs_to_a_setting(void);
+void test_schema_no_help_text_is_left_out(void);
+void test_schema_json_for_each_type(void);
+void test_schema_json_never_shows_a_value_for_the_password(void);
+void test_schema_json_names_enum_values_only_when_they_fit_the_range(void);
+void test_schema_json_help_is_included_and_escaped(void);
+void test_schema_json_reports_a_buffer_that_is_too_small(void);
+void test_schema_every_setting_fits_one_page_with_its_help(void);
+// end of test_config_schema.c
+
+// test_control_report.c
+void test_report_denial_reason_names(void);
+void test_report_control_state_names(void);
+void test_report_cooldown_left_counts_down(void);
+void test_report_cooldown_left_without_any_cooldown(void);
+void test_report_cooldown_started_just_after_the_sample_time(void);
+void test_report_cooldown_left_across_the_clock_wrap(void);
+void test_report_cooldown_left_of_a_very_long_cooldown(void);
+// end of test_control_report.c
+
 // test_recording_csv.c
 void test_header_is_unchanged(void);
 void test_row_without_events(void);
@@ -123,6 +175,54 @@ void test_toast_wrap_matches_the_old_layout_where_that_was_sound(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_control_report.c
+    RUN_TEST(test_report_denial_reason_names);
+    RUN_TEST(test_report_control_state_names);
+    RUN_TEST(test_report_cooldown_left_counts_down);
+    RUN_TEST(test_report_cooldown_left_without_any_cooldown);
+    RUN_TEST(test_report_cooldown_started_just_after_the_sample_time);
+    RUN_TEST(test_report_cooldown_left_across_the_clock_wrap);
+    RUN_TEST(test_report_cooldown_left_of_a_very_long_cooldown);
+    // end of test_control_report.c
+    // test_config_schema.c
+    RUN_TEST(test_schema_lists_every_setting_once);
+    RUN_TEST(test_schema_types_and_defaults_come_from_the_list);
+    RUN_TEST(test_schema_storage_matches_the_config_struct);
+    RUN_TEST(test_schema_units_come_from_the_key);
+    RUN_TEST(test_schema_only_the_wifi_password_is_secret);
+    RUN_TEST(test_schema_every_help_text_belongs_to_a_setting);
+    RUN_TEST(test_schema_no_help_text_is_left_out);
+    RUN_TEST(test_schema_json_for_each_type);
+    RUN_TEST(test_schema_json_never_shows_a_value_for_the_password);
+    RUN_TEST(test_schema_json_names_enum_values_only_when_they_fit_the_range);
+    RUN_TEST(test_schema_json_help_is_included_and_escaped);
+    RUN_TEST(test_schema_json_reports_a_buffer_that_is_too_small);
+    RUN_TEST(test_schema_every_setting_fits_one_page_with_its_help);
+    // end of test_config_schema.c
+    // test_redact.c
+    RUN_TEST(test_redact_config_get_prints_stars);
+    RUN_TEST(test_redact_every_occurrence);
+    RUN_TEST(test_redact_short_password_gets_as_many_stars_as_it_had);
+    RUN_TEST(test_redact_without_a_password_changes_nothing);
+    RUN_TEST(test_redact_config_list_hides_the_member_whatever_it_holds);
+    RUN_TEST(test_redact_member_with_escaped_quotes);
+    RUN_TEST(test_redact_member_cut_off_by_the_size_limit);
+    RUN_TEST(test_redact_other_members_are_left_alone);
+    RUN_TEST(test_redact_password_cut_off_by_the_size_limit);
+    RUN_TEST(test_redact_mentions_secret_in_any_form);
+    // end of test_redact.c
+    // test_json_scan.c
+    RUN_TEST(test_json_depth_of_ordinary_commands);
+    RUN_TEST(test_json_depth_ignores_brackets_inside_strings);
+    RUN_TEST(test_json_depth_of_a_frame_full_of_brackets);
+    RUN_TEST(test_json_depth_counts_the_deepest_point_not_the_total);
+    RUN_TEST(test_json_check_accepts_well_formed_json);
+    RUN_TEST(test_json_check_refuses_broken_json);
+    RUN_TEST(test_json_check_can_require_an_object);
+    RUN_TEST(test_json_check_stops_at_its_depth_limit);
+    RUN_TEST(test_json_check_tracks_objects_and_arrays_at_every_depth);
+    RUN_TEST(test_json_check_stays_failed);
+    // end of test_json_scan.c
     RUN_TEST(test_header_is_unchanged);
     RUN_TEST(test_row_without_events);
     RUN_TEST(test_row_has_as_many_columns_as_the_header);

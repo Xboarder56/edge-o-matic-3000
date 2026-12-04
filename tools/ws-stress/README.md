@@ -17,6 +17,12 @@ python3 ws_contract.py <device-ip> --check golden/v1-2.1.0.json   # reply shapes
 python3 ws_contract.py <device-ip> --rates                        # streamReadings {"hz": N}
 python3 ws_contract.py <device-ip> --marks                        # "mark" command and event
                                          #   (writes mark7-9 into a recording if one is running)
+python3 ws_contract.py <device-ip> --limits                       # nesting and frame-size limits
+                                         #   (2.1.1-dev.13 or later; refuses to probe older builds)
+python3 ws_contract.py <device-ip> --readings                     # seq, sampleMs, threshold, ctl...
+                                         #   (read-only; during a session it checks denials too)
+python3 ws_contract.py <device-ip> --schema                       # configSchema against configList
+                                         #   (read-only)
 ```
 
 Expected on 2.1.0-rc.2 or later: every cycle succeeds, no latency probe fails during the

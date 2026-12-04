@@ -18,6 +18,15 @@ restarts the device or touches files.
   Mark command check (firmware with the "mark" feature). The one check here with a side effect:
   if an SD-card recording is running, it writes mark7, mark8 and mark9 into it.
     python ws_contract.py <device-ip> --marks
+  Limits check (firmware that reports maxDepth in info): nesting, invalid JSON, frame size.
+    python ws_contract.py <device-ip> --limits
+  Readings check (firmware with the "readingsFull" feature): the fields that tell which control
+  sample a frame is and what a recording row holds. Read-only; run it during a session to have
+  denials checked too.
+    python ws_contract.py <device-ip> --readings
+  Setting schema check (firmware with the "configSchema" feature): every setting of configList is
+  described, and its current value fits the description.
+    python ws_contract.py <device-ip> --schema
 """
 
 import argparse
@@ -245,6 +254,341 @@ async def marks(url):
     return ok
 
 
+class Checks:
+    """Collects pass/fail lines for one of the feature checks."""
+
+    def __init__(self):
+        self.ok = True
+
+    def __call__(self, label, good, got=""):
+        self.ok &= bool(good)
+        text = got if isinstance(got, str) else json.dumps(got)
+        if len(text) > 160:
+            text = text[:160] + "..."
+        print(f"  {label}: {text} {'OK' if good else 'FAIL'}")
+        return bool(good)
+
+
+async def ask(ws, command, args=None, timeout=5.0):
+    """Send one command and return its reply object (the value under the command's name)."""
+    await ws.send(json.dumps({command: {} if args is None else args}))
+    return (await recv_until(ws, command, timeout))[command]
+
+
+async def limits(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        max_frame, max_depth = info.get("maxFrame"), info.get("maxDepth")
+        print(f"fw {info.get('fwVersion')} maxFrame {max_frame} maxDepth {max_depth}")
+        if not isinstance(max_depth, int):
+            # Without the check a deeply nested frame can overflow the server task's stack.
+            print("  no maxDepth in info: this firmware has no nesting limit, not probing it")
+            return False
+
+        def nested(levels):
+            # {"noSuchCommand": [[...1...]]}: the object is the first level.
+            return '{"noSuchCommand":' + "[" * (levels - 1) + "1" + "]" * (levels - 1) + "}"
+
+        await ws.send(nested(max_depth))
+        reply = await recv_until(ws, "noSuchCommand")
+        check(f"{max_depth} levels are parsed",
+              reply["noSuchCommand"].get("code") == "unknown_command", reply)
+
+        for levels in (max_depth + 1, 200):
+            await ws.send(nested(levels))
+            reply = await recv_until(ws, "code")
+            check(f"{levels} levels are refused", reply.get("code") == "nesting_too_deep", reply)
+
+        await ws.send("[" * max_frame)
+        reply = await recv_until(ws, "code")
+        check(f"{max_frame} open brackets are refused",
+              reply.get("code") == "nesting_too_deep", reply)
+
+        await ws.send(json.dumps({"noSuchCommand": {"text": "[{" * 100, "nonce": 5}}))
+        reply = (await recv_until(ws, "noSuchCommand"))["noSuchCommand"]
+        check("brackets inside a string do not count",
+              reply.get("code") == "unknown_command" and reply.get("nonce") == 5, reply)
+
+        for bad in ('{"info":', '{"info":[}}', "not json", '{"info" {}}'):
+            await ws.send(bad)
+            reply = await recv_until(ws, "code")
+            check(f"invalid JSON {bad!r}", reply.get("code") == "parse_error", reply)
+
+        reply = await ask(ws, "info", {"nonce": 77})
+        check("the connection is still usable", reply.get("nonce") == 77, reply.get("nonce"))
+
+        # A frame of exactly maxFrame bytes is accepted; one byte more closes the connection.
+        pad = max_frame - len(json.dumps({"noSuchCommand": {"pad": "", "nonce": 6}}))
+        frame = json.dumps({"noSuchCommand": {"pad": "x" * pad, "nonce": 6}})
+        await ws.send(frame)
+        reply = (await recv_until(ws, "noSuchCommand"))["noSuchCommand"]
+        check(f"a frame of {len(frame)} bytes is accepted",
+              len(frame) == max_frame and reply.get("nonce") == 6, reply)
+
+        await ws.send(json.dumps({"noSuchCommand": {"pad": "x" * (pad + 1), "nonce": 6}}))
+        reply = await recv_until(ws, "code")
+        check(f"a frame of {max_frame + 1} bytes is refused",
+              reply.get("code") == "frame_too_large", reply)
+        try:
+            await asyncio.wait_for(ws.wait_closed(), 5)
+            closed = True
+        except asyncio.TimeoutError:
+            closed = False
+        check("and the connection is closed", closed, str(closed))
+
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        reply = await ask(ws, "info", {"nonce": 78})
+        check("a new connection works", reply.get("nonce") == 78, reply.get("nonce"))
+    return check.ok
+
+
+async def readings(url, seconds=5.0):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        features = info.get("features", [])
+        if not check("info.features has readingsFull and denialReason",
+                     "readingsFull" in features and "denialReason" in features, features):
+            return False
+        config = await ask(ws, "configList")
+
+        await ws.send(json.dumps({"streamEvents": True}))
+        await ws.send(json.dumps({"streamReadings": {"hz": 50}}))
+        await recv_until(ws, "streamReadings")
+        frames, events, sizes = [], [], []
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                text = await asyncio.wait_for(ws.recv(), deadline - time.monotonic())
+            except asyncio.TimeoutError:
+                break
+            msg = json.loads(text)
+            if "readings" in msg:
+                frames.append(msg["readings"])
+                sizes.append(len(text.encode()))
+            elif "event" in msg:
+                events.append(msg["event"])
+        await ws.send(json.dumps({"streamReadings": False}))
+        await ws.send(json.dumps({"streamEvents": False}))
+
+    if not check("readings arrive", len(frames) >= 10, len(frames)):
+        return False
+
+    def whole(v, lo, hi):
+        return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+    old = ("pressure", "pavg", "motor", "arousal", "denials", "millis", "runMode", "detectState",
+           "detectBaseline", "detectPeakCount", "detectSustainedMs", "detectLastIntervalMs")
+    bad = []
+    for n, r in enumerate(frames):
+        problems = [k for k in old if k not in r]
+        if not whole(r.get("threshold"), 10, 2**31):
+            problems.append("threshold")
+        if r.get("detectMode") not in ("R", "S"):
+            problems.append("detectMode")
+        if not whole(r.get("seq"), 1, 2**32 - 1):
+            problems.append("seq")
+        if not whole(r.get("sampleMs"), 0, 2**32 - 1):
+            problems.append("sampleMs")
+        if r.get("ctl") not in ("running", "cooldown", "resuming"):
+            problems.append("ctl")
+        if not whole(r.get("ctlLeftMs"), 0, 2**32 - 1):
+            problems.append("ctlLeftMs")
+        if not whole(r.get("trough"), 0, 65535):
+            problems.append("trough")
+        if problems:
+            bad.append((n, problems, r))
+    if not check("every frame has the old fields and threshold, detectMode, seq, sampleMs, ctl, "
+                 "ctlLeftMs, trough", not bad, bad[:2] or f"{len(frames)} frames"):
+        return False
+
+    # seq and sampleMs name the same sample: both move forward together, or neither does.
+    pairs = [(r["seq"], r["sampleMs"]) for r in frames]
+    steps = list(zip(pairs, pairs[1:]))
+    wrong = [(a, b) for a, b in steps if (b[0] > a[0]) != (b[1] > a[1]) or b[0] < a[0]]
+    check("seq and sampleMs advance together and never go back", not wrong, wrong[:3] or "ok")
+    repeats = sum(1 for a, b in steps if a == b)
+    skipped = sum(b[0] - a[0] - 1 for a, b in steps if b[0] > a[0])
+    late = [r for r in frames if not 0 <= r["millis"] - r["sampleMs"] < 2000]
+    check("millis (send time) is at or just after sampleMs", not late,
+          late[:2] or f"at most {max(r['millis'] - r['sampleMs'] for r in frames)} ms after")
+    gaps = sorted(b[1] - a[1] for a, b in steps if b[0] == a[0] + 1)
+    print(f"  {len(frames)} frames in {seconds:.0f} s, {skipped} samples not received, {repeats} "
+          f"frames repeating a sample, median sample spacing "
+          f"{gaps[len(gaps) // 2] if gaps else '?'} ms, {sum(sizes) // len(sizes)} bytes a frame")
+
+    wrong = [r for r in frames if r["ctlLeftMs"] and
+             (r["ctl"] != "cooldown" or r["runMode"] != "AUTOMAITC_CONTROL")]
+    check("ctlLeftMs is 0 outside an automatic-mode cooldown", not wrong, wrong[:2] or "ok")
+    cooldown = [r["ctlLeftMs"] for r in frames if r["ctl"] == "cooldown"
+                and r["runMode"] == "AUTOMAITC_CONTROL"]
+    if cooldown:
+        longest = config.get("cooldown_delay_ms", 0) + max(0, config.get("cooldown_random_ms", 0))
+        check("ctlLeftMs in a cooldown is at most the cooldown and its random extra",
+              max(cooldown) <= longest, f"{max(cooldown)} of at most {longest}")
+    else:
+        print("  no cooldown during the check: ctlLeftMs seen only as 0")
+    manual = [r for r in frames if r["runMode"] == "MANUAL_CONTROL"]
+    if manual:
+        # No plugin offset applies in manual mode. The knob can change the limit meanwhile.
+        want = config.get("sensitivity_threshold")
+        same = sum(1 for r in manual if r["threshold"] == want)
+        check("threshold is sensitivity_threshold in manual mode", same >= len(manual) * 0.8,
+              f"{same} of {len(manual)} frames equal {want}")
+    denials = [e for e in events if e.get("name") == "orgasm_denial"]
+    if denials:
+        wrong = [e for e in denials if e.get("reason") not in ("limit", "earlyStop")]
+        check(f"{len(denials)} denial event(s) carry a reason", not wrong,
+              wrong[:2] or sorted({e["reason"] for e in denials}))
+    else:
+        print("  no denial during the check: the event's reason was not checked")
+    return check.ok
+
+
+async def read_schema(ws, help_texts=True):
+    """All of configSchema: (items, replies, bytes of the largest reply)."""
+    items, replies, largest, offset = [], 0, 0, 0
+    while offset is not None:
+        await ws.send(json.dumps({"configSchema": {"offset": offset, "help": help_texts}}))
+        deadline = time.monotonic() + 5
+        while True:
+            text = await asyncio.wait_for(ws.recv(), deadline - time.monotonic())
+            if "configSchema" in json.loads(text):
+                break
+        page = json.loads(text)["configSchema"]
+        if "items" not in page or page.get("offset") != offset:
+            raise RuntimeError(f"bad configSchema page at {offset}: {text[:200]}")
+        replies += 1
+        largest = max(largest, len(text.encode()))
+        items += page["items"]
+        if page.get("count") != len(page["items"]):
+            raise RuntimeError(f"count {page.get('count')} but {len(page['items'])} items")
+        offset = page.get("next")
+        if offset is None and len(items) != page.get("total"):
+            raise RuntimeError(f"{len(items)} items but total {page.get('total')}")
+    return items, replies, largest
+
+
+async def schema(url):
+    check = Checks()
+    types = {"string": str, "int": int, "enum": int, "bool": bool}
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has configSchema",
+                     "configSchema" in info.get("features", []), info.get("features")):
+            return False
+        config = await ask(ws, "configList")
+        # configList also carries the file name and the config version, which are not settings.
+        settings = {k: v for k, v in config.items()
+                    if k not in ("_filename", "$version", "nonce")}
+
+        items, replies, largest = await read_schema(ws)
+        print(f"  {len(items)} settings in {replies} replies, largest {largest} bytes")
+        by_key = {i["key"]: i for i in items}
+        # configList leaves out a string setting that has no value (the two SSL file paths).
+        unset = [k for k, i in by_key.items() if k not in settings]
+        check("every setting is described once, in configList order",
+              len(by_key) == len(items) and [k for k in by_key if k in settings] == list(settings)
+              and all(by_key[k].get("type") == "string" for k in unset),
+              sorted(set(settings) - set(by_key)) or f"same keys, {len(unset)} unset")
+        check("replies fit a frame", largest <= info.get("maxFrame", 4096), largest)
+
+        bad = []
+        for item in items:
+            key, kind = item["key"], item.get("type")
+            value = settings.get(key)
+            py = types.get(kind)
+            if py is None:
+                bad.append(f"{key}: type {kind!r}")
+                continue
+            default = item.get("default", "missing")
+            if not (isinstance(default, py) or (kind == "string" and default is None)):
+                bad.append(f"{key}: default {default!r} is not {kind}")
+            if kind in ("int", "enum") and isinstance(default, bool):
+                bad.append(f"{key}: default {default!r} is not a number")
+            if key not in settings:
+                continue
+            if not isinstance(value, py) or (py is int and isinstance(value, bool)):
+                bad.append(f"{key}: value {value!r} is not {kind}")
+                continue
+            if "min" in item and value < item["min"] or "max" in item and value > item["max"]:
+                bad.append(f"{key}: value {value} outside {item.get('min')}..{item.get('max')}")
+            if "minNonZero" in item and 0 < value < item["minNonZero"]:
+                bad.append(f"{key}: value {value} below minNonZero {item['minNonZero']}")
+            if "maxLen" in item and len(value.encode()) > item["maxLen"]:
+                bad.append(f"{key}: {len(value.encode())} bytes, maxLen {item['maxLen']}")
+            if "values" in item and len(item["values"]) != item.get("max", -1) + 1:
+                bad.append(f"{key}: {len(item['values'])} names for 0..{item.get('max')}")
+        check("types, defaults and current values fit the descriptions", not bad, bad or "all")
+
+        def has(key, **want):
+            item = by_key.get(key, {})
+            check(f"{key} {want}", all(item.get(k) == v for k, v in want.items()),
+                  {k: v for k, v in item.items() if k != "help"})
+
+        has("update_frequency_hz", type="int", min=1, max=100, unit="Hz", default=50)
+        has("sensitivity_threshold", min=10, max=65535)
+        has("od_rhythmic_min_peaks", min=1, max=8)
+        has("calibrate_limit_percent", min=25, max=300, unit="%")
+        has("arousal_drift_follow_s", min=0, max=3600, minNonZero=5, unit="s")
+        has("od_mode", type="enum", min=0, max=2, values=["auto", "rhythmic", "sustained"])
+        has("wifi_on", type="bool")
+        has("hostname", type="string", maxLen=63)
+        has("wifi_key", type="string", secret=True)
+        # Limits that depend on another setting follow its current value.
+        has("motor_min_speed", min=0, max=settings.get("motor_max_speed"))
+        has("od_rhythmic_interval_max_ms", min=settings.get("od_rhythmic_interval_min_ms"))
+        rezero = by_key.get("od_auto_rezero_ms", {})
+        check("od_auto_rezero_ms minNonZero is at least 30000",
+              rezero.get("minNonZero", 0) >= 30000 and rezero.get("unit") == "ms",
+              {k: v for k, v in rezero.items() if k != "help"})
+        check("only wifi_key is secret", [i["key"] for i in items if i.get("secret")] == ["wifi_key"],
+              [i["key"] for i in items if i.get("secret")])
+        with_help = [i["key"] for i in items if i.get("help")]
+        check("most settings have a help text", len(with_help) >= 51, len(with_help))
+
+        plain, replies, largest = await read_schema(ws, help_texts=False)
+        print(f"  without help: {replies} replies, largest {largest} bytes")
+        check("help: false leaves only the help out",
+              plain == [{k: v for k, v in i.items() if k != "help"} for i in items],
+              len(plain))
+
+        # The password never appears in a schema reply (checked only if one is set and long
+        # enough not to match by accident).
+        password = settings.get("wifi_key") or ""
+        if len(password) >= 8:
+            check("the Wi-Fi password is not in the schema", password not in json.dumps(items), "")
+
+        one = await ask(ws, "configSchema", {"key": "motor_max_speed", "nonce": 31})
+        check("one setting by key",
+              one.get("count") == 1 and one.get("nonce") == 31 and "next" not in one
+              and one.get("items") == [by_key.get("motor_max_speed")]
+              and one.get("offset") == list(by_key).index("motor_max_speed"), one)
+        one = await ask(ws, "configSchema", {"key": "Motor_Max_Speed"})
+        check("keys match in any letter case", one.get("count") == 1, one.get("count"))
+        end = await ask(ws, "configSchema", {"offset": len(items)})
+        check("offset at the end is an empty page",
+              end.get("items") == [] and end.get("count") == 0 and "next" not in end, end)
+        reply = await ask(ws, "configSchema", {"key": "no_such_setting"})
+        check("unknown key", reply.get("code") == "not_found" and "items" not in reply, reply)
+        for args in ({"offset": -1}, {"offset": len(items) + 1}, {"offset": 1.5},
+                     {"offset": "0"}, {"offset": 1e300}, {"key": 5}, {"help": "yes"},
+                     {"offset": None}):
+            reply = await ask(ws, "configSchema", args)
+            check(f"{args} refused",
+                  reply.get("code") == "invalid_argument" and "items" not in reply, reply)
+        for args in (None, True, [1], "x", 5):
+            await ws.send(json.dumps({"configSchema": args}))
+            reply = (await recv_until(ws, "configSchema"))["configSchema"]
+            check(f"argument {args!r} means the first page",
+                  reply.get("offset") == 0 and reply.get("count", 0) > 0, reply.get("count"))
+
+        after = await ask(ws, "configList")
+        check("asking changed no setting", after == config, "same" if after == config else "differs")
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -254,6 +598,9 @@ def main():
     g.add_argument("--check", metavar="FILE")
     g.add_argument("--rates", action="store_true")
     g.add_argument("--marks", action="store_true")
+    g.add_argument("--limits", action="store_true")
+    g.add_argument("--schema", action="store_true")
+    g.add_argument("--readings", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -261,6 +608,12 @@ def main():
         sys.exit(0 if asyncio.run(rates(url)) else 1)
     if a.marks:
         sys.exit(0 if asyncio.run(marks(url)) else 1)
+    if a.limits:
+        sys.exit(0 if asyncio.run(limits(url)) else 1)
+    if a.schema:
+        sys.exit(0 if asyncio.run(schema(url)) else 1)
+    if a.readings:
+        sys.exit(0 if asyncio.run(readings(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:
