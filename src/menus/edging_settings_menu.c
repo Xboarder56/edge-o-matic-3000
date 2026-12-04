@@ -96,7 +96,7 @@ static const ui_input_numeric_t AROUSAL_LIMIT_INPUT = {
 };
 
 static const ui_input_toggle_t AROUSAL_COUNT_RISING_INPUT = {
-    ToggleInputValues("Count Rising Squeeze", &Config.arousal_count_rising, on_config_save),
+    ToggleInputValues("Early Stop", &Config.arousal_count_rising, on_config_save),
     .input.help = AROUSAL_COUNT_RISING_HELP,
 };
 

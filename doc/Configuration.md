@@ -60,16 +60,21 @@ time and are unchanged.
 | `use_average_values` | false | Use the averaged pressure for arousal (smoother, slower). |
 | `arousal_decay_rate`, `arousal_decay_mode` | 60, 0 | See the timing table. |
 | `arousal_peak_gate` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
-| `arousal_count_rising` | false | Optional. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Counting a rising squeeze" below. |
+| `arousal_count_rising` | false | Early Stop. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Early Stop" below. |
 | `calibrate_limit_percent` | 100 | "Calibrate" (Edging menu) suggests an Arousal Limit of this percentage of your measured squeeze. 25-300. See "Calibrate" below. |
 | `arousal_trough_relax_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
 
-### Counting a rising squeeze (`arousal_count_rising`)
+### Early Stop (`arousal_count_rising`)
 
 A squeeze adds its height to arousal only when the pressure turns down again. So a squeeze that
 takes arousal over the limit stops the motor at its peak, and the motor runs at full speed while
-the squeeze builds. With `arousal_count_rising` on (Edging Settings: "Count Rising Squeeze"), the
-motor stops as soon as arousal plus the rise so far is over the limit. Off by default.
+the squeeze builds. With `arousal_count_rising` on (Edging Settings: "Early Stop"), the motor
+stops as soon as arousal plus the rise so far is over the limit. Off by default.
+
+- It never makes a stop later: the old test (arousal over the limit) still applies at every
+  step, and the new test is added to it. In simulation the first stop of a session was never
+  later (20 of 20 runs) and a single squeeze never stopped later (18 of 18). What can differ
+  later in a session is in the last point below.
 
 - Only the decision to stop, and to stay stopped, changes. The arousal value itself (on the
   display, in recordings and in events) and the orgasm detector are worked out as before.

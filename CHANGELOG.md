@@ -23,13 +23,13 @@ with the new contract test against reply shapes recorded from 2.1.0).
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
   `mark` command.
 
-Edging. **New setting `arousal_count_rising`, off by default** (Edging Settings: "Count Rising
-Squeeze"): stop the motor as soon as the squeeze in progress would take arousal over the limit,
-instead of at its peak. Only the decision to stop (and to stay stopped) changes; the arousal
-value itself is worked out as before. In simulation a squeeze from rest stopped the motor 0.19 to
-0.44 s sooner; not yet tried on a person. It can add a denial for a squeeze that would only just
-have stayed under the limit, and the arousal value in a denial event can be below the limit. See
-doc/Configuration.md, "Counting a rising squeeze".
+Edging. **Early Stop: new setting `arousal_count_rising`, off by default** (Edging Settings:
+"Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the
+limit, instead of at its peak. Only the decision to stop (and to stay stopped) changes; the
+arousal value itself is worked out as before. In simulation a squeeze from rest stopped the motor
+0.19 to 0.44 s sooner; not yet tried on a person. It can add a denial for a squeeze that would
+only just have stayed under the limit, and the arousal value in a denial event can be below the
+limit. See doc/Configuration.md, "Early Stop".
 
 **Calibrate** (Edging menu): measures your resting pressure, noise and squeeze size and suggests
 an Arousal Limit (squeeze size x the new setting `calibrate_limit_percent`, default 100). Manual
