@@ -12,6 +12,7 @@
 #include "util/arousal_limit.h"
 #include "util/config_rename.h"
 #include "util/i18n.h"
+#include "util/wall_clock.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <errno.h>
@@ -305,6 +306,7 @@ static void _validate_ranges(config_t* cfg, bool quiet) {
     CLAMP(od_rhythmic_interval_max_ms, cfg->od_rhythmic_interval_min_ms, INT_MAX);
     CLAMP(od_rhythmic_interval_variance_ms, 0, INT_MAX);
     CLAMP(od_rhythmic_timeout_ms, 0, INT_MAX);
+    CLAMP(od_relax_gate_counts, 0, 4095);
     CLAMP(od_arousal_gate_percent, 0, 100);
     CLAMP(od_recovery_ms, 0, INT_MAX);
     // 0 is off; otherwise at least config_od_auto_rezero_min_ms(). A value raised because of
@@ -393,8 +395,28 @@ bool config_schema_get(size_t index, const config_t* cfg, config_schema_item_t* 
     return true;
 }
 
+_Static_assert(
+    sizeof(((config_t*)0)->time_zone) == WALL_CLOCK_TZ_MAX + 1, "time_zone holds WALL_CLOCK_TZ_MAX"
+);
+
+// The C library reads TZ for localtime(): recording names. Set again only when it changes.
+static void _apply_time_zone(const char* tz) {
+    const char* current = getenv("TZ");
+    if (current != NULL && !strcmp(current, tz)) return;
+    setenv("TZ", tz, 1);
+    tzset();
+    ESP_LOGI(TAG, "Time zone: %s", tz);
+}
+
 static void _validate_config(config_t* cfg) {
     _validate_ranges(cfg, false);
+
+    // Junk in TZ makes the C library fall back to UTC without a word; say it, and show it.
+    if (!wall_clock_tz_valid(cfg->time_zone)) {
+        ESP_LOGW(TAG, "time_zone is not a POSIX TZ string, using %s", WALL_CLOCK_TZ_DEFAULT);
+        strlcpy(cfg->time_zone, WALL_CLOCK_TZ_DEFAULT, sizeof(cfg->time_zone));
+    }
+    if (cfg == &Config) _apply_time_zone(cfg->time_zone);
 
     // Bluetooth and WiFi cannot operate at the same time.
     if (cfg->wifi_on && cfg->bt_on && !cfg->force_bt_coex) {

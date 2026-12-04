@@ -57,3 +57,25 @@ plugin_remove_action_t plugin_file_remove_action(bool json_exists, bool off_exis
     if (json_exists) return PLUGIN_REMOVE_RENAME;
     return off_exists ? PLUGIN_REMOVE_ALREADY : PLUGIN_REMOVE_NONE;
 }
+
+plugin_guard_action_t
+plugin_guard_action(const char* path, const char* mount, bool crashed, unsigned count) {
+    if (path == NULL || mount == NULL) return PLUGIN_GUARD_NONE;
+    size_t mount_len = strlen(mount), len = strlen(path), json_len = strlen(PLUGIN_FILE_JSON);
+    static const char dir[] = "/plugins/";
+
+    // Only a file the loader reads: never rename anything else on the card.
+    if (len >= PLUGIN_FILE_PATH_MAX || strncmp(path, mount, mount_len) != 0 ||
+        strncmp(path + mount_len, dir, sizeof(dir) - 1) != 0 ||
+        len <= mount_len + sizeof(dir) - 1 + json_len ||
+        strcmp(path + len - json_len, PLUGIN_FILE_JSON) != 0 || strstr(path, "/..") != NULL) {
+        return PLUGIN_GUARD_NONE;
+    }
+    if (crashed || count >= PLUGIN_GUARD_POWER_OFFS) return PLUGIN_GUARD_DISABLE;
+    return PLUGIN_GUARD_RETRY;
+}
+
+unsigned plugin_guard_next_count(const char* path, const char* last_path, unsigned last_count) {
+    if (last_path == NULL || strcmp(path, last_path) != 0) return 1;
+    return last_count < PLUGIN_GUARD_POWER_OFFS ? last_count + 1 : PLUGIN_GUARD_POWER_OFFS;
+}

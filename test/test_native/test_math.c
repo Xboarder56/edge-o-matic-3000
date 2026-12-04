@@ -255,6 +255,17 @@ void test_plugin_file_swap_ext(void);
 void test_plugin_file_candidates(void);
 void test_plugin_file_prev_never_brings_back_a_removed_plugin(void);
 void test_plugin_file_remove_action(void);
+void test_plugin_guard_action(void);
+void test_plugin_guard_next_count(void);
+
+// test_wall_clock.c
+void test_wall_clock_tz_valid(void);
+void test_wall_clock_epoch_valid(void);
+void test_wall_clock_recording_name(void);
+
+// test_relax_gate.c
+void test_relax_gate_off_never_skips(void);
+void test_relax_gate_counts_only_after_relaxing(void);
 // test_ws_peer.c
 void test_ws_peer_ipv4_mapped_is_shown_as_ipv4(void);
 void test_ws_peer_other_ipv6_is_left_to_inet_ntop(void);
@@ -479,6 +490,13 @@ int main(void) {
     RUN_TEST(test_plugin_file_candidates);
     RUN_TEST(test_plugin_file_prev_never_brings_back_a_removed_plugin);
     RUN_TEST(test_plugin_file_remove_action);
+    RUN_TEST(test_plugin_guard_action);
+    RUN_TEST(test_plugin_guard_next_count);
+    RUN_TEST(test_wall_clock_tz_valid);
+    RUN_TEST(test_wall_clock_epoch_valid);
+    RUN_TEST(test_wall_clock_recording_name);
+    RUN_TEST(test_relax_gate_off_never_skips);
+    RUN_TEST(test_relax_gate_counts_only_after_relaxing);
     RUN_TEST(test_ws_peer_ipv4_mapped_is_shown_as_ipv4);
     RUN_TEST(test_ws_peer_other_ipv6_is_left_to_inet_ntop);
     RUN_TEST(test_ws_peer_too_small_a_buffer_is_refused);

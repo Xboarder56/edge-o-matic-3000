@@ -192,11 +192,15 @@ and no further, whatever offset it asks for. 100 means a plugin cannot lower it 
 
 ## Orgasm detector
 
+How the detector works, what it changes (and that it does not decide denials), each menu item
+with when to change it, and a tuned example: [UserGuide.md](UserGuide.md), "How orgasm detection
+works". The keys:
+
 | Setting | Default | Meaning |
 |---|---|---|
-| `od_detection_armed` | true | Send detector events. Off: log only. |
+| `od_detection_armed` | true | Send detector events (`edge_start`, `orgasm_start`) to recordings, plugins and apps. Off: the detector's columns are still recorded, nothing is reported. |
 | `od_mode` | 0 | 0 Auto (rhythmic first, then sustained), 1 rhythmic only, 2 sustained only. |
-| `od_arousal_gate_percent` | 70 | Detection only arms once arousal is at least this percentage of the Arousal Limit. 0 for always. |
+| `od_arousal_gate_percent` | 70 | Detection only arms once arousal is at least this percentage of the Arousal Limit (half of it for a report by rhythm). 0 for always. |
 | `od_sustained_threshold` | 200 | Pressure above the resting baseline that counts as a clench. |
 | `od_sustained_fallback_ms` | 5000 | A clench this long counts as an orgasm (sustained path). |
 | `od_sustained_dropout_ms` | 500 | Pressure below the threshold this long resets to idle. See the note below before raising it. |
@@ -205,6 +209,8 @@ and no further, whatever offset it asks for. 100 means a plugin cannot lower it 
 | `od_rhythmic_interval_min_ms`, `_max_ms` | 500, 1200 | Allowed time between contractions. |
 | `od_rhythmic_interval_variance_ms` | 200 | How regular the series must be. |
 | `od_rhythmic_timeout_ms` | 1500 | No contraction for this long: back to the sustained path. |
+| `od_relax_gate` | false | Relaxation rule (opt-in, for testing): a contraction counts toward the rhythm only if the pressure came back below the baseline + `od_relax_gate_counts` since the contraction counted before it. Orgasm Settings: "Relax Gate". |
+| `od_relax_gate_counts` | 50 | The level for `od_relax_gate`, in sensor counts above the baseline (0-4095). Orgasm Settings: "Relax Gate Level". |
 | `od_recovery_ms` | 3000 | Time back at the baseline after a detection before the detector is idle again. |
 | `od_auto_rezero_ms` | 0 | Auto Re-zero: un-stick the detector, see below. 0 off; otherwise 30000 or more. Orgasm Settings: "Auto Re-zero" (Off, 1 min, 2 min, 5 min). |
 | `od_auto_rezero_before_orgasm` | false | Also re-zero before an orgasm has been reported. |
@@ -262,8 +268,36 @@ of the other rows. `od_auto_rezero_before_orgasm` is not in the menu.
 |---|---|---|
 | `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual, and end it three minutes after the return to manual (see "Automatic recordings" below). A recording started or stopped by hand from the Edging menu is left alone. |
 | `record_knob_marks` | false | While a recording is running, a click of the knob on the main screen writes a mark into it (see below) instead of opening the main menu. Holding the knob for half a second opens the main menu. Without a recording, a click opens the menu as usual. |
+| `time_zone` | `UTC0` | The time zone of recording names, as a POSIX TZ string (see "Recording names" below). Not in the menu: `config.json`, `configSet` or the WebSocket `setTime`. |
 
 A recording holds up to 15 seconds of readings in memory between writes to the card.
+
+### Recording names
+
+A recording is named by the local time it starts: `log-YYYYMMDD-HHMMSS.csv`. The device's clock
+is set from the internet (SNTP) once Wi-Fi is connected, or by an app with the WebSocket `setTime`
+command if the network has no internet. Until then the clock reads 1970, and a recording is named
+`log-boot<N>-<SSSSSS>.csv` instead: `N` counts the device's starts, `SSSSSS` is the seconds since
+this start (`log-boot12-000345.csv`). If a name is already on the card, `-1` to `-9` is added
+(`log-20261204-184909-1.csv`), so a recording never replaces another.
+
+`time_zone` is a POSIX TZ string: the standard zone's name and its offset **west** of UTC, then
+optionally the summer-time name and the rules for when it starts and ends. Examples:
+
+| Where | `time_zone` |
+|---|---|
+| UTC (the default) | `UTC0` |
+| US Pacific | `PST8PDT,M3.2.0,M11.1.0` |
+| US Eastern | `EST5EDT,M3.2.0,M11.1.0` |
+| UK | `GMT0BST,M3.5.0/1,M10.5.0` |
+| Central Europe | `CET-1CEST,M3.5.0,M10.5.0/3` |
+| India | `IST-5:30` |
+| Sydney | `AEST-10AEDT,M10.1.0,M4.1.0/3` |
+
+Names are 3 to 10 letters, or 3 to 10 letters, digits, `+` and `-` in `<...>` (`<+0530>-5:30`).
+Offsets are `[+-]hh[:mm[:ss]]`, hours up to 24; a rule's time after `/` has no sign, hours up
+to 167. At most 63 characters. A `configSet` or `setTime` with anything else is refused; in
+`config.json` or from the console it is replaced by `UTC0`, with a warning in the serial log.
 
 ### Automatic recordings
 

@@ -25,6 +25,8 @@ wifi_manager_status_t wifi_manager_get_status(void);
 esp_err_t wifi_manager_scan(wifi_ap_record_t* ap_info, uint16_t* count);
 const char* wifi_manager_get_local_ip(void);
 int8_t wifi_manager_get_rssi(void);
+/** Whether SNTP has set the clock since the start (WebSocket setTime is refused from then on). */
+bool wifi_manager_time_synced(void);
 
 #ifdef __cplusplus
 }

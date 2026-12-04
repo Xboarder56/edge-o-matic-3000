@@ -78,10 +78,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # The native tests need only WAMR's cJSON (test_config_rename.c); no ESP-IDF, no eom-hal.
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          submodules: recursive
+
+      - name: Fetch the submodule the native tests use
+        run: git submodule update --init components/wamr
 
       - name: Cache PlatformIO
         uses: actions/cache@v6

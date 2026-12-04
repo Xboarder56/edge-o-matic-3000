@@ -60,6 +60,35 @@ typedef enum {
 
 plugin_remove_action_t plugin_file_remove_action(bool json_exists, bool off_exists);
 
+/**
+ * Start-up guard. Before each plugin file is loaded at boot, its path goes into NVS with a count of
+ * the boots in a row that ended while loading it; the entry is cleared when the load returns. An
+ * entry found at the next boot means that boot ended while loading that file.
+ */
+
+// Boots in a row ending in a power-off (or brownout, or restart) while loading one plugin file
+// before it is turned off. One is not enough: a power switch flicked during the boot screen.
+#define PLUGIN_GUARD_POWER_OFFS 2
+
+typedef enum {
+    PLUGIN_GUARD_NONE,    // no entry, or one that names no plugin file: load as usual
+    PLUGIN_GUARD_RETRY,   // the boot was cut short by power, not often enough yet: load it again
+    PLUGIN_GUARD_DISABLE, // turn the file off (rename it to .off) and do not load it
+} plugin_guard_action_t;
+
+/**
+ * What to do about the entry the last boot left.
+ * @param path    the entry's path, NULL if there is none
+ * @param mount   the SD card mount point; the path must be <mount>/plugins/...json, without ".."
+ * @param crashed the last boot ended in a crash (panic or watchdog), not a power-off or restart
+ * @param count   the entry's count (1 if the last boot was the first to end in this file)
+ */
+plugin_guard_action_t
+plugin_guard_action(const char* path, const char* mount, bool crashed, unsigned count);
+
+/** The count to store for `path` now: one more than the last boot's if it names the same file. */
+unsigned plugin_guard_next_count(const char* path, const char* last_path, unsigned last_count);
+
 #ifdef __cplusplus
 }
 #endif

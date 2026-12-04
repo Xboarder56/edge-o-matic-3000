@@ -30,6 +30,7 @@ CONFIG_DEFS {
     CFG_STRING_PTR(ssl_prvtkey_path, NULL);
     CFG_STRING(hostname, "eom3k");
     CFG_BOOL(mdns_enabled, true);
+    CFG_STRING(time_zone, "UTC0");
     CFG_BOOL(remote_console_enabled, false);
 
     // UI Settings
@@ -71,6 +72,8 @@ CONFIG_DEFS {
     CFG_NUMBER(od_rhythmic_interval_max_ms, 1200);
     CFG_NUMBER(od_rhythmic_interval_variance_ms, 200);
     CFG_NUMBER(od_rhythmic_timeout_ms, 1500);
+    CFG_BOOL(od_relax_gate, false);
+    CFG_NUMBER(od_relax_gate_counts, 50);
     CFG_NUMBER(od_arousal_gate_percent, 70);
     CFG_NUMBER(od_recovery_ms, 3000);
     CFG_NUMBER(od_auto_rezero_ms, 0);
