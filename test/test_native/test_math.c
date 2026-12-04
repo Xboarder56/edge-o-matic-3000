@@ -110,6 +110,9 @@ void test_toast_multiline_waits_and_returns_like_any_other(void);
 void test_toast_line_is_bounded_and_the_shown_toast_survives_overflow(void);
 void test_toast_empty_waiting_toast_does_not_hold_up_the_line(void);
 void test_toast_dismiss_hands_back_the_close_handler_once(void);
+void test_toast_wrap_long_word_stays_within_the_line_buffer(void);
+void test_toast_wrap_never_exceeds_the_line_and_loses_no_text(void);
+void test_toast_wrap_matches_the_old_layout_where_that_was_sound(void);
 
 int main(void) {
     UNITY_BEGIN();
@@ -202,5 +205,8 @@ int main(void) {
     RUN_TEST(test_toast_line_is_bounded_and_the_shown_toast_survives_overflow);
     RUN_TEST(test_toast_empty_waiting_toast_does_not_hold_up_the_line);
     RUN_TEST(test_toast_dismiss_hands_back_the_close_handler_once);
+    RUN_TEST(test_toast_wrap_long_word_stays_within_the_line_buffer);
+    RUN_TEST(test_toast_wrap_never_exceeds_the_line_and_loses_no_text);
+    RUN_TEST(test_toast_wrap_matches_the_old_layout_where_that_was_sound);
     return UNITY_END();
 }

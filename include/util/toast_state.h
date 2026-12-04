@@ -107,6 +107,18 @@ bool toast_state_clear(toast_state_t* t, const void* owner);
  */
 bool toast_state_dismiss(toast_state_t* t, toast_close_cb_t* cb, void** arg);
 
+typedef void (*toast_wrap_cb_t)(const char* start, size_t len, size_t line, void* arg);
+
+/**
+ * Word-wraps `text` to lines of about `col` characters, breaking after a space or hyphen, or in
+ * the middle of a word that is longer than a line. Calls cb (may be NULL) once per line with its
+ * start, its length and its number; returns the number of lines.
+ *
+ * No line is longer than col + 1 characters: the first line and a line after a line break hold
+ * up to col, a line continued from a wrap up to col + 1 (as the toast has always been laid out).
+ */
+size_t toast_wrap(size_t col, const char* text, toast_wrap_cb_t cb, void* cb_arg);
+
 #ifdef __cplusplus
 }
 #endif

@@ -329,3 +329,178 @@ void test_toast_dismiss_hands_back_the_close_handler_once(void) {
     TEST_ASSERT_TRUE(dismiss());
     TEST_ASSERT_EQUAL_INT(1, closed_count);
 }
+
+// --- toast_wrap ------------------------------------------------------------------------------
+
+#define COL 20
+
+typedef struct {
+    const char* start;
+    size_t len;
+} wrap_line_t;
+
+static wrap_line_t wrapped[TOAST_MAX + 2];
+static size_t wrapped_count;
+
+static void collect(const char* start, size_t len, size_t line, void* arg) {
+    (void)arg;
+    TEST_ASSERT_EQUAL_UINT(wrapped_count, line);
+    wrapped[wrapped_count].start = start;
+    wrapped[wrapped_count].len = len;
+    wrapped_count++;
+}
+
+// The wrap as it was before the fix, to compare against.
+static size_t old_wrap(size_t col, const char* text, toast_wrap_cb_t cb, void* cb_arg) {
+    size_t text_lines = 0;
+    size_t i = 0;
+    const char* line = text;
+    const char* space = text;
+
+    for (const char* ptr = text; *ptr != '\0'; ptr++) {
+        i++;
+
+        if (*ptr == '\n') {
+            if (cb != NULL) cb(line, ptr - line, text_lines, cb_arg);
+            i = 0;
+            text_lines++;
+            line = ptr + 1;
+            space = line;
+        } else if (i > col) {
+            if (space != line) {
+                if (cb != NULL) cb(line, space - line, text_lines, cb_arg);
+                ptr = space;
+                line = ptr;
+            } else {
+                if (cb != NULL) cb(line, ptr - line, text_lines, cb_arg);
+            }
+            i = 0;
+            text_lines++;
+        } else if (*ptr == ' ' || *ptr == '-') {
+            space = ptr + 1;
+        }
+    }
+
+    if (*line != '\0' && cb != NULL) cb(line, strlen(line), text_lines, cb_arg);
+    return text_lines + 1;
+}
+
+static unsigned wrap_rng;
+
+static unsigned wrap_rand(void) {
+    wrap_rng = wrap_rng * 1103515245u + 12345u;
+    return (wrap_rng >> 16) & 0x7fff;
+}
+
+// Words of up to max_word letters, joined by spaces, hyphens and now and then a line break.
+static void random_text(char* out, size_t size, unsigned max_word) {
+    size_t n = 0;
+    size_t want = 1 + wrap_rand() % (size - 1);
+
+    while (n < want) {
+        unsigned word = 1 + wrap_rand() % max_word;
+        for (unsigned k = 0; k < word && n < want; k++) out[n++] = (char)('a' + wrap_rand() % 26);
+        if (n >= want) break;
+        unsigned sep = wrap_rand() % 10;
+        out[n++] = sep == 0 ? '\n' : sep == 1 ? '-' : ' ';
+    }
+
+    out[n] = '\0';
+}
+
+// The line buffer in ui_toast_render_line holds col + 1 characters. This is the text that
+// overran it: one word of 41 characters was reported as a "line" of 41.
+void test_toast_wrap_long_word_stays_within_the_line_buffer(void) {
+    char word[42];
+    memset(word, 'C', 41);
+    word[41] = '\0';
+
+    wrapped_count = 0;
+    size_t lines = toast_wrap(COL, word, collect, NULL);
+    TEST_ASSERT_EQUAL_UINT(3, lines);
+    TEST_ASSERT_EQUAL_UINT(3, wrapped_count);
+    TEST_ASSERT_EQUAL_UINT(20, wrapped[0].len);
+    TEST_ASSERT_EQUAL_UINT(20, wrapped[1].len);
+    TEST_ASSERT_EQUAL_UINT(1, wrapped[2].len);
+    TEST_ASSERT_EQUAL_PTR(word + 20, wrapped[1].start);
+    TEST_ASSERT_EQUAL_PTR(word + 40, wrapped[2].start);
+
+    // The old code, for the record.
+    wrapped_count = 0;
+    old_wrap(COL, word, collect, NULL);
+    TEST_ASSERT_EQUAL_UINT(41, wrapped[1].len);
+    TEST_ASSERT_EQUAL_PTR(word, wrapped[1].start);
+}
+
+void test_toast_wrap_never_exceeds_the_line_and_loses_no_text(void) {
+    char text[TOAST_MAX];
+    wrap_rng = 2024;
+
+    for (int run = 0; run < 20000; run++) {
+        // Half the runs have words far longer than a line.
+        random_text(text, sizeof(text), run % 2 ? 60 : 12);
+
+        wrapped_count = 0;
+        size_t lines = toast_wrap(COL, text, collect, NULL);
+        TEST_ASSERT_EQUAL_UINT(lines, toast_wrap(COL, text, NULL, NULL));
+        TEST_ASSERT_TRUE(wrapped_count <= lines);
+
+        // Lines follow each other through the text; only line breaks and the space after a word
+        // that filled its line are left out.
+        const char* at = text;
+        for (size_t k = 0; k < wrapped_count; k++) {
+            TEST_ASSERT_TRUE_MESSAGE(wrapped[k].len <= COL + 1, text);
+            if (at < wrapped[k].start) {
+                // One character at most, and a space only after a line that was full.
+                bool full = k > 0 && wrapped[k - 1].len >= COL;
+                TEST_ASSERT_TRUE_MESSAGE(*at == '\n' || (*at == ' ' && full), text);
+                at++;
+            }
+            TEST_ASSERT_EQUAL_PTR_MESSAGE(at, wrapped[k].start, text);
+            at += wrapped[k].len;
+        }
+        // At the end: a final line break, or the space after a last word that filled its line.
+        if (*at == '\n' || (*at == ' ' && wrapped_count > 0 && wrapped[wrapped_count - 1].len >= COL)) {
+            at++;
+        }
+        TEST_ASSERT_EQUAL_CHAR_MESSAGE('\0', *at, text);
+    }
+}
+
+// Where the old wrap worked (no line over the buffer, no text reported twice), the layout is
+// the same as before, line for line.
+void test_toast_wrap_matches_the_old_layout_where_that_was_sound(void) {
+    static wrap_line_t old_lines[TOAST_MAX + 2];
+    char text[TOAST_MAX];
+    int compared = 0;
+    wrap_rng = 7;
+
+    for (int run = 0; run < 20000; run++) {
+        random_text(text, sizeof(text), 4 + run % 18);
+
+        wrapped_count = 0;
+        size_t old_count = old_wrap(COL, text, collect, NULL);
+        size_t old_emitted = wrapped_count;
+        memcpy(old_lines, wrapped, old_emitted * sizeof(wrapped[0]));
+
+        bool sound = true;
+        const char* end = text;
+        for (size_t k = 0; k < old_emitted; k++) {
+            if (old_lines[k].len > COL + 1 || old_lines[k].start < end) sound = false;
+            end = old_lines[k].start + old_lines[k].len;
+        }
+        if (!sound) continue;
+
+        wrapped_count = 0;
+        size_t new_count = toast_wrap(COL, text, collect, NULL);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(old_count, new_count, text);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(old_emitted, wrapped_count, text);
+        for (size_t k = 0; k < old_emitted; k++) {
+            TEST_ASSERT_EQUAL_PTR_MESSAGE(old_lines[k].start, wrapped[k].start, text);
+            TEST_ASSERT_EQUAL_UINT_MESSAGE(old_lines[k].len, wrapped[k].len, text);
+        }
+        compared++;
+    }
+
+    TEST_ASSERT_TRUE(compared > 15000); // nearly all texts are in the comparison (19458)
+}

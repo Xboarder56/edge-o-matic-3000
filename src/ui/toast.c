@@ -242,46 +242,6 @@ void ui_toast_draw_frame(
     );
 }
 
-typedef void (*text_wrap_cb_t)(const char* start, size_t len, size_t line, void* arg);
-
-static size_t text_wrap(size_t col, const char* text, text_wrap_cb_t cb, void* cb_arg) {
-    size_t text_lines = 0;
-    size_t i = 0;
-    const char* line = text;
-    const char* space = text;
-
-    for (const char* ptr = text; *ptr != '\0'; ptr++) {
-        i++;
-
-        if (*ptr == '\n') {
-            if (cb != NULL) cb(line, ptr - line, text_lines, cb_arg);
-
-            i = 0;
-            text_lines++;
-            line = ptr + 1;
-            space = line;
-        } else if (i > col) {
-            if (space != line) {
-                if (cb != NULL) cb(line, space - line, text_lines, cb_arg);
-
-                ptr = space;
-                line = ptr;
-            } else {
-                if (cb != NULL) cb(line, ptr - line, text_lines, cb_arg);
-            }
-
-            i = 0;
-            text_lines++;
-        } else if (*ptr == ' ' || *ptr == '-') {
-            space = ptr + 1;
-        }
-    }
-
-    if (*line != '\0' && cb != NULL) cb(line, strlen(line), text_lines, cb_arg);
-
-    return text_lines + 1;
-}
-
 struct toast_line_cb_arg {
     u8g2_t* display;
     int x;
@@ -289,12 +249,14 @@ struct toast_line_cb_arg {
 };
 
 static void ui_toast_render_line(const char* start, size_t len, size_t i, void* arg) {
-    static char line[UI_TOAST_LINE_WIDTH + 1];
+    // toast_wrap() gives lines of up to UI_TOAST_LINE_WIDTH + 1 characters.
+    static char line[UI_TOAST_LINE_WIDTH + 2];
 
     if (i - toast.start_line > 3 || i < toast.start_line) return;
 
     struct toast_line_cb_arg* cbarg = (struct toast_line_cb_arg*)arg;
 
+    if (len > sizeof(line) - 1) len = sizeof(line) - 1;
     memcpy(line, start, len);
     line[len] = '\0';
 
@@ -316,7 +278,7 @@ static void toast_render_locked(void) {
 
     const char* str = toast.multiline_msg == NULL ? toast.str : toast.multiline_msg;
 
-    size_t total_lines = text_wrap(UI_TOAST_LINE_WIDTH, str, NULL, NULL);
+    size_t total_lines = toast_wrap(UI_TOAST_LINE_WIDTH, str, NULL, NULL);
     size_t text_lines = total_lines;
 
     if (toast.text_lines == 0) {
@@ -347,7 +309,7 @@ static void toast_render_locked(void) {
         .y = &text_start_y,
     };
 
-    text_wrap(UI_TOAST_LINE_WIDTH, str, ui_toast_render_line, &cb_args);
+    toast_wrap(UI_TOAST_LINE_WIDTH, str, ui_toast_render_line, &cb_args);
 
     if (toast.progress >= 0) {
         int progress_x = start_x + margin + padding + 5;

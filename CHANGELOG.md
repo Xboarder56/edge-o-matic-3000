@@ -121,7 +121,9 @@ Messages on screen. A message can come from the menus, a plugin, the web API or 
 console at the same moment. One could replace another before it was read, or be drawn half
 written. Now each waits its turn: a message stays until you dismiss it, and one that arrives
 meanwhile from somewhere else is shown next. The message of an operation in progress
-("Connecting...") still appears at once; a message it covers comes back afterwards.
+("Connecting...") still appears at once; a message it covers comes back afterwards. A message
+with a word longer than 40 characters (a long name in a plugin error, for example) wrote past
+the end of its line buffer; long words are now split over lines.
 
 Stop button. The stop button on the main screen now always stops the motor, even while a message
 is showing. Before, the first press only closed the message and the motor kept running. Other

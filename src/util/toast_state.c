@@ -262,3 +262,56 @@ bool toast_state_dismiss(toast_state_t* t, toast_close_cb_t* cb, void** arg) {
     show_next(t);
     return true;
 }
+
+size_t toast_wrap(size_t col, const char* text, toast_wrap_cb_t cb, void* cb_arg) {
+    size_t text_lines = 0;
+    size_t i = 0;
+    const char* line = text;
+    const char* space = text;
+
+    for (const char* ptr = text; *ptr != '\0'; ptr++) {
+        i++;
+
+        if (*ptr == '\n') {
+            if (cb != NULL) cb(line, ptr - line, text_lines, cb_arg);
+
+            i = 0;
+            text_lines++;
+            line = ptr + 1;
+            space = line;
+        } else if (i > col) {
+            if (space != line) {
+                if (cb != NULL) cb(line, space - line, text_lines, cb_arg);
+
+                // The next line starts at the break. Its first character is not counted (the
+                // loop steps past it), which is why such a line can be col + 1 long.
+                ptr = space;
+                line = ptr;
+                i = 0;
+            } else {
+                // A word longer than the line: cut it here and go on with the rest. (The line
+                // start used to stay where it was, so every further line of the word was reported
+                // from the word's beginning, longer each time, and overran the caller's buffer.)
+                if (cb != NULL) cb(line, ptr - line, text_lines, cb_arg);
+
+                if (*ptr == ' ') {
+                    // The word ended exactly at the line's end: the next line starts after it.
+                    line = ptr + 1;
+                    i = 0;
+                } else {
+                    line = ptr;
+                    i = 1; // this character is the first of the next line
+                }
+                space = line;
+            }
+
+            text_lines++;
+        } else if (*ptr == ' ' || *ptr == '-') {
+            space = ptr + 1;
+        }
+    }
+
+    if (*line != '\0' && cb != NULL) cb(line, strlen(line), text_lines, cb_arg);
+
+    return text_lines + 1;
+}
