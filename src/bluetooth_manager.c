@@ -710,6 +710,36 @@ static int discover_chr_cb(
     const struct ble_gatt_error* error,
     const struct ble_gatt_chr* chr,
     void* arg
+);
+
+// Discovers the characteristics of `node`, the next service in line, or ends the discovery when
+// there is none: after the last service, and for a peer that reported no services at all (or
+// none there was memory to keep). bluetooth_manager_discover_all() waits without a timeout for
+// the semaphore, so it is given here whenever no further callback will come, which includes a
+// characteristic discovery that could not be started.
+static void discover_next_svc(peer_t* peer, struct peer_svc_node* node) {
+    peer->disc_svc_next = node;
+
+    if (node == NULL) {
+        xSemaphoreGive(peer->discover_sem);
+        return;
+    }
+
+    peer->disc_svc_rc = ble_gattc_disc_all_chrs(
+        peer->conn_handle, node->svc.start_handle, node->svc.end_handle, discover_chr_cb, peer
+    );
+
+    if (peer->disc_svc_rc != 0) {
+        ESP_LOGE(TAG, "chr discovery not started: %d", peer->disc_svc_rc);
+        xSemaphoreGive(peer->discover_sem);
+    }
+}
+
+static int discover_chr_cb(
+    uint16_t conn_handle,
+    const struct ble_gatt_error* error,
+    const struct ble_gatt_chr* chr,
+    void* arg
 ) {
     peer_t* peer = (peer_t*)arg;
     struct peer_svc_node* svc_node = peer->disc_svc_next;
@@ -725,20 +755,7 @@ static int discover_chr_cb(
             svc_node->chrs = node;
         }
     } else if (error->status == BLE_HS_EDONE) {
-        svc_node = svc_node->next;
-        peer->disc_svc_next = svc_node;
-
-        if (svc_node != NULL) {
-            peer->disc_svc_rc = ble_gattc_disc_all_chrs(
-                peer->conn_handle,
-                svc_node->svc.start_handle,
-                svc_node->svc.end_handle,
-                discover_chr_cb,
-                peer
-            );
-        } else {
-            xSemaphoreGive(peer->discover_sem);
-        }
+        discover_next_svc(peer, svc_node->next);
     } else {
         ESP_LOGE(TAG, "chr discovery error: %d", error->status);
         peer->disc_svc_rc = error->status;
@@ -769,12 +786,9 @@ static int discover_svc_cb(
             peer->svcs = node;
         }
     } else if (error->status == BLE_HS_EDONE) {
-        struct peer_svc_node* node = peer->svcs;
-        peer->disc_svc_next = node;
-
-        peer->disc_svc_rc = ble_gattc_disc_all_chrs(
-            peer->conn_handle, node->svc.start_handle, node->svc.end_handle, discover_chr_cb, peer
-        );
+        // The list is empty for a peer without services: its answer to the first request,
+        // "attribute not found", arrives here as the end of the discovery.
+        discover_next_svc(peer, peer->svcs);
     } else {
         ESP_LOGE(TAG, "svc discovery error: %d", error->status);
         peer->disc_svc_rc = error->status;
@@ -786,8 +800,12 @@ static int discover_svc_cb(
 
 int bluetooth_manager_discover_all(peer_t* peer) {
     peer->discover_sem = xSemaphoreCreateBinary();
+    if (peer->discover_sem == NULL) return BLE_HS_ENOMEM;
     int rc;
 
+    // The callbacks hand this back to the stack for every service found, and a value other than
+    // 0 ends the discovery there without a further callback.
+    peer->disc_svc_rc = 0;
     rc = ble_gattc_disc_all_svcs(peer->conn_handle, discover_svc_cb, peer);
 
     if (rc == 0) {

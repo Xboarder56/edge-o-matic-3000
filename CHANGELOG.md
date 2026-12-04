@@ -125,6 +125,10 @@ as connected, so that Bluetooth would not turn off and Check for Updates refused
 connections are now tracked one by one and each ends exactly once. And small amounts of memory
 were never returned: 64 bytes for such an attempt, and about 300 bytes when a connection closed
 while a transfer to the accessory was still unanswered.
+Connecting to a device that has the name of a supported accessory but offers no services crashed
+the firmware (as did running out of memory while its services were being listed); it now ends with
+"Unable to find suitable driver." And a connection attempt could wait for ever if the stack could not start
+reading a service's characteristics; it now fails.
 
 Messages on screen. A message can come from the menus, a plugin, the web API or the serial
 console at the same moment. One could replace another before it was read, or be drawn half
