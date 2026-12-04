@@ -1,8 +1,14 @@
 #include "assets/config_help.h"
+#include "calibration.h"
 #include "config.h"
 #include "esp_log.h"
+#include "menus/index.h"
 #include "orgasm_control.h"
 #include "ui/menu.h"
+#include "ui/page.h"
+#include "ui/toast.h"
+#include "ui/ui.h"
+#include "util/i18n.h"
 #include "util/unit_str.h"
 #include <math.h>
 
@@ -100,15 +106,42 @@ static const ui_input_toggle_t AROUSAL_COUNT_RISING_INPUT = {
     .input.help = AROUSAL_COUNT_RISING_HELP,
 };
 
-static const ui_input_numeric_t CALIBRATE_LIMIT_PERCENT_INPUT = {
-    UnsignedInputValues(
-        "Calibrate Factor", &Config.calibrate_limit_percent, UNIT_PERCENT, on_config_save
-    ),
-    .min = 25,
-    .max = 300,
-    .step = 5,
-    .input.help = CALIBRATE_LIMIT_PERCENT_HELP
-};
+// "Calibrate Limit" measures the resting pressure and the size of a squeeze and suggests an
+// Arousal Limit (pages/calibrate.c). It needs manual mode and the motor off. The item is always
+// listed, and says what is missing when it cannot start: the mode can change while this menu is
+// open, and in manual mode the motor may be running, so the check has to be made here anyway.
+static void on_calibrate(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
+    switch (calibration_blocked()) {
+    case CALIBRATE_FAIL_NONE:
+        ui_open_page(&PAGE_CALIBRATE, NULL);
+        ui_close_all_menu();
+        break;
+    case CALIBRATE_FAIL_NOT_MANUAL: ui_toast("%s", _("Switch to manual first.")); break;
+    case CALIBRATE_FAIL_MOTOR_ON: ui_toast("%s", _("Turn the motor off first.")); break;
+    default: ui_toast("%s", _("Cannot calibrate now.")); break;
+    }
+}
+
+static size_t row_of(const ui_menu_t* m, const void* item_arg) {
+    const ui_menu_item_t* item;
+    for (size_t row = 0; (item = ui_menu_get_nth_item(m, row)) != NULL; row++) {
+        if (item->arg == item_arg) return row;
+    }
+    return 0;
+}
+
+// The calibration page closed every menu when it opened. Put Main Menu > Edging Settings back,
+// with the cursor on "Arousal Limit" (after APPLY, to look at the new value) or on "Calibrate
+// Limit", so that BACK leads where it would have led.
+void edging_settings_menu_return(bool on_arousal_limit) {
+    ui_open_menu(&MAIN_MENU, NULL);
+    ui_menu_set_idx(row_of(&MAIN_MENU, &EDGING_SETTINGS_MENU));
+    ui_open_menu(&EDGING_SETTINGS_MENU, NULL);
+    ui_menu_set_idx(row_of(
+        &EDGING_SETTINGS_MENU,
+        on_arousal_limit ? (const void*)&AROUSAL_LIMIT_INPUT : (const void*)&PAGE_CALIBRATE
+    ));
+}
 
 static int get_sensor_reading(int sens, int final, UI_INPUT_ARG_TYPE arg) {
     static int last_setting = 0;
@@ -138,8 +171,9 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_add_input(m, (ui_input_t*)&COOLDOWN_RANDOM_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_HOLDOFF_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_LIMIT_INPUT);
+    // The page pointer only marks the row for edging_settings_menu_return().
+    ui_menu_add_item(m, _("Calibrate Limit"), on_calibrate, (void*)&PAGE_CALIBRATE);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_COUNT_RISING_INPUT);
-    ui_menu_add_input(m, (ui_input_t*)&CALIBRATE_LIMIT_PERCENT_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&SENSOR_SENSITIVITY_INPUT);
 }
 

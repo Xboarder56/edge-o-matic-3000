@@ -27,6 +27,9 @@ extern const ui_menu_t PLUGIN_SETTINGS_MENU;
 
 extern const ui_menu_t EDGING_MODE_MENU;
 
+// Re-opens Main Menu > Edging Settings after the "Calibrate Limit" page (edging_settings_menu.c).
+void edging_settings_menu_return(bool on_arousal_limit);
+
 #ifdef __cplusplus
 }
 #endif

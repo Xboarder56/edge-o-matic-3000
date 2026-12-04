@@ -61,7 +61,7 @@ time and are unchanged.
 | `arousal_decay_rate`, `arousal_decay_mode` | 60, 0 | See the timing table. |
 | `arousal_peak_gate` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
 | `arousal_count_rising` | false | Early Stop. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Early Stop" below. |
-| `calibrate_limit_percent` | 100 | "Calibrate" (Edging menu) suggests an Arousal Limit of this percentage of your measured squeeze. 25-300. See "Calibrate" below. |
+| `calibrate_limit_percent` | 100 | "Calibrate Limit" (Edging Settings) suggests an Arousal Limit of this percentage of your measured squeeze. 25-300. Config file and API only, not in the menu. See "Calibrating your limit" below. |
 | `arousal_trough_relax_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
 
 ### Early Stop (`arousal_count_rising`)
@@ -97,35 +97,51 @@ stops as soon as arousal plus the rise so far is over the limit. Off by default.
   (`arousal_holdoff_ms`, during which arousal is not checked). A later squeeze can therefore
   fall into a hold-off that it would have missed, as it can with the setting off.
 
-### Calibrate (Edging menu)
+### Calibrating your limit
 
 The Arousal Limit is in sensor counts, and how many counts a squeeze makes depends on the
-person, the plug, how far it is inflated and `sensor_sensitivity`. "Calibrate" measures that and
-suggests a limit. It changes nothing unless you press APPLY at the end.
+person, the plug, how far it is inflated and `sensor_sensitivity`. **Calibrate Limit** (Edging
+Settings, directly under "Arousal Limit") measures that and suggests a limit. It changes nothing
+unless you press APPLY at the end.
 
-It runs in manual mode with the motor off (press STOP on the main screen first). Wear the plug
-as you will in a session. BACK leaves at any point and changes nothing.
+It needs manual mode and the motor off; otherwise the menu item says "Switch to manual first."
+or "Turn the motor off first." (STOP on the main screen does both). Wear the plug as you will in
+a session. BACK leaves on every screen and changes nothing. Leaving, either way, returns to
+Edging Settings.
 
-1. **Rest, 8 seconds.** Stay relaxed. Gives the resting pressure and the noise (the spread of the
-   readings, leaving out the top and bottom 5 %).
-2. **Three squeezes.** Squeeze firmly and let go, three times. Each must come within 15 seconds.
-   A squeeze is a rise of at least four times the noise (and at least 15 counts) that comes back
-   down. The squeeze size is the middle one of the three heights.
-3. **Motor check (optional).** RUN turns the motor on at `motor_max_speed` for 3 seconds to
-   measure the noise it adds to the sensor; SKIP goes on without it. Any button going down stops
-   the motor at once. The motor is never started without that press of RUN.
-4. **Result.** Turn the knob to see all of it:
-   - Suggested limit = squeeze size x `calibrate_limit_percent` / 100, kept within 10 to 2048.
-     With the default 100, one firm squeeze from rest reaches the limit. APPLY makes it the
-     Arousal Limit and saves it; BACK keeps the current one.
-   - "Sensor near its top": three squeezes on top of the resting pressure do not fit in the
+The screens, in order:
+
+1. **Start.** What is about to happen: 8 seconds at rest, then three squeezes, and the motor
+   stays off unless you say so. START begins.
+2. **1/3 Rest.** Stay relaxed for 8 seconds. A bar fills; the line below shows the pressure and
+   the seconds left. Gives the resting pressure and the noise (the spread of the readings,
+   leaving out the top and bottom 5 %).
+3. **2/3 Squeeze 1 of 3** (then 2, then 3). Squeeze firmly and let go. "Rise 180 (needs 24)"
+   shows the rise right now and the smallest one that counts; the last line lists the heights
+   seen so far. A squeeze is a rise of at least four times the noise (and at least 15 counts)
+   that comes back down. Each must come within 15 seconds. The squeeze size is the middle one of
+   the three heights.
+4. **3/3 Motor check** (optional). The screen says what RUN does: the motor on at
+   `motor_max_speed` (shown as a percentage) for 3 seconds, to measure the noise it adds to the
+   sensor. SKIP goes on without it. While the motor runs, the screen counts down and all three
+   buttons read STOP: any button going down stops the motor at once. The motor is never started
+   without that press of RUN.
+5. **Result.** A list; turn the knob to see all of it:
+   - "Suggested limit" = squeeze size x `calibrate_limit_percent` / 100, kept within 10 to 2048,
+     and "Limit now". With the default 100, one firm squeeze from rest reaches the limit. APPLY
+     makes it the Arousal Limit, saves it, and returns to Edging Settings on the "Arousal Limit"
+     row with the message "Arousal Limit set to N."; BACK keeps the current one.
+   - "! Sensor near its top": three squeezes on top of the resting pressure do not fit in the
      sensor's range (4095). Let some air out or lower `sensor_sensitivity`.
-   - "Noise high for limit": the noise is more than half of the smallest rise that counts at
+   - "! Noise high for limit": the noise is more than half of the smallest rise that counts at
      that limit (`arousal_peak_gate`, or a tenth of the limit), so noise could add arousal.
-   - "Detector not idle": after eight seconds at rest the orgasm detector should be idle. If it
-     is not, its baseline is stuck (see `od_auto_rezero_ms` below).
+   - "! Detector not idle": after eight seconds at rest the orgasm detector should be idle. If
+     it is not, its baseline is stuck (see `od_auto_rezero_ms` below).
    - Squeeze size, resting pressure, noise at rest and with the motor, and headroom (counts
      between rest and the top of the sensor range).
+
+If something goes wrong (no squeeze within 15 seconds, a squeeze not let go, the mode changed),
+the screen reads "Calibration stopped.", the reason, and "Nothing was changed."
 
 What to know:
 

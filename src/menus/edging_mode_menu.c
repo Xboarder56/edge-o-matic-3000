@@ -1,4 +1,3 @@
-#include "calibration.h"
 #include "config.h"
 #include "orgasm_control.h"
 #include "ui/input.h"
@@ -64,24 +63,6 @@ on_reset_denial_count(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_AR
     ui_toast("%s", _("Denial count reset."));
 }
 
-// Calibration measures the resting pressure, so it needs manual mode and the motor off. Say why
-// if it cannot start, instead of opening a page that stops at once.
-static void on_calibrate(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
-    switch (calibration_blocked()) {
-    case CALIBRATE_FAIL_NONE:
-        ui_open_page(&PAGE_CALIBRATE, NULL);
-        ui_close_all_menu();
-        break;
-    case CALIBRATE_FAIL_NOT_MANUAL:
-        ui_toast("%s", _("Calibrate needs manual mode. Press STOP on the main screen first."));
-        break;
-    case CALIBRATE_FAIL_MOTOR_ON:
-        ui_toast("%s", _("Calibrate needs the motor off. Press STOP on the main screen first."));
-        break;
-    default: ui_toast("%s", _("Calibrate cannot run now.")); break;
-    }
-}
-
 static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_add_page(m, &EDGING_CHART_PAGE);
 
@@ -93,7 +74,6 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_add_input(m, (ui_input_t*)&RECORD_AUTO_SESSIONS_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&RECORD_KNOB_MARKS_INPUT);
 
-    ui_menu_add_item(m, _("Calibrate"), on_calibrate, NULL);
     ui_menu_add_item(m, _("Reset Denial Count"), on_reset_denial_count, NULL);
     ui_menu_add_input(m, (ui_input_t*)&DENIAL_COUNT_MODE_INPUT);
 

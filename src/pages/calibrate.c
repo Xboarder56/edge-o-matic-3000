@@ -3,7 +3,8 @@
  * the motor in calibration.c. This page only shows the state and passes on the buttons.
  *
  * Buttons:
- * - BACK always leaves, on every screen, and changes nothing.
+ * - BACK always leaves, on every screen, and changes nothing. Leaving goes back to Edging
+ *   Settings, where the page was opened from.
  * - The motor starts only for a click of the right-hand button (RUN) on the motor check screen,
  *   and the limit changes only for a click of the right-hand button (APPLY) on the result
  *   screen. Both count only if the button went down while that screen was showing, so a press
@@ -16,6 +17,7 @@
 #include "config.h"
 #include "eom-hal.h"
 #include "esp_timer.h"
+#include "menus/index.h"
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
 #include "ui/graphics.h"
@@ -57,9 +59,10 @@ static int button_index(eom_hal_button_t button) {
     }
 }
 
-static void leave(void) {
+static void leave(bool applied) {
     // Closing this page stops the calibration (on_close).
     ui_open_page(&PAGE_EDGING_STATS, NULL);
+    edging_settings_menu_return(applied);
 }
 
 static void on_open(void* arg) {
@@ -164,7 +167,7 @@ static void on_render(u8g2_t* d, void* arg) {
     unsigned long now = now_ms();
     char text[LINE_CHARS];
 
-    ui_draw_status(d, _("Calibrate"));
+    ui_draw_status(d, _("Calibrate Limit"));
 
     switch (c->phase) {
     case CALIBRATE_READY:
@@ -309,12 +312,12 @@ on_button(eom_hal_button_t button, eom_hal_button_event_t event, void* arg) {
     if (phase == CALIBRATE_MOTOR_RUN) {
         // Reached only if the DOWN event was not seen (a message was on screen).
         calibration_stop_motor();
-        if (button == EOM_HAL_BUTTON_BACK) leave();
+        if (button == EOM_HAL_BUTTON_BACK) leave(false);
         return RENDER;
     }
 
     if (button == EOM_HAL_BUTTON_BACK) {
-        leave();
+        leave(false);
         return RENDER;
     }
 
@@ -338,14 +341,14 @@ on_button(eom_hal_button_t button, eom_hal_button_event_t event, void* arg) {
         if (button == EOM_HAL_BUTTON_OK && began_here) {
             int limit = calibration_state()->result.suggested;
             if (calibration_apply()) {
-                leave();
+                leave(true);
                 ui_toast(_("Arousal Limit set to %d."), limit);
             }
         }
         break;
 
     case CALIBRATE_FAILED:
-        if (button == EOM_HAL_BUTTON_OK) leave();
+        if (button == EOM_HAL_BUTTON_OK) leave(false);
         break;
 
     default: break;
@@ -368,7 +371,7 @@ static ui_render_flag_t on_encoder(int delta, void* arg) {
 }
 
 const struct ui_page PAGE_CALIBRATE = {
-    .title = "Calibrate",
+    .title = "Calibrate Limit",
     .on_open = on_open,
     .on_render = on_render,
     .on_loop = on_loop,
