@@ -2,7 +2,10 @@
 #include "console.h"
 #include "eom-hal.h"
 #include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "ui/screenshot.h"
+#include <stdlib.h>
 
 static command_err_t cmd_system_restart(int argc, char** argv, console_t* console) {
     if (argc != 0) {
@@ -100,31 +103,37 @@ static const command_t cmd_system_screenshot_s = {
 };
 
 static command_err_t cmd_system_tasklist(int argc, char** argv, console_t* console) {
-    size_t n = uxTaskGetNumberOfTasks();
-    TaskHandle_t th = NULL;
+    // One snapshot of every task, taken by the scheduler. Walking the task list from here
+    // (pxTaskGetNext) is not safe: a task that ends meanwhile leaves the walk on freed memory.
+    // A few spare entries, for tasks that start between the count and the snapshot.
+    size_t room = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t* tasks = (TaskStatus_t*)malloc(room * sizeof(TaskStatus_t));
+    if (tasks == NULL) {
+        fprintf(console->out, "Out of memory.\n");
+        return CMD_FAIL;
+    }
+
+    // 0 if more tasks exist than there is room for.
+    size_t n = uxTaskGetSystemState(tasks, room, NULL);
     size_t waste = 0;
 
     fprintf(console->out, "ID  Task Name            High W STAT\n");
 
     for (size_t i = 0; i < n; i++) {
-        th = pxTaskGetNext(th);
-        if (th == NULL) break;
-        TaskStatus_t status;
-
-        // The third argument asks for the stack's high-water mark (it is no place to put it),
-        // which comes back in the status: the least stack the task ever had left, in bytes.
-        vTaskGetInfo(th, &status, pdTRUE, eInvalid);
-        size_t highw = status.usStackHighWaterMark;
+        // The least stack the task has ever had free, in bytes.
+        size_t highw = tasks[i].usStackHighWaterMark;
         waste += highw;
         fprintf(
             console->out,
             "%-3d %-20s %-6d %02d\n",
-            i,
-            status.pcTaskName,
-            highw,
-            status.eCurrentState
+            (int)tasks[i].xTaskNumber,
+            tasks[i].pcTaskName,
+            (int)highw,
+            (int)tasks[i].eCurrentState
         );
     }
+
+    free(tasks);
 
     fprintf(console->out, "-------------------------------\n");
     fprintf(console->out, "Wasted memory: %d\n", waste);

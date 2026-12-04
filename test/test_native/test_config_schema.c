@@ -282,6 +282,41 @@ void test_schema_json_for_each_type(void) {
     );
 }
 
+void test_schema_only_the_remote_console_switch_is_local_only(void) {
+    collect();
+    size_t found = 0;
+    for (size_t i = 0; i < item_count; i++) {
+        bool is_switch = strcmp(items[i].key, "remote_console_enabled") == 0;
+        TEST_ASSERT_EQUAL_MESSAGE(
+            is_switch, config_schema_is_local_only(items[i].key), items[i].key
+        );
+        if (is_switch) found++;
+    }
+    TEST_ASSERT_EQUAL_size_t(1, found);
+
+    // Keys are read in any letter case, so the check must be too.
+    TEST_ASSERT_TRUE(config_schema_is_local_only("REMOTE_CONSOLE_ENABLED"));
+    TEST_ASSERT_TRUE(config_schema_is_local_only("Remote_Console_Enabled"));
+    TEST_ASSERT_FALSE(config_schema_is_local_only("remote_console_enabled "));
+    TEST_ASSERT_FALSE(config_schema_is_local_only("remote_console"));
+    TEST_ASSERT_FALSE(config_schema_is_local_only(""));
+    TEST_ASSERT_FALSE(config_schema_is_local_only(NULL));
+}
+
+void test_schema_remote_console_is_off_unless_set(void) {
+    collect();
+    const config_schema_item_t* item = find("remote_console_enabled");
+    TEST_ASSERT_EQUAL(CONFIG_SCHEMA_BOOL, item->type);
+    // The value a config.json without the key gets.
+    TEST_ASSERT_EQUAL(0, item->default_int);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"key\":\"remote_console_enabled\",\"type\":\"bool\",\"default\":false,"
+        "\"localOnly\":true}",
+        written(item, false)
+    );
+    TEST_ASSERT_NOT_NULL(config_schema_help("remote_console_enabled"));
+}
+
 void test_schema_json_never_shows_a_value_for_the_password(void) {
     config_schema_item_t key = {
         .key = "wifi_key", .type = CONFIG_SCHEMA_STRING, .default_str = "", .max_len = 64,

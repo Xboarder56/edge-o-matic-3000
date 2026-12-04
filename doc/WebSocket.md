@@ -47,7 +47,8 @@ build supports (since 2.1.1):
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
-                 "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason"],
+                 "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
+                 "pluginInstall", "logGet", "serialCmd"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -103,6 +104,14 @@ Sets one or more configuration values.
     "motor_max_speed": 255 
 }
 ```
+
+One setting cannot be changed this way: `remote_console_enabled`, the switch that lets
+`serialCmd` run (since 2.1.1). It is changed only at the device, in its menu or in `config.json`
+on the SD card; otherwise anyone on the network could turn it on, and it would protect nothing.
+A `configSet` that would change it is refused as a whole, with `"code": "local_only"`, and none
+of its other values are applied. Sending the value it already has (as `true` or `false`) is
+accepted, so a client that sends back everything `configList` gave it keeps working.
+`configSchema` marks such a setting with `"localOnly": true`.
  
 
 ### `configList`
@@ -161,6 +170,7 @@ Each item:
 |values|Array|Names of an enum's choices, for the numbers 0 upwards|
 |unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
 |secret|Boolean|`true` for the Wi-Fi password: do not display its value|
+|localOnly|Boolean|`true` for a setting `configSet` refuses to change (`remote_console_enabled`): show it read-only|
 |help|String|Help text, as shown on the device. Nine settings have none|
 
 `min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few
@@ -188,24 +198,105 @@ is not a string, a `help` that is not a boolean), `not_found` (no setting with t
 `no_memory`. A reply with an error has no `items`.
 
 
-### `serialCmd`	
-Execute a string as a serial command.
+### `serialCmd`
+Since 2.1.1 (`info.features`: `serialCmd`). Runs one **read-only** command of the device's
+console and replies with what it printed: the files on the SD card, the settings as the device
+holds them, tasks and memory. It is meant for finding out what a device is doing without taking
+the card out. `tools/ws-stress/ws_contract.py <device-ip> --serial` checks all of it.
+
+**Off unless the owner turns it on at the device.** `serialCmd` works only while Remote Console
+is on: Networking > Remote Console in the device's menu, or `"remote_console_enabled": true` in
+`config.json` on the SD card ([Configuration.md](Configuration.md), "Remote Console"). The
+setting cannot be changed over the WebSocket or by a plugin (see `configSet`). While it is off,
+every `serialCmd` is answered with `"code": "remote_console_off"` and nothing of the request is
+looked at.
+
+The WebSocket has no password. With Remote Console on, anyone on your network can list the SD
+card and read the text files on it (32 KB or smaller), plugin files and old copies of
+`config.json` included. The Wi-Fi password and a file with a private key are never sent (see
+below). Leave it off when you do not need it.
 
 **Arguments:**
 
 |Argument|Type|Description|
 |---|---|---|
-|cmd|String|Command to execute|
+|cmd|String|One command line: 1 to 200 bytes, no line breaks or other control characters, at most 14 words. Quotes and `\` work as on the console (`ls "my folder"`)|
 |nonce|Numeric|Returned in response|
+
+**Commands.** Only these run. The list is a list of what is allowed: a console command added to
+the firmware later is not reachable here until it is put on it.
+
+|Command|Prints|
+|---|---|
+|`help`, `help <command>`|The console's commands. It lists all of them, also those that cannot be run here|
+|`echo <words>`|Its words, one per line|
+|`pwd`|The SD card's folder. Every command starts there; nothing is kept between commands|
+|`ls`, `ls <folder>`|The files and folders in a folder of the card|
+|`cat <file>`|A text file of the card, 32768 bytes at most|
+|`system tasklist`|Every task with the least free stack it has had, and the heap|
+|`system time`|The device's clock|
+|`config list`|All settings, as the device holds them (JSON)|
+|`config get <key>`|One setting|
+
+Everything else is refused with `"code": "not_allowed"`, and the error text names the reason and
+the list above. That covers every command that changes something (`cd`, `mkdir`, `rm`, `fget`,
+`fput`, `load`, `config set`, `config save`, `config load`, `system restart`, `system color`,
+`system screenshot`), the I2C commands (`bus scan`, `bus read`, `bus write`, `bus writestr`),
+`run`, the console's one-letter short names, output to a file (`>`, `>>`), options (`cat -b`), a
+path with `..` in it, and arguments a command does not take. To change settings use `configSet`;
+to put a plugin on the card use `pluginInstall`; recordings are downloaded with `logGet`.
+
+**What is sent.** The first 3072 bytes of the output; more is cut off and the reply has
+`"truncated": true`. Bytes that are not valid UTF-8 text arrive as `?`. The Wi-Fi password is
+replaced by `********` wherever it appears: in `config list`, `config get wifi_key` and in any
+file. `cat` sends no file that is not text (`binary_file`) and no file with a private key in it
+(`private_key`): the HTTPS server's key is a file on the card.
+
+**Response:**
+
+|Parameter|Type|Description|
+|---|---|---|
+|text|String|What the command printed|
+|exit|Numeric|The console's result: 0 if the command succeeded, otherwise not (-1: it failed, and `text` says why; 1: wrong arguments)|
+|stackFree|Numeric|Bytes of its 8192-byte stack the command never used (for the firmware's developers)|
+|truncated|Boolean|Present and `true` if the output was cut at 3072 bytes|
+|nonce|Numeric|Same as initial request|
 
 **Example:**
 ```json
 "serialCmd": {
-    "cmd": "external enable",
+    "cmd": "config get motor_max_speed",
     "nonce": 1234
 }
 ```
- 
+```json
+"serialCmd": {
+    "nonce": 1234,
+    "exit": 0,
+    "stackFree": 5216,
+    "text": "128\n"
+}
+```
+
+A reply with an error has no `text`. Refused with `code`:
+
+|Code|When|
+|---|---|
+|`remote_console_off`|Remote Console is off (the default)|
+|`invalid_argument`|No `cmd`, not a string, empty, over 200 bytes, a control character in it, or more than 14 words|
+|`not_allowed`|The command, or the way it was written, is not on the list|
+|`no_sd`|`ls` or `cat` without an SD card|
+|`session_active`|`cat` while automatic or plugin mode is running or the motor is on (the card is needed; `ls` and the other commands still work)|
+|`recording_active`|`cat` while a recording is being written|
+|`too_large`|`cat` of a file over 32768 bytes; the reply has `size` and `maxSize`|
+|`binary_file`|`cat` of a file that is not text|
+|`private_key`|`cat` of a file with a private key in it|
+|`low_memory`|Less than 40960 bytes of memory are free (the reply has `freeHeap` and `minFreeHeap`): a command needs up to 22 KB for a moment, and the device comes first. Try again later|
+|`timeout`|No result within 10 seconds. The command is left to end by itself; until it has, `serialCmd` answers `busy`|
+|`busy`|An earlier command that timed out is still running|
+|`updating`|A firmware update is running|
+|`no_memory`|The device could not build the reply|
+
 
 ### `getWiFiStatus`
 Since 2.1.1. Returns the Wi-Fi status (same fields as the `wifiStatus` message) in the reply.
@@ -398,6 +489,108 @@ remote events`.
 "pluginEvent": {"plugin": "smart-lock", "event": "release", "value": 0}
 ```
 
+### `pluginInstall`
+Since 2.1.1 (`info.features` has `pluginInstall`). Puts a plugin's JSON file on the SD card, in
+pieces. The plugin is loaded at the next restart, like one copied to the card by hand; nothing
+changes in the plugins that are running. `tools/plugin_install.py <device-ip> plugin.json` does
+all of the following.
+
+1. **Begin:** `{"name", "size", "crc32"}`. `name` is the plugin's `"name"` (1 to 32 letters,
+   digits, `-` and `_`). `size` is the file's length in bytes, at most 49152. `crc32` is
+   optional: the CRC-32 of the whole file (as zlib computes it), checked at the end. The reply
+   has `chunk` (the most bytes one piece may carry, 2048), `next` (0) and `replaces` (a plugin
+   file of this name is there already). Beginning again starts over; so does another client that
+   begins, as there is one upload at a time.
+2. **Pieces:** `{"name", "offset", "data"}`, in order. `data` is up to `chunk` bytes of the file
+   in base64 (standard alphabet, padded, no line breaks) and `offset` is where they go, which
+   must be the reply's last `next`. Each reply has the new `next`.
+3. The reply to the piece that completes the file has `installed: true`, the plugin's
+   `version`, the `path` on the card, `replaced` and `restartNeeded: true`. The device shows a
+   message and sends a `plugin_installed` event. Send `restart` when it suits.
+
+`{"name", "abort": true}` gives up an upload (`aborted` says whether there was one).
+
+The file is put together under another name and takes the plugin's place only when it is
+complete: all bytes arrived, the checksum matches, and what was written to the card reads back
+the same. Before that it must be one JSON object, well-formed, nested at most 24 levels deep,
+and its `"name"` must be the `name` given. A plugin that is loaded is replaced where it was loaded
+from; any other goes to `/plugins/<name>/plugin.json`. `name` cannot name a path, so nothing
+outside `/plugins` can be written.
+
+Refused with `code`:
+
+|Code|When|
+|---|---|
+|`session_active`|Automatic or plugin mode is running, or the motor is on. Set manual mode and motor speed 0 first (`setMode`, `setMotor`). Checked for every piece.|
+|`updating`, `no_sd`|A firmware update is running; there is no SD card.|
+|`invalid_argument`|A missing or malformed argument: the name, a size of 0, data that is not base64 or longer than `chunk`, more data than `size`.|
+|`too_large`|`size` is above the limit, which the reply gives as `maxSize`.|
+|`no_upload`|A piece for a name no upload was begun for (or one that has ended).|
+|`bad_offset`|Not the offset expected; the reply's `next` is. The upload goes on.|
+|`invalid_json`|Not a JSON object, not well-formed, or nested too deep. The upload has ended.|
+|`crc_mismatch`, `name_mismatch`|At the end: the checksum differs; the file's `"name"` (in the reply as `pluginName`) is not `name`. The upload has ended.|
+|`write_failed`|The card could not be written, or did not hold what was sent. The upload has ended.|
+
+After an error that ends the upload the plugin that was installed before is still in place.
+The device does not check what the plugin does, only that the loader can read it: a plugin runs
+with the permissions it asks for, as one copied to the card does.
+```json
+"pluginInstall": {"name": "smart-lock", "size": 28713, "crc32": 2804096581}
+"pluginInstall": {"name": "smart-lock", "offset": 0, "data": "eyJuYW1lIjoic21hcnQtbG9jayIs…"}
+```
+```json
+"pluginInstall": {"name": "smart-lock", "next": 28713, "version": "0.2.0",
+                  "path": "/plugins/smart-lock/plugin.json", "replaced": true,
+                  "restartNeeded": true, "installed": true}
+```
+
+### `logList`
+Since 2.1.1 (`info.features` has `logGet`). Lists the recordings on the SD card: the `.csv`
+files in its top folder, where the device writes them. Works at any time except during a
+firmware update.
+
+|Argument|Type|Description|
+|---|---|---|
+|offset|Numeric|Optional: how many recordings to skip (default 0). Use the `next` of the reply before.|
+
+The reply has `logs`, an array of `{"name", "size"}` (bytes) in the order the card lists them,
+with `"recording": true` on the one being written now; `offset` and `count`; and `next` if there
+are more (a reply carries about 60). Names sort by date when the device's clock was set.
+```json
+"logList": {"offset": 0, "count": 2, "logs": [
+    {"name": "log-20261203-220000.csv", "size": 133826},
+    {"name": "log-20261204-093000.csv", "size": 684545, "recording": true}]}
+```
+
+### `logGet`
+Since 2.1.1. Reads a piece of a recording. `tools/recording_download.py <device-ip>` lists the
+recordings and downloads them with this command.
+
+|Argument|Type|Description|
+|---|---|---|
+|name|String|The file's name as `logList` gives it. A plain `.csv` name: no folders.|
+|offset|Numeric|Optional: where to start, in bytes (default 0)|
+|length|Numeric|Optional: the most bytes to send, 1 to 2048 (default 2048)|
+
+The reply has `data` (the bytes in base64), `length` (how many bytes that is), `crc32` (their
+CRC-32, as zlib computes it), `size` (the file's size), `offset`, `next` (the offset to ask for
+next) and `eof` (true when this piece reaches the end). Each request stands alone: the device
+keeps nothing between them, so a download can stop and go on at any offset. A megabyte takes
+about 490 requests.
+
+Refused with `code`: `session_active` (automatic or plugin mode is running or the motor is on),
+`recording_active` (a recording is being written, this one or another; wait until it has
+ended), `updating`, `no_sd`, `invalid_argument` (the name is not a plain `.csv` name, or a bad
+offset or length), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
+`read_failed`.
+```json
+"logGet": {"name": "log-20261203-220000.csv", "offset": 0}
+```
+```json
+"logGet": {"name": "log-20261203-220000.csv", "size": 133826, "offset": 0, "length": 2048,
+           "crc32": 1140678851, "next": 2048, "eof": false, "data": "bWlsbGlzLHByZXNzdXJlLGF2…"}
+```
+
 ### `getDevices`
 Since 2.1.0-rc.5. Bluetooth devices currently bound to a driver plugin:
 `{"devices": [{"name": "LVS-Hush", "plugin": "lovense-driver"}]}`.
@@ -429,23 +622,26 @@ A listing of the current configuration.
  
 
 ### `serialCmd`
-The response from a serial command.
+The response from a console command (see `serialCmd` under Server Commands for all fields and
+error codes).
 
 **Parameters:**
 
 |Parameter|Type|Description|
 |---|---|---|
 |text|String|Output text from command|
+|exit|Numeric|0 if the command succeeded|
 |nonce|Numeric|Same as initial request|
 
 **Example:**
 ```json
 "serialCmd": {
     "nonce": 1234,
-    "text": "Enabled external bus\nOK\n”
+    "exit": 0,
+    "text": "Time: Fri Dec  4 09:30:00 2026\n"
 }
 ```
- 
+ 
 
 ### `wifiStatus`
 The current Wi-Fi connection status.
@@ -563,13 +759,14 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 
 |Parameter|Type|Description|
 |---|---|---|
-|name|String|`edge_start`, `orgasm_denial`, `orgasm_permit`, `orgasm_start`, `mode_set`, `lock_changed`, `config_changed`, `device_connect`, `device_disconnect` or `mark`|
-|value|Numeric|For `mode_set`, the new mode number (0 manual, 1 automatic, 2 plugin). For `lock_changed` and `device_*`, 1 or 0. For `config_changed`, 0 (send `configList` to read the new settings). For `mark`, the mark number (1-9). For the arousal events, the arousal level when the event fired (before 2.1.0-rc.5 this was always 0).|
+|name|String|`edge_start`, `orgasm_denial`, `orgasm_permit`, `orgasm_start`, `mode_set`, `lock_changed`, `config_changed`, `device_connect`, `device_disconnect`, `mark` or `plugin_installed`|
+|value|Numeric|For `mode_set`, the new mode number (0 manual, 1 automatic, 2 plugin). For `lock_changed` and `device_*`, 1 or 0. For `config_changed`, 0 (send `configList` to read the new settings). For `mark`, the mark number (1-9). For `plugin_installed`, the file's size in bytes. For the arousal events, the arousal level when the event fired (before 2.1.0-rc.5 this was always 0).|
 |millis|Numeric|Millisecond timestamp|
 |runMode|String|`mode_set` only: the new run mode (e.g. `MANUAL_CONTROL`)|
 |locked, reason|Boolean, String|`lock_changed` only (2.1.0-rc.5+)|
 |reason|String|`orgasm_denial` (2.1.1+, `info.features` has `denialReason`): `"limit"` when arousal was over the limit (`threshold` in `readings`), `"earlyStop"` when it was not yet, and the motor was stopped because the squeeze still rising would take it over (`arousal_early_stop`). Plugins receive the event unchanged.|
 |device, plugin|String|`device_connect` / `device_disconnect` only: device name and driver plugin (2.1.0-rc.5+)|
+|plugin, version|String|`plugin_installed` only (2.1.1+): a plugin file was put on the card with `pluginInstall`; its name and `"version"` (empty if it has none). The plugin is loaded at the next restart. Not a plugin event.|
 |recording|Boolean|`mark` only (2.1.1+): the mark was written into an SD-card recording. Sent for marks from the knob and from the `mark` command; a mark is not a plugin event.|
 
 **Example:**

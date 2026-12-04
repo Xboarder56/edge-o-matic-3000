@@ -4,6 +4,7 @@
  */
 #include "../../src/util/json_scan.c"
 
+#include <stdio.h>
 #include <string.h>
 #include <unity.h>
 
@@ -108,6 +109,150 @@ void test_json_check_refuses_broken_json(void) {
     TEST_ASSERT_FALSE(valid("{\"a\":'single'}"));
     TEST_ASSERT_FALSE(valid("\xEF\xBB{\"half a bom\":1}"));
     TEST_ASSERT_FALSE(valid("<html>not json</html>"));
+}
+
+void test_json_check_numbers_follow_the_grammar(void) {
+    static const char* const good[] = {
+        "0", "-0", "7", "-7", "10", "1234567890", "0.5", "-0.5", "12.25", "1e5", "1E5", "1e+5",
+        "1e-5", "0e0", "1.5e10", "-1.5E-10", "0.0", "123456789012345678901234567890",
+    };
+    static const char* const bad[] = {
+        "-", "+1", ".5", "1.", "01", "-01", "1e", "1e+", "1e-", "1.e5", "1.5.5", "1e5e5", "--1",
+        "1-", "1+1", "0x10", "1e5.5", "e5", "-e5", "1 2", "1..2", "-.5", "00", "1E", "0.e1",
+    };
+    char text[96];
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        TEST_ASSERT_TRUE_MESSAGE(valid(good[i]), good[i]);
+        snprintf(text, sizeof(text), "{\"n\":[%s,%s]}", good[i], good[i]);
+        TEST_ASSERT_TRUE_MESSAGE(valid(text), text);
+    }
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_ASSERT_FALSE_MESSAGE(valid(bad[i]), bad[i]);
+        snprintf(text, sizeof(text), "{\"n\":[%s,1]}", bad[i]);
+        TEST_ASSERT_FALSE_MESSAGE(valid(text), text);
+        snprintf(text, sizeof(text), "{\"n\":%s}", bad[i]);
+        TEST_ASSERT_FALSE_MESSAGE(valid(text), text);
+    }
+}
+
+void test_json_check_numbers_no_longer_than_the_parser_reads(void) {
+    // cJSON reads 63 characters of a number; the rest of a longer one would not parse.
+    char text[80];
+    memset(text, '1', 63);
+    text[63] = '\0';
+    TEST_ASSERT_TRUE(valid(text));
+    memset(text, '1', 64);
+    text[64] = '\0';
+    TEST_ASSERT_FALSE(valid(text));
+    strcpy(text, "[0.");
+    memset(text + 3, '3', 61);
+    strcpy(text + 64, "]"); // "0." and 61 digits: 63 characters
+    TEST_ASSERT_TRUE(valid(text));
+    memset(text + 3, '3', 62);
+    strcpy(text + 65, "]");
+    TEST_ASSERT_FALSE(valid(text));
+}
+
+void test_json_check_surrogate_pairs_must_be_whole(void) {
+    TEST_ASSERT_TRUE(valid("\"\\uD83D\\uDE00\""));
+    TEST_ASSERT_TRUE(valid("{\"\\ud83d\\ude00\":\"\\uD800\\uDC00 and \\uDBFF\\uDFFF\"}"));
+    TEST_ASSERT_TRUE(valid("\"\\uD7FF\\uE000\\uFFFF\\u0001\""));
+    // The parser would end the string at \u0000 and hide the rest from whoever reads it.
+    TEST_ASSERT_FALSE(valid("\"a\\u0000b\""));
+    TEST_ASSERT_FALSE(valid("{\"name\\u0000x\":1}"));
+    // The first half alone, the second half alone, the wrong order, something in between.
+    TEST_ASSERT_FALSE(valid("\"\\uD83D\""));
+    TEST_ASSERT_FALSE(valid("\"\\uD83D x\""));
+    TEST_ASSERT_FALSE(valid("\"\\uDE00\""));
+    TEST_ASSERT_FALSE(valid("\"\\uDE00\\uD83D\""));
+    TEST_ASSERT_FALSE(valid("\"\\uD83D\\n\\uDE00\""));
+    TEST_ASSERT_FALSE(valid("\"\\uD83D\\uD83D\\uDE00\""));
+    TEST_ASSERT_FALSE(valid("\"\\uD83D\\u0041\""));
+    TEST_ASSERT_FALSE(valid("{\"\\uD83D\":1}"));
+}
+
+// The text through a checker that copies out "version" and "name", in pieces of `piece` bytes.
+static char got_version[12], got_name[40];
+static json_capture_t got[2];
+
+static bool capture_in_pieces(const char* text, size_t piece) {
+    json_check_t check;
+    got[0] = (json_capture_t){ .key = "version", .out = got_version, .out_size = sizeof(got_version) };
+    got[1] = (json_capture_t){ .key = "name", .out = got_name, .out_size = sizeof(got_name) };
+    strcpy(got_version, "stale");
+    strcpy(got_name, "stale");
+    json_check_init(&check, 16, true);
+    json_check_capture(&check, got, 2);
+    size_t len = strlen(text);
+    for (size_t i = 0; i < len; i += piece) {
+        size_t n = len - i < piece ? len - i : piece;
+        if (!json_check_feed(&check, text + i, n)) return false;
+    }
+    return json_check_complete(&check);
+}
+
+static void expect_capture(const char* text, const char* version, const char* name) {
+    for (size_t piece = 1; piece <= 9; piece++) {
+        TEST_ASSERT_TRUE_MESSAGE(capture_in_pieces(text, piece), text);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(version, got_version, text);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(name, got_name, text);
+        // An empty value was found too; whatever was found is what was copied.
+        if (version[0] != '\0') TEST_ASSERT_TRUE_MESSAGE(got[0].found, text);
+    }
+}
+
+void test_json_check_copies_top_level_strings(void) {
+    expect_capture("{\"name\":\"stop-test\",\"version\":\"0.1.0\"}", "0.1.0", "stop-test");
+    expect_capture(" {\n \"version\" : \"2.0.0-rc.1\" ,\n \"type\":\"feature\"} ", "2.0.0-rc.1", "");
+    expect_capture("{}", "", "");
+    expect_capture("{\"versions\":\"2\",\"versio\":\"3\",\"ersion\":\"4\"}", "", "");
+    // Letter case is ignored, as cJSON_GetObjectItem() ignores it.
+    expect_capture("{\"Version\":\"1\",\"NAME\":\"n\",\"version\":\"2\"}", "1", "n");
+    // As long as the buffer allows (11 characters and the terminator), and no longer.
+    expect_capture("{\"version\":\"12345678901\"}", "12345678901", "");
+    expect_capture("{\"version\":\"123456789012\"}", "", "");
+    expect_capture("{\"version\":\"\",\"name\":\"x\"}", "", "x");
+}
+
+void test_json_check_copies_only_plain_top_level_string_values(void) {
+    // Not a string.
+    expect_capture("{\"version\":3,\"name\":null}", "", "");
+    expect_capture("{\"version\":[\"1.0\"],\"name\":{\"name\":\"inner\"}}", "", "");
+    // Deeper members of the same name are not the plugin's.
+    expect_capture(
+        "{\"config\":{\"version\":\"9.9\",\"name\":\"inner\"},\"list\":[{\"version\":\"8\"}],"
+        "\"version\":\"1.2.3\"}",
+        "1.2.3", ""
+    );
+    // A value that follows another key is not taken for this one's.
+    expect_capture("{\"version\":7,\"other\":\"text\",\"name\":true,\"z\":\"y\"}", "", "");
+    // Escapes: such a value is left out rather than copied wrong. A name is compared as the
+    // parser reads it, so one spelled with escapes is still the name.
+    expect_capture("{\"version\":\"1\\n2\",\"name\":\"a\\u0041\"}", "", "");
+    expect_capture("{\"versio\\u006e\":\"1.0\",\"\\u004Eame\":\"ok\"}", "1.0", "ok");
+    expect_capture("{\"\\u0076ersion\":7,\"version\":\"2.0\"}", "", "");
+    expect_capture("{\"vers\\/ion\":\"1\",\"nam\\u00e9\":\"2\",\"nam\\u0100e\":\"3\"}", "", "");
+    // The first member of a name wins, as it does for the parser, even if it is not a string.
+    expect_capture("{\"version\":\"1.0\",\"version\":\"2.0\"}", "1.0", "");
+    expect_capture("{\"name\":{\"a\":1},\"version\":7,\"name\":\"late\",\"version\":\"2.0\"}", "", "");
+    expect_capture("{\"version\":\"1\\t0\",\"version\":\"2.0\"}", "", "");
+    // A key far longer than any wanted one.
+    expect_capture("{\"version_of_something_else_entirely\":\"5\",\"name\":\"n\"}", "", "n");
+}
+
+void test_json_check_capture_survives_broken_input(void) {
+    TEST_ASSERT_FALSE(capture_in_pieces("{\"version\":\"1.0", 3));
+    TEST_ASSERT_FALSE(capture_in_pieces("[\"version\",\"1.0\"]", 3)); // an object is required
+    TEST_ASSERT_EQUAL_STRING("", got_version);
+
+    // Without anything to copy out, and with a buffer of no size at all.
+    json_check_t check;
+    json_capture_t none = { .key = "version", .out = NULL, .out_size = 0 };
+    json_check_init(&check, 8, true);
+    json_check_capture(&check, &none, 1);
+    TEST_ASSERT_TRUE(json_check_feed(&check, "{\"version\":\"1.0\"}", 17));
+    TEST_ASSERT_TRUE(json_check_complete(&check));
+    TEST_ASSERT_FALSE(none.found);
 }
 
 void test_json_check_can_require_an_object(void) {

@@ -16,6 +16,12 @@ void action_manager_dispatch_event(const char* event, int val);
 size_t action_manager_get_plugin_count(void);
 mta_plugin_t* action_manager_get_plugin(size_t index);
 mta_plugin_t* action_manager_find_plugin(const char* name);
+/**
+ * @brief The file a loaded plugin came from, e.g. "/sdcard/plugins/foo/plugin.json".
+ *
+ * @return NULL if no plugin of that name is loaded. Valid until restart: plugins are never unloaded.
+ */
+const char* action_manager_get_plugin_path(const char* name);
 
 /**
  * @brief Invoke one event on one loaded feature plugin, with that plugin's own scope.

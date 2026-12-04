@@ -30,6 +30,20 @@ with the new contract test against reply shapes recorded from 2.1.0).
 - **The `orgasm_denial` event says why** (`denialReason`): `"reason": "limit"` when arousal was
   over the limit, `"earlyStop"` when the Early Stop setting stopped the motor on a squeeze still
   rising. Plugins get the event exactly as before.
+- **New command `pluginInstall`**: puts a plugin on the SD card over the WebSocket, in pieces
+  of 2 KB, so plugins can be installed and updated without taking the card out
+  (`tools/plugin_install.py <device-ip> plugin.json`). The file takes the old one's place only
+  when it is complete and checked (size up to 48 KB, checksum, well-formed JSON nested at most 24
+  deep, the right `"name"`, and a read-back from the card); until then, and after any error, the
+  plugin installed before stays. The device shows a message and sends a `plugin_installed`
+  event; the plugin loads at the next restart. Refused while automatic or plugin mode is
+  running or the motor is on, and during a firmware update. There is no prompt on the device.
+- **New commands `logList` and `logGet`**: list the recordings on the SD card and download
+  them over the WebSocket, 2 KB at a time with a checksum on every piece, so a recording can be
+  fetched without taking the card out (`tools/recording_download.py <device-ip> --latest`).
+  Only `.csv` files in the card's top folder can be read. Downloads wait until the card is not
+  needed: refused while automatic or plugin mode is running, the motor is on, or a recording
+  is being written. The list works at any time.
 - **New command `configSchema`**: describes every setting (key, type, default, smallest and
   largest value, choices, unit, help text), so an app can build its settings screen from the
   device instead of from a list of its own. It is generated from the definitions the firmware
@@ -37,6 +51,20 @@ with the new contract test against reply shapes recorded from 2.1.0).
   3 KB (four with help texts, two without). It never contains the value of a setting; the Wi-Fi
   password is marked `"secret": true`. `tools/ws-stress/ws_contract.py --schema` checks it
   against `configList`.
+- **New setting `remote_console_enabled` ("Remote Console" in the Networking menu), off by
+  default, and the `serialCmd` command it switches on.** With it on, a program on your network
+  can run a few **read-only** console commands over the WebSocket: `help`, `echo`, `pwd`, `ls`,
+  `cat`, `system tasklist`, `system time`, `config list`, `config get`. Everything else is
+  refused: commands that change something, the I2C commands, `run`, output to a file. The Wi-Fi
+  password is sent as `********`; a file with a private key, or one that is not text, is not sent.
+  Note that the WebSocket has no password: while it is on, anyone on your network can read the
+  text files on the SD card.
+  The setting can be changed only at the device, in the menu or in `config.json` on the SD card
+  (`"remote_console_enabled": true`). `configSet` refuses it (`"code": "local_only"`) and so does
+  a plugin's `set_system_config`; `configSchema` marks it `"localOnly": true`.
+  `tools/ws-stress/ws_contract.py --serial` checks the setting, every refusal and the commands.
+- `system tasklist` (console) printed a free-stack column that was never filled in; it now
+  shows each task's least free stack. `config list` no longer leaks memory when it cannot print.
 - **Deeply nested messages are refused** (`"code": "nesting_too_deep"`) instead of parsed.
   More than 8 levels of `{`/`[` in one message never happens in a real command (they use two),
   but by the size of the parser's stack frames about 25 levels would overflow the server task's
@@ -48,7 +76,9 @@ with the new contract test against reply shapes recorded from 2.1.0).
   characters only, and anything that names `wifi_key` in any spelling is logged by size only.
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
   `mark` command, `--limits` the frame-size and nesting limits, `--readings` the new readings
-  fields (and the denial reason, if a denial happens while it runs).
+  fields (and the denial reason, if a denial happens while it runs), `--plugin-install` what
+  `pluginInstall` refuses (it installs nothing), `--logs` the recording list and download
+  (read-only).
 
 Edging. **Early Stop: new setting `arousal_early_stop`, off by default** (Edging Settings:
 "Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the

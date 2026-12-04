@@ -20,6 +20,12 @@ void test_json_depth_of_a_frame_full_of_brackets(void);
 void test_json_depth_counts_the_deepest_point_not_the_total(void);
 void test_json_check_accepts_well_formed_json(void);
 void test_json_check_refuses_broken_json(void);
+void test_json_check_numbers_follow_the_grammar(void);
+void test_json_check_numbers_no_longer_than_the_parser_reads(void);
+void test_json_check_surrogate_pairs_must_be_whole(void);
+void test_json_check_copies_top_level_strings(void);
+void test_json_check_copies_only_plain_top_level_string_values(void);
+void test_json_check_capture_survives_broken_input(void);
 void test_json_check_can_require_an_object(void);
 void test_json_check_stops_at_its_depth_limit(void);
 void test_json_check_tracks_objects_and_arrays_at_every_depth(void);
@@ -48,6 +54,8 @@ void test_schema_only_the_wifi_password_is_secret(void);
 void test_schema_every_help_text_belongs_to_a_setting(void);
 void test_schema_no_help_text_is_left_out(void);
 void test_schema_json_for_each_type(void);
+void test_schema_only_the_remote_console_switch_is_local_only(void);
+void test_schema_remote_console_is_off_unless_set(void);
 void test_schema_json_never_shows_a_value_for_the_password(void);
 void test_schema_json_names_enum_values_only_when_they_fit_the_range(void);
 void test_schema_json_help_is_included_and_escaped(void);
@@ -64,6 +72,35 @@ void test_report_cooldown_started_just_after_the_sample_time(void);
 void test_report_cooldown_left_across_the_clock_wrap(void);
 void test_report_cooldown_left_of_a_very_long_cooldown(void);
 // end of test_control_report.c
+
+// test_transfer.c
+void test_transfer_plugin_names(void);
+void test_transfer_log_names(void);
+void test_transfer_crc32_is_the_zlib_one(void);
+void test_base64_known_values(void);
+void test_base64_every_byte_value_and_length(void);
+void test_base64_refuses_what_is_not_base64(void);
+void test_transfer_upload_in_any_piece_size(void);
+void test_transfer_upload_checks_at_the_end(void);
+void test_transfer_upload_refuses_bad_content_at_once(void);
+void test_transfer_upload_order_and_sizes(void);
+void test_transfer_limits_fit_the_frame(void);
+// end of test_transfer.c
+
+// test_console_policy.c
+void test_console_policy_allows_the_read_only_commands(void);
+void test_console_policy_refuses_every_other_command(void);
+void test_console_policy_refuses_wrong_arguments(void);
+void test_console_policy_refuses_output_to_a_file(void);
+void test_console_policy_keeps_paths_on_the_card(void);
+void test_console_policy_empty_and_odd_input(void);
+void test_console_policy_list_matches_the_table(void);
+void test_console_policy_names_the_file_of_cat(void);
+void test_console_printable_keeps_text_and_line_ends(void);
+void test_console_private_key_text_is_recognised(void);
+void test_console_sanitize_keeps_good_utf8(void);
+void test_console_sanitize_replaces_what_is_not_utf8(void);
+// end of test_console_policy.c
 
 // test_recording_csv.c
 void test_header_is_unchanged(void);
@@ -182,6 +219,33 @@ void test_rename_ignores_anything_but_an_object(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_console_policy.c
+    RUN_TEST(test_console_policy_allows_the_read_only_commands);
+    RUN_TEST(test_console_policy_refuses_every_other_command);
+    RUN_TEST(test_console_policy_refuses_wrong_arguments);
+    RUN_TEST(test_console_policy_refuses_output_to_a_file);
+    RUN_TEST(test_console_policy_keeps_paths_on_the_card);
+    RUN_TEST(test_console_policy_empty_and_odd_input);
+    RUN_TEST(test_console_policy_list_matches_the_table);
+    RUN_TEST(test_console_policy_names_the_file_of_cat);
+    RUN_TEST(test_console_printable_keeps_text_and_line_ends);
+    RUN_TEST(test_console_private_key_text_is_recognised);
+    RUN_TEST(test_console_sanitize_keeps_good_utf8);
+    RUN_TEST(test_console_sanitize_replaces_what_is_not_utf8);
+    // end of test_console_policy.c
+    // test_transfer.c
+    RUN_TEST(test_transfer_plugin_names);
+    RUN_TEST(test_transfer_log_names);
+    RUN_TEST(test_transfer_crc32_is_the_zlib_one);
+    RUN_TEST(test_base64_known_values);
+    RUN_TEST(test_base64_every_byte_value_and_length);
+    RUN_TEST(test_base64_refuses_what_is_not_base64);
+    RUN_TEST(test_transfer_upload_in_any_piece_size);
+    RUN_TEST(test_transfer_upload_checks_at_the_end);
+    RUN_TEST(test_transfer_upload_refuses_bad_content_at_once);
+    RUN_TEST(test_transfer_upload_order_and_sizes);
+    RUN_TEST(test_transfer_limits_fit_the_frame);
+    // end of test_transfer.c
     // test_control_report.c
     RUN_TEST(test_report_denial_reason_names);
     RUN_TEST(test_report_control_state_names);
@@ -200,6 +264,8 @@ int main(void) {
     RUN_TEST(test_schema_every_help_text_belongs_to_a_setting);
     RUN_TEST(test_schema_no_help_text_is_left_out);
     RUN_TEST(test_schema_json_for_each_type);
+    RUN_TEST(test_schema_only_the_remote_console_switch_is_local_only);
+    RUN_TEST(test_schema_remote_console_is_off_unless_set);
     RUN_TEST(test_schema_json_never_shows_a_value_for_the_password);
     RUN_TEST(test_schema_json_names_enum_values_only_when_they_fit_the_range);
     RUN_TEST(test_schema_json_help_is_included_and_escaped);
@@ -232,6 +298,12 @@ int main(void) {
     RUN_TEST(test_json_depth_counts_the_deepest_point_not_the_total);
     RUN_TEST(test_json_check_accepts_well_formed_json);
     RUN_TEST(test_json_check_refuses_broken_json);
+    RUN_TEST(test_json_check_numbers_follow_the_grammar);
+    RUN_TEST(test_json_check_numbers_no_longer_than_the_parser_reads);
+    RUN_TEST(test_json_check_surrogate_pairs_must_be_whole);
+    RUN_TEST(test_json_check_copies_top_level_strings);
+    RUN_TEST(test_json_check_copies_only_plain_top_level_string_values);
+    RUN_TEST(test_json_check_capture_survives_broken_input);
     RUN_TEST(test_json_check_can_require_an_object);
     RUN_TEST(test_json_check_stops_at_its_depth_limit);
     RUN_TEST(test_json_check_tracks_objects_and_arrays_at_every_depth);

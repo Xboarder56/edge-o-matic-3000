@@ -31,6 +31,7 @@ extern "C" {
 #define WEBSOCKET_PORT_HELP _HELPSTR("Port to listen for incoming Websocket connections.")
 #define USE_SSL_HELP _HELPSTR("Enable SSL server, which will eat all your RAM!")
 #define HOSTNAME_HELP _HELPSTR("Local hostname for your device.")
+#define REMOTE_CONSOLE_ENABLED_HELP _HELPSTR("Lets a program on your network run read-only console commands (serialCmd): list and read SD card files, show settings and tasks. It cannot change anything or read the WiFi password. Turn it on here or in config.json only.")
 #define MOTOR_MAX_SPEED_HELP _HELPSTR("Maximum speed for the motor in auto-ramp mode.")
 #define MOTOR_MIN_SPEED_HELP _HELPSTR("Floor speed for motor when ramping in automatic mode. Motor starts here and never drops below it while running.")
 #define COOLDOWN_DELAY_MS_HELP _HELPSTR("Minimum time in milliseconds after a denial event before the motor resumes.")

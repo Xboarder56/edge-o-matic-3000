@@ -8,7 +8,8 @@ clamped with a warning in the serial log.
 Ways to change a setting:
 
 - the on-device settings menu (the common ones; the help text there matches this page);
-- the WebSocket `configSet` command ([WebSocket.md](WebSocket.md)), which saves to the SD card;
+- the WebSocket `configSet` command ([WebSocket.md](WebSocket.md)), which saves to the SD card
+  (every setting but `remote_console_enabled`, see "Remote Console" below);
 - editing `config.json` on the SD card and restarting.
 
 `$version` is the config file format. Leave it as it is: the firmware upgrades older files itself.
@@ -299,6 +300,43 @@ A mark is a note in the recording that says "this moment matters". There are two
 
 A recording that `record_auto_sessions` starts shows no "Recording started" message, so the first
 click of a session is a mark and not the dismissal of that message.
+
+## Remote Console
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `remote_console_enabled` | false | Lets a program on your network run a few read-only console commands over the WebSocket (`serialCmd`): list the SD card, read text files on it, show the settings, tasks and memory. Networking menu: "Remote Console". |
+
+It is off unless you turn it on, and it can only be changed **at the device**:
+
+- in the menu: Networking > Remote Console; or
+- in `config.json` on the SD card, read when the device starts:
+
+```json
+{
+    "remote_console_enabled": true
+}
+```
+
+  Add the line to the file you have (the other keys stay; mind the comma between entries). A
+  file without the key means off. Set it to `false`, or remove the line, to turn it off again.
+
+It cannot be changed over the WebSocket (`configSet` refuses it) or by a plugin: otherwise
+anyone on your network could turn it on and the switch would protect nothing. Without an SD
+card the menu changes it until the device is switched off.
+
+What it allows, and what it does not:
+
+- Only reading. No command that is reachable changes a setting, a file or the device; the
+  commands that do, and the I2C commands, are refused. The full list is in
+  [WebSocket.md](WebSocket.md), `serialCmd`.
+- The WebSocket has no password, so while it is on, **anyone on your network can read the text
+  files on the SD card** (32 KB or smaller): plugin files, notes, old copies of `config.json`.
+- The Wi-Fi password is never sent: it shows as `********`, also inside a file. A file with a
+  private key in it (the HTTPS server's key) and files that are not text are not sent at all.
+- Recordings are too large for it; download those with `tools/recording_download.py`.
+
+Leave it off when you do not need it.
 
 ## Updates
 

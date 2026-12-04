@@ -1,6 +1,7 @@
 #include "config.h"
 #include "actions/index.h"
 #include "mt_actions.h"
+#include "util/config_schema.h"
 #include <string.h>
 
 #define PERM_SYSCFG_READ "syscfg:read"
@@ -56,6 +57,17 @@ host_set_system_config(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args
     mta_argv_t v[2];
     int ret = mta_read_args(plugin, scope, args, count, specs, 2, v, "set_system_config");
     if (ret != 0) return ret;
+
+    // Settings that decide what the network may do are changed at the device only: a plugin can
+    // be installed over the network (pluginInstall).
+    if (config_schema_is_local_only(v[0].val.s)) {
+        return mta_raise(
+            plugin,
+            MTA_RT_ERR_HOST_DISPATCH_FAILED,
+            "set_system_config: %s can be changed only on the device",
+            v[0].val.s
+        );
+    }
 
     bool require_reboot = false;
     

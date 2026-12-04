@@ -24,6 +24,21 @@ restarts the device or touches files.
   sample a frame is and what a recording row holds. Read-only; run it during a session to have
   denials checked too.
     python ws_contract.py <device-ip> --readings
+  Plugin install check (firmware with the "pluginInstall" feature): what the device refuses.
+  No upload is completed, so no plugin is installed; it leaves the empty folder
+  /plugins/ws-contract-test on the card. Run it in manual mode with the motor off: otherwise it
+  only checks that the device refuses.
+    python ws_contract.py <device-ip> --plugin-install
+  Recording download check (firmware with the "logGet" feature). Read-only. In manual mode with
+  the motor off and no recording running it reads the smallest recording on the card twice and
+  compares; otherwise it only checks that the device refuses.
+    python ws_contract.py <device-ip> --logs
+  Remote console check (firmware with the "serialCmd" feature). Read-only: it checks that the
+  Remote Console setting cannot be changed over the WebSocket, and then either that serialCmd is
+  refused (setting off, the default) or, with the setting turned on at the device, that the
+  read-only commands answer, that the Wi-Fi password is not in their output and that every
+  other console command is refused. It reports the least free stack a command left.
+    python ws_contract.py <device-ip> --serial
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
@@ -31,9 +46,11 @@ restarts the device or touches files.
 
 import argparse
 import asyncio
+import base64
 import json
 import sys
 import time
+import zlib
 
 import websockets
 
@@ -446,6 +463,397 @@ async def readings(url, seconds=5.0):
     return check.ok
 
 
+async def plugin_install(url):
+    check = Checks()
+    name = "ws-contract-test"
+    good = json.dumps({"name": name, "version": "0.0.1", "type": "feature", "events": {}}).encode()
+
+    def b64(data):
+        return base64.b64encode(data).decode()
+
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has pluginInstall",
+                     "pluginInstall" in info.get("features", []), info.get("features")):
+            return False
+        before = await ask(ws, "pluginList")
+
+        async def send(args):
+            return await ask(ws, "pluginInstall", args)
+
+        async def begin(data, **more):
+            reply = await send({"name": name, "size": len(data), **more})
+            check(f"an upload of {len(data)} bytes begins",
+                  reply.get("next") == 0 and reply.get("chunk", 0) >= 1024 and
+                  reply.get("replaces") is False, reply)
+            return reply.get("chunk", 2048)
+
+        state = await ask(ws, "getState")
+        if state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0:
+            reply = await send({"name": name, "size": len(good)})
+            check(f"refused in {state.get('runMode')} with the motor at {state.get('motor')}",
+                  reply.get("code") == "session_active", reply)
+            reply = await send({"name": name, "offset": 0, "data": b64(good)})
+            check("and so is a chunk", reply.get("code") == "session_active", reply)
+            print("  the rest needs manual mode and the motor off")
+            return check.ok
+
+        for bad in ("", "../config", "a/b", "a.json", ".hidden", "x" * 33, "sp ace", 7, None):
+            reply = await send({"name": bad, "size": 10})
+            check(f"name {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        for bad in (0, -1, 1.5, "10", None, 2**32):
+            reply = await send({"name": name, "size": bad})
+            check(f"size {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        reply = await send({"name": name, "size": 10, "crc32": -1})
+        check("a crc32 below 0 is refused", reply.get("code") == "invalid_argument", reply)
+        reply = await send({"name": name, "size": 10_000_000})
+        largest = reply.get("maxSize")
+        check("a size above the limit is refused, and the limit is given",
+              reply.get("code") == "too_large" and isinstance(largest, int), reply)
+        if isinstance(largest, int):
+            reply = await send({"name": name, "size": largest + 1})
+            check(f"{largest + 1} bytes are refused", reply.get("code") == "too_large", reply)
+
+        await send({"name": name, "abort": True})
+        reply = await send({"name": name, "offset": 0, "data": b64(good)})
+        check("a chunk without an upload begun is refused", reply.get("code") == "no_upload", reply)
+
+        chunk = await begin(good)
+        reply = await send({"name": name, "offset": 5, "data": b64(good[5:])})
+        check("a chunk at the wrong offset is refused, and the right one is given",
+              reply.get("code") == "bad_offset" and reply.get("next") == 0, reply)
+        for bad in ("not base64!", "QUJD\nQUJD", "QUJ", "", 5):
+            reply = await send({"name": name, "offset": 0, "data": bad})
+            check(f"data {bad!r} is refused", reply.get("code") == "invalid_argument", reply)
+        reply = await send({"name": name, "offset": 0, "data": b64(b"x" * (chunk + 1))})
+        check(f"a chunk of {chunk + 1} bytes is refused", "code" in reply, reply)
+        reply = await send({"name": "another-name", "offset": 0, "data": b64(good)})
+        check("a chunk for another name is refused", reply.get("code") == "no_upload", reply)
+        reply = await send({"name": name, "offset": 0, "data": b64(good[:10])})
+        check("a first chunk is accepted", reply.get("next") == 10 and "code" not in reply, reply)
+        reply = await send({"name": name, "offset": 0, "data": b64(good[:10])})
+        check("the same chunk again is refused", reply.get("code") == "bad_offset" and
+              reply.get("next") == 10, reply)
+        reply = await send({"name": name, "offset": 10, "data": b64(good[10:] + b" ")})
+        check("more data than announced is refused", reply.get("code") == "invalid_argument" and
+              reply.get("next") == 10, reply)
+        reply = await send({"name": name, "abort": True})
+        check("the upload can be abandoned", reply.get("aborted") is True, reply)
+        reply = await send({"name": name, "abort": True})
+        check("abandoning nothing is not an error", reply.get("aborted") is False, reply)
+        reply = await send({"name": name, "offset": 10, "data": b64(good[10:])})
+        check("and nothing can be added to it", reply.get("code") == "no_upload", reply)
+
+        deep = (b'{"name":"' + name.encode() + b'","a":' + b"[" * 40 + b"]" * 40 + b"}")
+        cases = (
+            ("an array", b'["name", "ws-contract-test"]', "invalid_json", {}),
+            ("text cut short", good[:-1], "invalid_json", {}),
+            ("a number that is none", good[:-1] + b',"n":1.}', "invalid_json", {}),
+            ("text after the object", good + b"x", "invalid_json", {}),
+            ("40 levels of nesting", deep, "invalid_json", {}),
+            ("a wrong checksum", good, "crc_mismatch", {"crc32": zlib.crc32(good) ^ 1}),
+            ("another plugin's name", good.replace(b"ws-contract-test", b"something-else"),
+             "name_mismatch", {}),
+            ("no name", b'{"version":"1.0.0","events":{}}', "name_mismatch", {}),
+        )
+        for label, data, code, more in cases:
+            await begin(data, **more)
+            reply = await send({"name": name, "offset": 0, "data": b64(data)})
+            check(f"{label} is refused", reply.get("code") == code and
+                  not reply.get("installed"), reply)
+            reply = await send({"name": name, "offset": 0, "data": b64(data)})
+            check("and the upload is over", reply.get("code") == "no_upload", reply.get("code"))
+
+        after = await ask(ws, "pluginList")
+        check("pluginList is as before", after == before, f"{len(after.get('plugins', []))} plugins")
+        reply = await ask(ws, "info", {"nonce": 79})
+        check("the connection is still usable", reply.get("nonce") == 79, reply.get("nonce"))
+    return check.ok
+
+
+async def logs(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has logGet", "logGet" in info.get("features", []),
+                     info.get("features")):
+            return False
+
+        listed, offset, pages = [], 0, 0
+        while offset is not None:
+            reply = await ask(ws, "logList", {"offset": offset})
+            if not check(f"logList from {offset}", isinstance(reply.get("logs"), list) and
+                         reply.get("offset") == offset and reply.get("count") == len(reply["logs"])
+                         and (reply.get("next") is None or reply["next"] == offset + reply["count"]),
+                         {k: v for k, v in reply.items() if k != "logs"}):
+                return False
+            listed += reply["logs"]
+            offset = reply.get("next")
+            pages += 1
+        names = [log.get("name") for log in listed]
+        bad = [log for log in listed if not (
+            isinstance(log.get("name"), str) and log["name"].lower().endswith(".csv") and
+            "/" not in log["name"] and isinstance(log.get("size"), int) and log["size"] >= 0)]
+        check(f"{len(listed)} recording(s) in {pages} page(s), each with a name and a size",
+              not bad and len(set(names)) == len(names), bad[:2] or "ok")
+        reply = await ask(ws, "logList", {"offset": len(listed) + 5})
+        check("a page past the end is empty", reply.get("logs") == [] and "next" not in reply, reply)
+        for bad in (-1, 1.5, "0"):
+            reply = await ask(ws, "logList", {"offset": bad})
+            check(f"logList offset {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        open_now = [log["name"] for log in listed if log.get("recording")]
+
+        for bad in ("", "config.json", "../config.json", "/config.json", "a/b.csv", "..csv/x",
+                    ".csv", "log.csv/", "log .csv", "x" * 70 + ".csv", 5, None):
+            reply = await ask(ws, "logGet", {"name": bad})
+            check(f"logGet name {bad!r} is refused", reply.get("code") == "invalid_argument" and
+                  "data" not in reply, reply.get("code"))
+
+        state = await ask(ws, "getState")
+        busy = (state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0
+                or state.get("recording") or open_now)
+        if busy:
+            want = ("session_active" if state.get("runMode") != "MANUAL_CONTROL"
+                    or state.get("motor", 0) > 0 else "recording_active")
+            name = names[0] if names else "log-none.csv"
+            reply = await ask(ws, "logGet", {"name": name})
+            check(f"logGet is refused ({state.get('runMode')}, motor {state.get('motor')}, "
+                  f"recording {bool(state.get('recording') or open_now)})",
+                  reply.get("code") == want and "data" not in reply, reply)
+            print("  the rest needs manual mode, the motor off and no recording running")
+            return check.ok
+
+        reply = await ask(ws, "logGet", {"name": "log-no-such-recording.csv"})
+        check("a recording that is not there", reply.get("code") == "not_found", reply)
+        if not listed:
+            print("  no recording on the card: nothing to read")
+            return check.ok
+
+        # The smallest one that takes several pieces, or else the largest there is.
+        log = min(listed, key=lambda item: (item["size"] < 5000, abs(item["size"] - 5000)))
+        name, size = log["name"], log["size"]
+        for bad in ({"offset": -1}, {"offset": 0.5}, {"length": 0}, {"length": 4097},
+                    {"length": "all"}):
+            reply = await ask(ws, "logGet", {"name": name, **bad})
+            check(f"logGet {bad} is refused", reply.get("code") == "invalid_argument" and
+                  "data" not in reply, reply.get("code"))
+        reply = await ask(ws, "logGet", {"name": name, "offset": size + 1})
+        check("an offset past the end is refused", reply.get("code") == "bad_offset" and
+              reply.get("size") == size, reply)
+        reply = await ask(ws, "logGet", {"name": name, "offset": size})
+        check("the offset at the end gives nothing and says so", reply.get("data") == "" and
+              reply.get("eof") is True and reply.get("length") == 0, reply)
+
+        async def read(length):
+            data, offset, pieces = b"", 0, 0
+            while True:
+                args = {"name": name, "offset": offset}
+                if length:
+                    args["length"] = length
+                reply = await ask(ws, "logGet", args)
+                piece = base64.b64decode(reply.get("data", "!"), validate=True)
+                good = ("code" not in reply and reply.get("size") == size and
+                        reply.get("offset") == offset and reply.get("length") == len(piece) and
+                        len(piece) <= (length or 2048) and reply.get("crc32") == zlib.crc32(piece)
+                        and reply.get("next") == offset + len(piece) and
+                        reply.get("eof") == (offset + len(piece) >= size) and
+                        (len(piece) > 0 or reply.get("eof")))
+                if not good:
+                    check(f"piece at {offset}", False, {k: v for k, v in reply.items() if k != "data"})
+                    return None
+                data += piece
+                offset = reply["next"]
+                pieces += 1
+                if reply["eof"]:
+                    return data, pieces
+
+        whole = await read(None)
+        if whole is None:
+            return False
+        check(f"{name} read in {whole[1]} piece(s)", len(whole[0]) == size, f"{len(whole[0])} of {size}")
+        if size <= 400_000:
+            again = await read(777)
+            check("read again in pieces of 777 bytes it is the same",
+                  again is not None and again[0] == whole[0], again[1] if again else "failed")
+        check("it starts with the recording's column names",
+              size == 0 or whole[0].split(b"\n", 1)[0].startswith(b"millis,"),
+              whole[0][:60].decode("ascii", "replace"))
+        reply = await ask(ws, "info", {"nonce": 80})
+        check("the connection is still usable", reply.get("nonce") == 80, reply.get("nonce"))
+    return check.ok
+
+
+# Console commands serialCmd must refuse: everything that changes something, the I2C bus, batch
+# files, one-letter aliases, output to a file, paths that leave the card.
+SERIAL_REFUSED = (
+    "run", "run script.txt", "scan", "read 50 1", "write 50 1", "writestr 50 x", "bus",
+    "bus scan", "bus read 50 1", "bus write 50 1 2", "bus writestr 50 hello",
+    "rm config.json", "rm -r plugins", "mkdir ws-contract", "mkdir -p a/b", "fput x.txt",
+    "fget config.json", "cd plugins", "load app.mpk", "set wifi_on false",
+    "config set wifi_on false", "config s wifi_on false", "config save", "config w",
+    "config save other.json", "config load config.json", "config o config.json", "config",
+    "system", "system restart", "restart", "system color 255 0 0", "system color #ff0000",
+    "system screenshot", "system s", "tscode", "? ls", "e hi", "c p", "config p",
+    "config g od_mode", "system t", ". script.txt",
+    "echo hi > ws-contract.txt", "echo hi >> config.json", "config list > x.json", "ls > x",
+    "echo \">\" x", "cat ../config.json", "cat /../x", "ls ..", "ls plugins/../..",
+    "cat plugins\\\\..\\\\..\\\\x", "cat -b config.json", "cat -b", "ls -l", "cat", "cat a b",
+    "config get", "config get a b", "pwd x", "system tasklist x", "system time x",
+    "config list x",
+)
+
+
+async def serial(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has serialCmd", "serialCmd" in info.get("features", []),
+                     info.get("features")):
+            return False
+
+        config = await ask(ws, "configList")
+        enabled = config.get("remote_console_enabled")
+        if not check("configList has remote_console_enabled", isinstance(enabled, bool), enabled):
+            return False
+        item = (await ask(ws, "configSchema", {"key": "remote_console_enabled"})).get("items", [{}])
+        check("configSchema: a boolean, off by default, localOnly",
+              item and item[0].get("type") == "bool" and item[0].get("default") is False
+              and item[0].get("localOnly") is True, item[0] if item else item)
+
+        # The setting cannot be changed from here, in either direction and however it is spelled.
+        for args in ({"remote_console_enabled": not enabled},
+                     {"REMOTE_CONSOLE_ENABLED": not enabled},
+                     {"remote_console_enabled": 0 if enabled else 1},
+                     {"remote_console_enabled": "false" if enabled else "true"}):
+            reply = await ask(ws, "configSet", args)
+            check(f"configSet {json.dumps(args)} is refused", reply.get("code") == "local_only",
+                  reply)
+        after = (await ask(ws, "configList")).get("remote_console_enabled")
+        if not check("the setting is as it was", after == enabled, after):
+            print("  THE DEVICE'S REMOTE CONSOLE SETTING WAS CHANGED: set it back on the device")
+            return False
+
+        if not enabled:
+            for line in ("help", "ls", "config list", "system restart", "bus scan", ""):
+                reply = await ask(ws, "serialCmd", {"cmd": line, "nonce": 5})
+                check(f"off: {line!r} is refused", reply.get("code") == "remote_console_off"
+                      and "text" not in reply and reply.get("nonce") == 5, reply)
+            reply = await ask(ws, "serialCmd", {})
+            check("off: no arguments is refused the same way",
+                  reply.get("code") == "remote_console_off", reply)
+            print("  Remote Console is off (the default). To check the commands themselves, turn "
+                  "it on at the device (Networking > Remote Console) and run this again.")
+            return check.ok
+
+        stack = []
+
+        async def run(line):
+            reply = await ask(ws, "serialCmd", {"cmd": line, "nonce": 6}, timeout=15.0)
+            if isinstance(reply.get("stackFree"), int):
+                stack.append((reply["stackFree"], line))
+            return reply
+
+        def ran(reply):
+            return ("code" not in reply and isinstance(reply.get("text"), str)
+                    and isinstance(reply.get("exit"), int) and reply.get("nonce") == 6)
+
+        reply = await run("help")
+        check("help lists the console's commands", ran(reply) and "COMMANDS" in reply["text"],
+              reply)
+        reply = await run("echo one  \"two three\"")
+        check("echo prints its words", ran(reply) and reply["text"] == "one\ntwo three\n", reply)
+        reply = await run("pwd")
+        check("pwd is the card's folder", ran(reply) and reply["text"].startswith("/"), reply)
+        reply = await run("system time")
+        check("system time", ran(reply) and reply["text"].startswith("Time: "), reply)
+        reply = await run("system tasklist")
+        check("system tasklist shows tasks and their free stack",
+              ran(reply) and "High W" in reply["text"] and "Heap used" in reply["text"], reply)
+        if ran(reply):
+            print("  " + reply["text"].rstrip().replace("\n", "\n  "))
+        reply = await run("config get od_mode")
+        check("config get od_mode matches configList", ran(reply) and
+              reply["text"].strip() == str(config.get("od_mode")), reply)
+        reply = await run("config get wifi_key")
+        check("config get wifi_key shows no password", ran(reply) and
+              reply["text"].strip() in ("", "********"[:len(reply["text"].strip())]), "shown")
+        reply = await run("config get no_such_setting")
+        check("an unknown setting fails with exit -1", ran(reply) and reply["exit"] == -1, reply)
+        reply = await run("config list")
+        listed = None
+        if ran(reply) and "{" in reply["text"]:
+            try:
+                listed = json.loads(reply["text"][reply["text"].index("{"):])
+            except ValueError:
+                pass
+        if check("config list prints the settings", isinstance(listed, dict)
+                 and not reply.get("truncated"),
+                 f"{len(listed)} settings" if isinstance(listed, dict) else "not JSON"):
+            key = listed.get("wifi_key", "")
+            check("config list shows no password", key == "*" * len(key) and len(key) <= 8,
+                  "shown")
+            check("config list agrees with configList", all(
+                listed.get(k) == v for k, v in config.items() if k not in ("wifi_key", "_filename")),
+                [k for k, v in config.items() if k not in ("wifi_key", "_filename")
+                 and listed.get(k) != v][:5])
+
+        sd = (await ask(ws, "getSDStatus")).get("size", 0) > 0
+        state = await ask(ws, "getState")
+        reply = await run("ls")
+        if sd:
+            check("ls lists the card", ran(reply) and reply["exit"] == 0
+                  and "Directory contents" in reply["text"],
+                  f"{reply.get('text', '').count(chr(10))} lines" if ran(reply) else reply)
+            reply = await run("cat config.json")
+            if state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0:
+                check("cat is refused during a session", reply.get("code") == "session_active",
+                      reply)
+            elif state.get("recording"):
+                check("cat is refused while a recording runs",
+                      reply.get("code") == "recording_active", reply)
+            elif check("cat config.json prints the file", ran(reply) and reply["exit"] == 0,
+                       f"{len(reply.get('text', ''))} bytes, exit {reply.get('exit')}"):
+                # Whatever the file holds as its password must not be in the output.
+                shown = reply["text"].split('"wifi_key"', 1)
+                value = shown[1].split('"')[1] if len(shown) == 2 and '"' in shown[1] else ""
+                check("cat config.json shows no password", value == "*" * len(value), "shown")
+            reply = await run("cat no-such-file.txt")
+            check("a missing file fails with exit -1, or is refused in a session",
+                  (ran(reply) and reply["exit"] == -1) or reply.get("code") in
+                  ("session_active", "recording_active"), reply)
+        else:
+            check("ls without a card is refused", reply.get("code") == "no_sd", reply)
+
+        allowed = "help, echo, pwd, ls, cat, system tasklist, system time, config list, config get"
+        wrong = []
+        for line in SERIAL_REFUSED:
+            reply = await ask(ws, "serialCmd", {"cmd": line})
+            if reply.get("code") != "not_allowed" or "text" in reply or \
+                    allowed not in str(reply.get("error")):
+                wrong.append((line, reply.get("code")))
+        check(f"{len(SERIAL_REFUSED)} other console commands are refused (not_allowed)", not wrong,
+              wrong[:5])
+        for args in ({}, {"cmd": 5}, {"cmd": ""}, {"cmd": "ls\nrm x"}, {"cmd": "echo " + "x" * 200},
+                     {"cmd": "echo " + " ".join(str(i) for i in range(14))}):
+            reply = await ask(ws, "serialCmd", args)
+            check(f"arguments {str(args)[:40]} are refused", reply.get("code") ==
+                  "invalid_argument", reply.get("code"))
+
+        after = await ask(ws, "configList")
+        check("no setting changed", after == config,
+              [k for k in config if after.get(k) != config[k]][:5])
+        if stack:
+            low = min(stack)
+            check(f"least free stack of a command: {low[0]} bytes ({low[1]})", low[0] >= 1024,
+                  low)
+        reply = await ask(ws, "info", {"nonce": 81})
+        check("the connection is still usable", reply.get("nonce") == 81, reply.get("nonce"))
+    return check.ok
+
+
 async def read_schema(ws, help_texts=True):
     """All of configSchema: (items, replies, bytes of the largest reply)."""
     items, replies, largest, offset = [], 0, 0, 0
@@ -601,6 +1009,9 @@ def main():
     g.add_argument("--limits", action="store_true")
     g.add_argument("--schema", action="store_true")
     g.add_argument("--readings", action="store_true")
+    g.add_argument("--plugin-install", action="store_true")
+    g.add_argument("--logs", action="store_true")
+    g.add_argument("--serial", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -614,6 +1025,12 @@ def main():
         sys.exit(0 if asyncio.run(schema(url)) else 1)
     if a.readings:
         sys.exit(0 if asyncio.run(readings(url)) else 1)
+    if a.plugin_install:
+        sys.exit(0 if asyncio.run(plugin_install(url)) else 1)
+    if a.logs:
+        sys.exit(0 if asyncio.run(logs(url)) else 1)
+    if a.serial:
+        sys.exit(0 if asyncio.run(serial(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

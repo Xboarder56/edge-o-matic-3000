@@ -31,6 +31,8 @@ static uint16_t pending_markers;
 static int last_mode = -1;
 // Under marker_lock: a recording is open and takes user marks.
 static bool marks_open;
+// Under marker_lock: the open recording's file name, "" when none is open.
+static char recording_name[48];
 
 typedef struct sample_block {
     struct sample_block* next;
@@ -132,6 +134,10 @@ static bool close_recording(bool ok, bool quiet) {
     portEXIT_CRITICAL(&marker_lock);
     if (fclose(logger_state.logfile) != 0) ok = false;
     logger_state.logfile = NULL;
+    // After the close: until then the file is not to be read by anyone else.
+    portENTER_CRITICAL(&marker_lock);
+    recording_name[0] = '\0';
+    portEXIT_CRITICAL(&marker_lock);
     auto_record_closed(&auto_record);
     ui_set_icon(UI_ICON_RECORD, -1);
     if (ok) {
@@ -188,11 +194,19 @@ static void start_recording(bool quiet) {
     }
 
     ESP_LOGI(TAG, "Opening logfile: %s", logfile_name);
+    // Named before it is opened, so that nobody else reads a file this is about to write.
+    const char* name = strrchr(logfile_name, '/');
+    portENTER_CRITICAL(&marker_lock);
+    strlcpy(recording_name, name ? name + 1 : logfile_name, sizeof(recording_name));
+    portEXIT_CRITICAL(&marker_lock);
     logger_state.logfile = fopen(logfile_name, "w+");
 
     if (!logger_state.logfile) {
         ESP_LOGE(TAG, "Couldn't open logfile to save! (%s)", logfile_name);
         ui_toast("%s", _("Error opening logfile!"));
+        portENTER_CRITICAL(&marker_lock);
+        recording_name[0] = '\0';
+        portEXIT_CRITICAL(&marker_lock);
     } else {
         logger_state.recording_start_ms = (esp_timer_get_time() / 1000UL);
         logger_state.last_save_ms = logger_state.recording_start_ms;
@@ -238,6 +252,16 @@ void data_logger_stop_recording(void) {
 
 bool data_logger_is_recording(void) {
     return logger_state.logfile != NULL;
+}
+
+bool data_logger_get_recording_name(char* out, size_t size) {
+    if (size == 0) return false;
+    portENTER_CRITICAL(&marker_lock);
+    bool fits = recording_name[0] != '\0' && strlen(recording_name) < size;
+    if (fits) strcpy(out, recording_name);
+    portEXIT_CRITICAL(&marker_lock);
+    if (!fits) out[0] = '\0';
+    return fits;
 }
 
 bool data_logger_mark(uint8_t id) {

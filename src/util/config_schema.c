@@ -47,6 +47,7 @@ static const struct {
     HELP(WEBSOCKET_PORT),
     HELP(USE_SSL),
     HELP(HOSTNAME),
+    HELP(REMOTE_CONSOLE_ENABLED),
     HELP(MOTOR_MAX_SPEED),
     HELP(MOTOR_MIN_SPEED),
     HELP(COOLDOWN_DELAY_MS),
@@ -110,6 +111,10 @@ const char* config_schema_help(const char* key) {
 
 bool config_schema_is_secret(const char* key) {
     return equal_nocase(key, "wifi_key");
+}
+
+bool config_schema_is_local_only(const char* key) {
+    return key != NULL && equal_nocase(key, "remote_console_enabled");
 }
 
 // Value names in value order from 0 (the enums in include/config.h). config_schema_get only uses
@@ -254,6 +259,7 @@ int config_schema_write_item(
     }
 
     if (config_schema_is_secret(item->key)) put(&w, ",\"secret\":true");
+    if (config_schema_is_local_only(item->key)) put(&w, ",\"localOnly\":true");
 
     const char* help = with_help ? config_schema_help(item->key) : NULL;
     if (help != NULL) {

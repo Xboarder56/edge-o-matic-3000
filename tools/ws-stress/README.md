@@ -21,8 +21,19 @@ python3 ws_contract.py <device-ip> --limits                       # nesting and 
                                          #   (2.1.1-dev.13 or later; refuses to probe older builds)
 python3 ws_contract.py <device-ip> --readings                     # seq, sampleMs, threshold, ctl...
                                          #   (read-only; during a session it checks denials too)
+python3 ws_contract.py <device-ip> --plugin-install               # what pluginInstall refuses
+                                         #   (installs nothing; leaves an empty folder
+                                         #   /plugins/ws-contract-test; needs manual mode, motor off)
+python3 ws_contract.py <device-ip> --logs                         # logList / logGet (read-only;
+                                         #   reads one recording twice in manual mode, motor off,
+                                         #   no recording running; otherwise checks the refusal)
 python3 ws_contract.py <device-ip> --schema                       # configSchema against configList
                                          #   (read-only)
+python3 ws_contract.py <device-ip> --serial                       # serialCmd and Remote Console
+                                         #   (read-only; with Remote Console off it checks that
+                                         #   every command is refused and that configSet cannot
+                                         #   turn it on; turn it on at the device, Networking >
+                                         #   Remote Console, and run it again for the commands)
 ```
 
 Expected on 2.1.0-rc.2 or later: every cycle succeeds, no latency probe fails during the

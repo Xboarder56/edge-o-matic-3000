@@ -60,8 +60,8 @@ The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). For device owne
   after it peaks) and Calibrate Limit (measures your rest level and squeezes and suggests an Arousal
   Limit; nothing changes without your OK).
 * **Recordings:** optional automatic recording of every automatic session (with three minutes
-  after it ends), marks set with a knob click or over WebSocket, and `recording` in the WebSocket
-  state.
+  after it ends), marks set with a knob click or over WebSocket, `recording` in the WebSocket
+  state, and download over the network (`python3 tools/recording_download.py <device-ip>`).
 * **Bluetooth:** an accessory disconnecting no longer crashes the device, and turning Bluetooth
   off or checking for updates disconnects accessories first.
 * **Safety:** the stop button on the main screen works even while a message is showing.
@@ -112,7 +112,8 @@ The firmware version comes from `git describe` (`bin/pio/build_flags.py`). Build
 on a tag in a detached checkout gives e.g. `2.1.0-rc.1+HEAD`; commits after a tag add
 `+<sha>`. Tag your own releases with a SemVer suffix, e.g. `v2.1.0-rc.1.xb.1`.
 
-Plugins go on the SD card as `/plugins/<name>/plugin.json`; see
+Plugins go on the SD card as `/plugins/<name>/plugin.json`, by hand or over the network with
+`python3 tools/plugin_install.py <device-ip> plugin.json` (2.1.1); see
 [eom-plugins](https://github.com/MausTec/eom-plugins) and [mt-sdk](https://github.com/MausTec/mt-sdk).
 This fork adds plugin functions for HTTP(S) requests, Bluetooth reads/notifications/encryption and
 byte/crypto helpers: see [doc/PluginHostAPI.md](doc/PluginHostAPI.md).
