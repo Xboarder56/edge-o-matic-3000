@@ -10,4 +10,7 @@ else()
     FILE(GLOB_RECURSE app_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.*)
 endif()
 
-idf_component_register(SRCS ${app_sources})
+# The web UI page (doc/WebUI.md), built by bin/pio/web_ui.py before every build; also listed in
+# platformio.ini (board_build.embed_files), which PlatformIO needs as well.
+idf_component_register(SRCS ${app_sources}
+                       EMBED_FILES ${CMAKE_SOURCE_DIR}/web/ui/build/index.html.gz)

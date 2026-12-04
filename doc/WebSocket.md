@@ -3,6 +3,10 @@
 The Edge-o-Matic 3000 serves as a WebSocket host for streaming data over wireless networks. The NoGasm UI project makes 
 use of this, but you are free to develop your own interface.
 
+The WebSocket is at `/` on the device's web port. Since 2.1.1-dev.15 a plain browser request for
+`/` (not a WebSocket upgrade) gets the device's own page ([WebUI.md](WebUI.md)), which uses this
+API over the same address. WebSocket upgrades to `/` work as before.
+
 The WebSocket interface uses JSON serialization for both sending and receiving packets. The structure of a payload sent 
 TO the Edge-o-Matic is a key-value object with each key corresponding to a command, and a value corresponding to the 
 arguments to that command. Responses streamed from the device should be handled similarly. 

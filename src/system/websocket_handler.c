@@ -8,11 +8,13 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "system/web_ui.h"
 #include "update_mode.h"
 #include "util/json_print.h"
 #include "util/json_scan.h"
 #include "util/list.h"
 #include "util/redact.h"
+#include "util/web_ui_http.h"
 #include "util/ws_backpressure.h"
 #include "util/ws_peer.h"
 #include <errno.h>
@@ -673,6 +675,18 @@ void websocket_close_fd(httpd_handle_t hd, int sockfd) {
 
 esp_err_t websocket_handler(httpd_req_t* req) {
     if (req->method == HTTP_GET) {
+        // A GET here is either the upgrade or a browser opening the device's address. Checked
+        // against ESP-IDF 4.4.6 (re-check on an IDF upgrade):
+        //  - httpd_uri.c 310-327: an upgrade's handshake is answered and ws_handshake_done set,
+        //    then this handler is still called, with GET (5.4 the same; 6.1 returns before it).
+        //  - httpd_parse.c 665 and 749-776: frames on an upgraded connection come here with
+        //    method 0 (HTTP_DELETE), never GET.
+        //  - httpd_ws.c 519-528: httpd_ws_get_fd_info is WEBSOCKET once the handshake is done.
+        // So a GET on a connection that is not a WebSocket is a plain request: send the web UI
+        // page (doc/WebUI.md). It used to get no answer at all.
+        bool upgraded = httpd_ws_get_fd_info(req->handle, httpd_req_to_sockfd(req)) ==
+                        HTTPD_WS_CLIENT_WEBSOCKET;
+        if (web_ui_route(true, upgraded) == WEB_UI_ROUTE_PAGE) return web_ui_send_page(req);
         ESP_LOGD(TAG, "This was the handshake.");
         return ESP_OK;
     }

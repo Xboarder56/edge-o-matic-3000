@@ -107,6 +107,19 @@ void test_console_sanitize_keeps_good_utf8(void);
 void test_console_sanitize_replaces_what_is_not_utf8(void);
 // end of test_console_policy.c
 
+// test_web_ui_http.c
+void test_web_ui_gzip_crc_is_read_from_the_trailer(void);
+void test_web_ui_gzip_crc_refuses_what_is_not_gzip(void);
+void test_web_ui_etag_format(void);
+void test_web_ui_etag_is_always_a_valid_header(void);
+void test_web_ui_etag_needs_room(void);
+void test_web_ui_if_none_match_single_and_weak(void);
+void test_web_ui_if_none_match_lists_and_star(void);
+void test_web_ui_if_none_match_odd_input(void);
+void test_web_ui_route_plain_get_gets_the_page(void);
+void test_web_ui_route_handshake_and_frames_do_not(void);
+// end of test_web_ui_http.c
+
 // test_recording_csv.c
 void test_header_is_unchanged(void);
 void test_row_without_events(void);
@@ -287,6 +300,18 @@ void test_ws_peer_too_small_a_buffer_is_refused(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_web_ui_http.c
+    RUN_TEST(test_web_ui_gzip_crc_is_read_from_the_trailer);
+    RUN_TEST(test_web_ui_gzip_crc_refuses_what_is_not_gzip);
+    RUN_TEST(test_web_ui_etag_format);
+    RUN_TEST(test_web_ui_etag_is_always_a_valid_header);
+    RUN_TEST(test_web_ui_etag_needs_room);
+    RUN_TEST(test_web_ui_if_none_match_single_and_weak);
+    RUN_TEST(test_web_ui_if_none_match_lists_and_star);
+    RUN_TEST(test_web_ui_if_none_match_odd_input);
+    RUN_TEST(test_web_ui_route_plain_get_gets_the_page);
+    RUN_TEST(test_web_ui_route_handshake_and_frames_do_not);
+    // end of test_web_ui_http.c
     // test_console_policy.c
     RUN_TEST(test_console_policy_allows_the_read_only_commands);
     RUN_TEST(test_console_policy_refuses_every_other_command);
