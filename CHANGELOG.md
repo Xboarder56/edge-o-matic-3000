@@ -148,6 +148,9 @@ handler has finished. A text argument made while the handler ran (by `concat`, `
 host function) was gone by then; it now travels with the event. The firmware's own events carry
 numbers only, so no shipped plugin was affected.
 
+Memory. Each loaded plugin takes 316 bytes less: the queue for events a plugin raises from inside
+its own handler is now made when the first such event comes, not with the plugin.
+
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
 the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu
