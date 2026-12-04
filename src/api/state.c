@@ -127,6 +127,21 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     diagnostics_control_gap(&gap_ms, &gap_at_ms);
     cJSON_AddNumberToObject(response, "controlGapMaxMs", gap_ms);
     cJSON_AddNumberToObject(response, "controlGapMaxAt", gap_at_ms);
+    // The least free stack since power-on, bytes, per task; null for one not started.
+    int32_t main_free, plugin_free, httpd_free;
+    diagnostics_stacks(&main_free, &plugin_free, &httpd_free);
+    cJSON* stacks = cJSON_AddObjectToObject(response, "stacks");
+    if (stacks != NULL) {
+        const int32_t values[] = { main_free, plugin_free, httpd_free };
+        static const char* const names[] = { "main", "plugin", "httpd" };
+        for (size_t i = 0; i < 3; i++) {
+            if (values[i] < 0) {
+                cJSON_AddNullToObject(stacks, names[i]);
+            } else {
+                cJSON_AddNumberToObject(stacks, names[i], values[i]);
+            }
+        }
+    }
     if (cJSON_IsObject(command) && cJSON_IsTrue(cJSON_GetObjectItem(command, "resetControlGap"))) {
         diagnostics_control_gap_reset();
     }

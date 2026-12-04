@@ -2,8 +2,12 @@
 
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "util/control_gap.h"
 #include "util/reset_reason.h"
+
+// uxTaskGetStackHighWaterMark() counts bytes only where a stack word is a byte, as on ESP-IDF.
+_Static_assert(sizeof(StackType_t) == 1, "stack high-water marks are reported in bytes");
 
 // reset_reason_name() knows these by number; fail the build if ESP-IDF numbers them otherwise.
 _Static_assert(ESP_RST_UNKNOWN == 0 && ESP_RST_POWERON == 1 && ESP_RST_EXT == 2, "reset reasons");
@@ -39,4 +43,23 @@ void diagnostics_control_gap_reset(void) {
     portENTER_CRITICAL(&control_gap_lock);
     control_gap_reset(&control_gap);
     portEXIT_CRITICAL(&control_gap_lock);
+}
+
+// Both tasks are static and never deleted, so a handle stays good once set.
+static TaskHandle_t volatile main_task_handle = NULL;
+static TaskHandle_t volatile plugin_task_handle = NULL;
+
+void diagnostics_set_tasks(void* main_task, void* plugin_task) {
+    main_task_handle = (TaskHandle_t)main_task;
+    plugin_task_handle = (TaskHandle_t)plugin_task;
+}
+
+static int32_t _free_stack(TaskHandle_t task) {
+    return task == NULL ? -1 : (int32_t)uxTaskGetStackHighWaterMark(task);
+}
+
+void diagnostics_stacks(int32_t* main_bytes, int32_t* plugin_bytes, int32_t* current_bytes) {
+    *main_bytes = _free_stack(main_task_handle);
+    *plugin_bytes = _free_stack(plugin_task_handle);
+    *current_bytes = (int32_t)uxTaskGetStackHighWaterMark(NULL);
 }

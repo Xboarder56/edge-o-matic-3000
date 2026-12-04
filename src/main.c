@@ -398,7 +398,7 @@ void app_main() {
 
     print_boot_banner();
 
-    xTaskCreateStatic(
+    TaskHandle_t plugin_handle = xTaskCreateStatic(
         plugin_task,
         "PLUGIN",
         PLUGIN_TASK_STACK_SIZE / sizeof(StackType_t),
@@ -408,7 +408,7 @@ void app_main() {
         &plugin_task_tcb
     );
 
-    xTaskCreateStatic(
+    TaskHandle_t main_handle = xTaskCreateStatic(
         main_task,
         "MAIN",
         MAIN_TASK_STACK_SIZE / sizeof(StackType_t),
@@ -417,6 +417,8 @@ void app_main() {
         main_task_stack,
         &main_task_tcb
     );
+
+    diagnostics_set_tasks(main_handle, plugin_handle);
 
     // Initial memory diagnostics
     print_memory_diagnostics(heap_at_start);

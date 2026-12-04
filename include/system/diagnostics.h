@@ -32,6 +32,18 @@ void diagnostics_control_gap(uint32_t* max_gap_ms, uint32_t* max_at_ms);
 /** Start measuring the longest gap afresh. Any task. */
 void diagnostics_control_gap_reset(void);
 
+/** The main control task and the plugin task, once created (app_main). */
+void diagnostics_set_tasks(void* main_task, void* plugin_task);
+
+/**
+ * The least free stack there has been, in bytes, of the main control task (which also runs the
+ * HAL and UI ticks) and the plugin task: -1 for a task not created yet. And of the task calling
+ * this (the httpd task, for a WebSocket command). uxTaskGetStackHighWaterMark() on ESP-IDF counts
+ * in bytes (StackType_t is uint8_t). It scans the task's unused stack for the fill pattern: a few
+ * microseconds, no lock.
+ */
+void diagnostics_stacks(int32_t* main_bytes, int32_t* plugin_bytes, int32_t* current_bytes);
+
 #ifdef __cplusplus
 }
 #endif

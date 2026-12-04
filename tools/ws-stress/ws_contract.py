@@ -1243,6 +1243,11 @@ def check_diag_state(check, st, label=""):
     tv, ts = st.get("timeValid"), st.get("timeSynced")
     check(f"{label}timeValid and timeSynced are booleans, synced only if valid",
           isinstance(tv, bool) and isinstance(ts, bool) and (tv or not ts), [tv, ts])
+    stacks = st.get("stacks")
+    check(f"{label}stacks: main, plugin, httpd in bytes (or null)",
+          isinstance(stacks, dict) and {"main", "plugin", "httpd"} <= set(stacks) and
+          all(v is None or (isinstance(v, int) and 0 < v < 65536) for v in stacks.values()) and
+          stacks.get("httpd") is not None, stacks)
     gap, at, now = st.get("controlGapMaxMs"), st.get("controlGapMaxAt"), st.get("millis")
     check(f"{label}controlGapMaxMs and controlGapMaxAt", isinstance(gap, int) and
           isinstance(at, int) and gap >= 0 and 0 <= at <= now and (gap == 0) == (at == 0),
