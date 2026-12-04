@@ -578,7 +578,8 @@ connecting without waiting for `readings`. Supports `nonce`.
 
 Since 2.1.1-dev.15, `{"getState": {"resetControlGap": true}}` replies the same and then starts
 `controlGapMaxMs` afresh, to measure one session on its own: the reply still has the values from
-before the reset. Any other value changes nothing.
+before the reset. Any other value changes nothing. There is one figure for the device: a reset
+by one client also resets it for every other.
 
 |Field|Type|Description|
 |---|---|---|
@@ -605,7 +606,7 @@ before the reset. Any other value changes nothing.
 |freeHeap|Numeric|Free internal heap, bytes|
 |minFreeHeap|Numeric|Since 2.1.1-dev.15: the least free internal heap there has been since power-on, bytes|
 |largestFreeBlock|Numeric|Since 2.1.1-dev.15: the largest block of internal (8-bit capable) heap one allocation can get now, bytes. Much less than `freeHeap` means the heap is fragmented|
-|wifiRssi|Numeric or null|Since 2.1.1-dev.15: the Wi-Fi signal, dBm; `null` when the device is not connected to a network (also as an access point)|
+|wifiRssi|Numeric or null|Since 2.1.1-dev.15: the Wi-Fi signal, dBm; `null` when the device is not connected to a network|
 |resetReason|String|Since 2.1.1-dev.15: why the device last started: `poweron`, `sw` (a restart: menu, `restart`, an update), `panic` (a crash), `task_wdt`, `int_wdt`, `wdt` (watchdogs), `brownout` (supply voltage too low), `deepsleep`, `ext`, `sdio` or `unknown`|
 |controlGapMaxMs|Numeric|Since 2.1.1-dev.15: the longest time between two steps of the control loop (arousal, motor and detection; normally 1000 / `update_frequency_hz` + 1 ms, about 30 ms), ms, since its first step after power-on or since the last `resetControlGap`. 0 until there have been two steps. A long one means the loop stalled (the card, the display, a plugin)|
 |controlGapMaxAt|Numeric|Since 2.1.1-dev.15: `millis` of the step that ended that longest gap; 0 if none yet|

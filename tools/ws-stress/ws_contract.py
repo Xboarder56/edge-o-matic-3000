@@ -1231,9 +1231,11 @@ def check_diag_state(check, st, label=""):
     """The getState diagnostics fields of one reply."""
     num = (int, float)
     free, low, big = st.get("freeHeap"), st.get("minFreeHeap"), st.get("largestFreeBlock")
-    check(f"{label}minFreeHeap <= freeHeap, largestFreeBlock <= freeHeap",
+    # freeHeap and largestFreeBlock are read at different moments, so only the minimum is
+    # compared: it never rises, so it is never above a free figure read before it.
+    check(f"{label}minFreeHeap <= freeHeap, largestFreeBlock under 320 KB",
           all(isinstance(v, num) for v in (free, low, big)) and 0 < low <= free and
-          0 < big <= free, {"freeHeap": free, "minFreeHeap": low, "largestFreeBlock": big})
+          0 < big < 327680, {"freeHeap": free, "minFreeHeap": low, "largestFreeBlock": big})
     rssi = st.get("wifiRssi", "missing")
     check(f"{label}wifiRssi is null or dBm", rssi is None or
           (isinstance(rssi, int) and -127 <= rssi < 0), rssi)
