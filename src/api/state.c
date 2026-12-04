@@ -232,8 +232,8 @@ static const websocket_command_t cmd_mark_s = {
     .func = &cmd_mark,
 };
 
-// The control task carries a request out at its next step, within a control step unless the card
-// is slow to open a new file. A stop then waits for the writer to save, up to 1 s of this.
+// The control task carries a request out at its next step, within a control step. A start then
+// waits for the writer to open the file, a stop for it to save, up to 1 s of this.
 #define RECORDING_REQUEST_TIMEOUT_MS 3000
 
 /**
@@ -242,15 +242,20 @@ static const websocket_command_t cmd_mark_s = {
  * Replies {"recording": bool} and the recording's "name": the one now open after a start, the one
  * closed by a stop. Starting while recording, or stopping while not, changes nothing. A stop that
  * closed a recording adds "dropped" and "writerStackFree" once its writer has saved, or else
- * "saving": true.
+ * "saving": true. A start whose writer has not opened the file yet (a slow card) has
+ * "starting": true and no name.
  */
 static command_err_t recording_request(bool start, cJSON* response) {
     data_logger_reply_t reply;
     data_logger_result_t result =
         data_logger_request(start, RECORDING_REQUEST_TIMEOUT_MS, &reply);
 
-    cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
+    // A failed open ends the recording at the control task's next step, maybe after this.
+    cJSON_AddBoolToObject(
+        response, "recording", data_logger_is_recording() && result != DATA_LOGGER_OPEN_FAILED
+    );
     if (reply.name[0] != '\0') cJSON_AddStringToObject(response, "name", reply.name);
+    if (reply.starting) cJSON_AddBoolToObject(response, "starting", true);
     if (reply.closed && reply.saving) {
         cJSON_AddBoolToObject(response, "saving", true);
     } else if (reply.closed) {

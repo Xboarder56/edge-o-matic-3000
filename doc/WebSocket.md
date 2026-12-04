@@ -536,6 +536,12 @@ within a few hundred milliseconds (opening the file, or the last save of a stop)
 `recording` (whether a recording is running now) and `name`: the recording now running after a
 start, the one just stopped after a stop (absent if there is none).
 
+A start opens the file in the background: the reply waits up to a second for that. If the card is
+slower, the reply has `"starting": true` and no `name`: the recording runs (`recording` is
+`true`), and `logList` shows its file once it is open. If the file cannot be opened, a start that
+waited replies `open_failed`; after `"starting": true` the recording ends on its own (`getState`
+`recording` goes `false`) and the device shows "Error opening logfile!".
+
 A stop ends the recording at once: `recording` is `false` from then on (in `getState` too), and
 the device saves and closes the file in the background, which a slow card can make take a while.
 The reply waits up to a second for that. If it is done, the reply has `dropped` (the recording's

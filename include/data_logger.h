@@ -24,8 +24,10 @@ void data_logger_init(void);
 void data_logger_tick(unsigned long millis_offset);
 
 /**
- * @brief Open a recording. Refused, with a message, while the last one is still being saved
- *        (data_logger_file_open()); never waits for the card.
+ * @brief Start a recording. Refused, with a message, while the last one is still being saved
+ *        (data_logger_file_open()); never waits for the card. The writer task opens the file in
+ *        the background: "Recording started" shows when it has, or "Error opening logfile!" and
+ *        the recording ends if it cannot.
  */
 void data_logger_start_recording(void);
 /**
@@ -67,8 +69,11 @@ typedef enum {
 } data_logger_result_t;
 
 typedef struct {
-    // A start: the recording now open. A stop: the one it stopped. "" if none.
+    // A start: the recording now open. A stop: the one it stopped. "" if none, or if `starting`.
     char name[48];
+    // A start: the recording runs, but its writer had not opened the file when the wait ended
+    // (a slow card). DATA_LOGGER_OK is returned; if the open fails later, the recording ends.
+    bool starting;
     // A stop: it stopped a recording; `dropped` is that recording's rows lost.
     bool closed;
     // Stopped, but the writer had not finished saving when the wait ended: the result is not
@@ -83,9 +88,9 @@ typedef struct {
  * @brief Start or stop the recording from a task other than the control task (the WebSocket).
  *
  * The control task carries the request out at its next step, quietly (no message on the screen);
- * this waits for it, and after a stop for the writer to save, all within `timeout_ms` (the writer
- * at most 1 s). A start while a recording is open, or a stop while none is, changes nothing and
- * returns DATA_LOGGER_OK. Never call it on the control task.
+ * this waits for it, and then for the writer to open the file (a start) or to save (a stop), all
+ * within `timeout_ms` (the writer at most 1 s). A start while a recording is open, or a stop while
+ * none is, changes nothing and returns DATA_LOGGER_OK. Never call it on the control task.
  */
 data_logger_result_t
 data_logger_request(bool start, uint32_t timeout_ms, data_logger_reply_t* reply);

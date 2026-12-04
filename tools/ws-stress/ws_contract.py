@@ -1030,6 +1030,18 @@ async def recording(url):
             check("no SD card: start refused, not recording", reply.get("recording") is False, reply)
             return check.ok
         name = reply.get("name")
+        if reply.get("starting") is True:
+            # The card had not opened the file within the reply's wait (up to 1 s): no name yet.
+            check("start while opening has no name", reply.get("recording") is True and
+                  "code" not in reply and name is None, reply)
+            print("  the card was slow: waiting for the file to open")
+            for _ in range(20):
+                await asyncio.sleep(0.5)
+                logs = (await ask(ws, "logList")).get("logs", [])
+                open_now = [log["name"] for log in logs if log.get("recording")]
+                if open_now:
+                    name = open_now[0]
+                    break
         if not check("start", reply.get("recording") is True and "code" not in reply and
                      reply.get("nonce") == 32 and isinstance(name, str) and
                      name.endswith(".csv"), reply):

@@ -39,6 +39,7 @@ enum {
     WRITER_RING_ROWS = 128,
     // The writer wakes this often and writes what has come in.
     WRITER_WAKE_MS = 200,
+    // The open (stat, fopen: FATFS keeps long names on the heap, CONFIG_FATFS_LFN_HEAP), then
     // fprintf (integers only) and the FAT/SD-over-SPI write path. 4096 left 1472 bytes unused on
     // a card that worked; a card error adds an ESP_LOGE (a second full vfprintf: NEWLIB_NANO_FORMAT
     // is off) inside sdspi, nested under the writer's own fprintf, so this has 2 KB more. Taken
@@ -46,7 +47,8 @@ enum {
     // the device (writerStackFree).
     WRITER_STACK_BYTES = 6144,
     // data_logger_request: how long a stop waits on the WebSocket task for the writer to finish
-    // saving, at most, before it replies "saving". The control task never waits for the writer.
+    // saving, at most, before it replies "saving", and a start for it to open the file before it
+    // replies "starting". The control task never waits for the writer.
     WRITER_REPLY_WAIT_MS = 1000,
 };
 
@@ -70,17 +72,28 @@ static struct {
 } logger_state;
 
 /**
- * The writer task of the open recording: it owns the file from the start until it closes it, and
- * is the only one that writes to it. The control task only pushes rows into the ring. The writer
- * holds sd_display_bus while it uses the card, so a slow card never holds up the main loop.
+ * The writer task of the open recording: it chooses the file's name, opens it and writes the
+ * header, then is the only one that writes to it, until it closes it. The control task only pushes
+ * rows into the ring, from the start on: rows wait there while the file is being opened. The
+ * writer holds sd_display_bus while it uses the card, so a slow, failing or missing card never
+ * holds up the main loop.
  *
- * `task` is non-NULL from the start until the writer has closed the file and freed the ring
- * (under marker_lock). The control task sets `file` and `ring` before the writer starts.
+ * `task` is non-NULL from the start until the writer has closed the file (or found it could not
+ * open it) and freed the ring (under marker_lock). The control task sets `ring` and `when` before
+ * the writer starts. The writer frees the ring only after `stop`: until then the control task may
+ * push into it, also after a failed open.
  */
 static struct {
     TaskHandle_t task;
-    FILE* file;
     sample_ring_t ring;
+    // What names the file: the start's local time if the clock was set, else the start's number
+    // and the seconds since it. Taken when the recording starts, not when the writer gets to it.
+    struct {
+        bool local_valid;
+        struct tm local;
+        uint32_t boot;
+        uint32_t uptime_s;
+    } when;
     // Set by the control task after its last push, then the writer is woken.
     bool stop;
     // Under marker_lock, set by the writer: a write to the card failed.
@@ -88,6 +101,14 @@ static struct {
     // Under marker_lock: number of this writer's recording (writer_seq when it started).
     uint32_t seq;
 } writer;
+
+// Under marker_lock, set by each writer once it has tried to open its file: the result, for the
+// control task (opening_tick) and for whoever waits on a start (data_logger_request).
+static struct {
+    uint32_t seq; // number of the recording; 0 before the first
+    bool ok;      // the file is open and has its header
+    char name[48];
+} last_open;
 
 // Under marker_lock: number of the last writer started, 0 before the first.
 static uint32_t writer_seq;
@@ -97,6 +118,7 @@ static uint32_t writer_seq;
 static struct {
     uint32_t seq;        // number of the recording; 0 before the first closed
     bool saved;          // every row reached the card and the file closed
+    bool opened;         // the file was opened; if not, nothing was written
     uint32_t stack_free; // least free stack the writer had, in bytes
 } last_closed;
 
@@ -115,12 +137,22 @@ static struct {
     bool failure_shown;
 } closing;
 
+// The control task's side of a start: the writer opens the file on its own, and opening_tick
+// reports the result when it has.
+static struct {
+    bool pending;
+    uint32_t seq;
+    // No "Recording started" message.
+    bool quiet;
+} opening;
+
 // Under marker_lock: start and stop requests from other tasks (data_logger_request).
 static record_request_t record_request = RECORD_REQUEST_INIT;
 // Under marker_lock, set with each report: what the request did, for data_logger_request.
 static struct {
     char name[48];       // the recording it opened or stopped; "" if none
     uint32_t closed_seq; // the recording it stopped, 0 if none
+    uint32_t opened_seq; // the recording it started, 0 if none
     uint32_t dropped;    // that recording's dropped rows
 } request_out;
 
@@ -173,30 +205,102 @@ static void on_event(
     if (marker) add_markers(marker);
 }
 
-static void writer_task(void* arg) {
-    bool ok = true;
-    int64_t last_sync_us = esp_timer_get_time();
+/**
+ * On the writer, holding the bus: choose the name, open the file and write the header. NULL, with
+ * the reason logged, if any of it fails.
+ *
+ * Named by the local time once the clock is set (SNTP or WebSocket setTime), before that by the
+ * start's number and the seconds since it, never 1970. A name already on the card gets "-1" to
+ * "-9": "w+" below would empty that file (the same second twice, the hour that repeats when summer
+ * time ends, a clock set back).
+ */
+static FILE* writer_open(void) {
+    const struct tm* local = writer.when.local_valid ? &writer.when.local : NULL;
+    char* logfile_name = NULL;
+    char name_buf[TRANSFER_LOG_NAME_MAX + 1];
+    struct stat st;
 
+    for (unsigned attempt = 0; attempt <= 9; attempt++) {
+        free(logfile_name);
+        logfile_name = NULL;
+        if (!wall_clock_recording_name(
+                name_buf, sizeof(name_buf), local, writer.when.boot, writer.when.uptime_s, attempt
+            )) {
+            break;
+        }
+        asiprintf(&logfile_name, "%s/%s", eom_hal_get_sd_mount_point(), name_buf);
+        if (logfile_name == NULL || stat(logfile_name, &st) != 0) break;
+    }
+    if (logfile_name != NULL && stat(logfile_name, &st) == 0) {
+        ESP_LOGE(TAG, "Every name for this recording is taken: %s", logfile_name);
+        free(logfile_name);
+        logfile_name = NULL;
+    }
+    if (!logfile_name) {
+        ESP_LOGE(TAG, "Logfile filename buffer issues.");
+        return NULL;
+    }
+
+    ESP_LOGI(TAG, "Opening logfile: %s", logfile_name);
+    // Named before it is opened, so that nobody else reads a file this is about to write.
+    const char* name = strrchr(logfile_name, '/');
+    portENTER_CRITICAL(&marker_lock);
+    strlcpy(recording_name, name ? name + 1 : logfile_name, sizeof(recording_name));
+    portEXIT_CRITICAL(&marker_lock);
+
+    FILE* file = fopen(logfile_name, "w+");
+    if (file != NULL && fputs(RECORDING_CSV_HEADER, file) < 0) {
+        fclose(file);
+        remove(logfile_name);
+        file = NULL;
+    }
+    if (!file) {
+        ESP_LOGE(TAG, "Couldn't open logfile to save! (%s)", logfile_name);
+        portENTER_CRITICAL(&marker_lock);
+        recording_name[0] = '\0';
+        portEXIT_CRITICAL(&marker_lock);
+    }
+    free(logfile_name);
+    return file;
+}
+
+static void writer_task(void* arg) {
+    sd_display_bus_lock_for_card();
+    FILE* file = writer_open();
+    sd_display_bus_unlock_card();
+    bool ok = file != NULL;
+
+    portENTER_CRITICAL(&marker_lock);
+    last_open.seq = writer.seq;
+    last_open.ok = ok;
+    strlcpy(last_open.name, ok ? recording_name : "", sizeof(last_open.name));
+    portEXIT_CRITICAL(&marker_lock);
+
+    int64_t last_sync_us = esp_timer_get_time();
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WRITER_WAKE_MS));
         // Before the rows are taken: every row the control task pushed before it set stop is
         // then in the ring.
         bool stopping = __atomic_load_n(&writer.stop, __ATOMIC_ACQUIRE);
 
-        sd_display_bus_lock_for_card();
-        sample_ring_write_csv(&writer.ring, writer.file, &ok);
-        int64_t now_us = esp_timer_get_time();
-        if (stopping || now_us - last_sync_us >= SAVE_INTERVAL_MS * 1000LL) {
-            last_sync_us = now_us;
-            if (ok) ok = fflush(writer.file) == 0 && fsync(fileno(writer.file)) == 0;
-        }
-        if (stopping && fclose(writer.file) != 0) ok = false;
-        sd_display_bus_unlock_card();
+        // Not opened: nothing to write, but the ring stays until the control task has let go of
+        // it (opening_tick closes the recording, then sets stop).
+        if (file != NULL) {
+            sd_display_bus_lock_for_card();
+            sample_ring_write_csv(&writer.ring, file, &ok);
+            int64_t now_us = esp_timer_get_time();
+            if (stopping || now_us - last_sync_us >= SAVE_INTERVAL_MS * 1000LL) {
+                last_sync_us = now_us;
+                if (ok) ok = fflush(file) == 0 && fsync(fileno(file)) == 0;
+            }
+            if (stopping && fclose(file) != 0) ok = false;
+            sd_display_bus_unlock_card();
 
-        if (!ok) {
-            portENTER_CRITICAL(&marker_lock);
-            writer.failed = true;
-            portEXIT_CRITICAL(&marker_lock);
+            if (!ok) {
+                portENTER_CRITICAL(&marker_lock);
+                writer.failed = true;
+                portEXIT_CRITICAL(&marker_lock);
+            }
         }
         if (stopping) break;
     }
@@ -206,6 +310,7 @@ static void writer_task(void* arg) {
     portENTER_CRITICAL(&marker_lock);
     last_closed.seq = writer.seq;
     last_closed.saved = ok;
+    last_closed.opened = file != NULL;
     last_closed.stack_free = stack_free;
     // After the close: until then the file is not to be read by anyone else.
     recording_name[0] = '\0';
@@ -222,28 +327,32 @@ static bool writer_running(void) {
 }
 
 /**
- * Whether the writer of recording `seq` has ended; if so, `saved` and `stack_free` are its own.
- * Writers run one at a time, so a later number closed means this one ended too (its figures are
- * then gone: `saved` reads true and `stack_free` 0).
+ * Whether the writer of recording `seq` has ended; if so, `saved`, `opened` and `stack_free` are
+ * its own. Writers run one at a time, so a later number closed means this one ended too (its
+ * figures are then gone: `saved` and `opened` read true and `stack_free` 0).
  */
-static bool writer_closed(uint32_t seq, bool* saved, uint32_t* stack_free) {
+static bool
+writer_closed_opened(uint32_t seq, bool* saved, bool* opened, uint32_t* stack_free) {
     portENTER_CRITICAL(&marker_lock);
     bool ended = (int32_t)(last_closed.seq - seq) >= 0;
     bool own = last_closed.seq == seq;
     *saved = !own || last_closed.saved;
+    *opened = !own || last_closed.opened;
     *stack_free = own ? last_closed.stack_free : 0;
     portEXIT_CRITICAL(&marker_lock);
     return ended;
 }
 
-// Hand the open file to a new writer task. False if it cannot start; the file is then closed.
-static bool writer_start(FILE* file) {
+static bool writer_closed(uint32_t seq, bool* saved, uint32_t* stack_free) {
+    bool opened;
+    return writer_closed_opened(seq, saved, &opened, stack_free);
+}
+
+// Start a writer task for a new recording (writer.when set). It opens the file itself. False if it
+// cannot start.
+static bool writer_start(void) {
     recording_sample_t* rows = malloc(WRITER_RING_ROWS * sizeof(*rows));
-    if (!rows) {
-        fclose(file);
-        return false;
-    }
-    writer.file = file;
+    if (!rows) return false;
     sample_ring_init(&writer.ring, rows, WRITER_RING_ROWS);
     writer.stop = false;
     portENTER_CRITICAL(&marker_lock);
@@ -261,7 +370,6 @@ static bool writer_start(FILE* file) {
             tskNO_AFFINITY
         ) != pdPASS) {
         free(rows);
-        fclose(file);
         return false;
     }
     // The handle is stored before the task can run, but writer.task is read under the lock.
@@ -305,6 +413,10 @@ static uint32_t close_recording(bool quiet, bool failure_shown) {
     uint32_t seq = writer_stop();
     auto_record_closed(&auto_record);
     ui_set_icon(UI_ICON_RECORD, -1);
+    // Stopped before the file was open: the stop's message replaces "Preparing recording...",
+    // which would otherwise stay up.
+    if (opening.pending && !opening.quiet) quiet = false;
+    opening.pending = false;
     closing.pending = seq != 0;
     closing.seq = seq;
     closing.quiet = quiet;
@@ -315,22 +427,52 @@ static uint32_t close_recording(bool quiet, bool failure_shown) {
 // On the control task, every step: once the writer of a stopped recording has ended, log and show
 // how it went.
 static void closing_tick(void) {
-    bool saved;
+    bool saved, opened;
     uint32_t stack_free;
-    if (!closing.pending || !writer_closed(closing.seq, &saved, &stack_free)) return;
+    if (!closing.pending || !writer_closed_opened(closing.seq, &saved, &opened, &stack_free)) {
+        return;
+    }
     closing.pending = false;
 
     portENTER_CRITICAL(&marker_lock);
     uint32_t dropped = last_dropped;
     portEXIT_CRITICAL(&marker_lock);
-    if (dropped) ESP_LOGW(TAG, "%u rows dropped: the card fell behind", (unsigned)dropped);
+    if (dropped && opened) {
+        ESP_LOGW(TAG, "%u rows dropped: the card fell behind", (unsigned)dropped);
+    }
     ESP_LOGI(TAG, "Writer stack: %u bytes never used", (unsigned)stack_free);
 
     if (saved) {
         if (!closing.quiet) ui_toast("%s", _("Recording stopped."));
+    } else if (!opened) {
+        // Stopped before the writer found it could not open the file (the writer logged why).
+        ESP_LOGE(TAG, "The recording file could not be opened");
+        if (!closing.failure_shown) ui_toast("%s", _("Error opening logfile!"));
     } else {
         ESP_LOGE(TAG, "Failed to save complete recording");
         if (!closing.failure_shown) ui_toast("%s", _("Recording save error!"));
+    }
+}
+
+// On the control task, every step: once the writer of the running recording has tried to open its
+// file, show that it started, or close it and show that it could not.
+static void opening_tick(void) {
+    if (!opening.pending) return;
+    char name[sizeof(last_open.name)];
+    portENTER_CRITICAL(&marker_lock);
+    bool known = last_open.seq == opening.seq;
+    bool ok = last_open.ok;
+    strlcpy(name, last_open.name, sizeof(name));
+    portEXIT_CRITICAL(&marker_lock);
+    if (!known) return;
+    opening.pending = false;
+
+    if (ok) {
+        if (!opening.quiet) ui_toast(_("Recording started:\n%s"), name);
+    } else {
+        // Shown also after a quiet start, as when the file was opened here. The writer logged why.
+        ui_toast("%s", _("Error opening logfile!"));
+        close_recording(true, true);
     }
 }
 
@@ -382,83 +524,38 @@ static void start_recording(bool quiet) {
         return;
     }
 
-    if (!quiet) ui_toast_blocking("%s", _("Preapring recording..."));
+    // Not blocking (not dismissable) any more: the file is opened in the background, and a card
+    // that hangs must not leave a message up that only a stop button gets past.
+    if (!quiet) ui_toast("%s", _("Preapring recording..."));
 
-    // Named by the local time once the clock is set (SNTP or WebSocket setTime), before that by
-    // the start's number and the seconds since it, never 1970. A name already on the card gets
-    // "-1" to "-9": "w+" below would empty that file (the same second twice, the hour that
-    // repeats when summer time ends, a clock set back).
+    // The name comes from now; the writer chooses it, opens the file and writes the header, all
+    // on the card, which may be slow or fail. Rows wait in its ring meanwhile.
     time_t now = time(NULL);
-    struct tm timeinfo;
-    const struct tm* local =
-        wall_clock_epoch_valid((int64_t)now) && localtime_r(&now, &timeinfo) ? &timeinfo : NULL;
-    uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
-    char* logfile_name = NULL;
-    char name_buf[TRANSFER_LOG_NAME_MAX + 1];
-    struct stat st;
+    writer.when.local_valid =
+        wall_clock_epoch_valid((int64_t)now) && localtime_r(&now, &writer.when.local) != NULL;
+    writer.when.boot = boot_number;
+    writer.when.uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
 
-    for (unsigned attempt = 0; attempt <= 9; attempt++) {
-        free(logfile_name);
-        logfile_name = NULL;
-        if (!wall_clock_recording_name(
-                name_buf, sizeof(name_buf), local, boot_number, uptime_s, attempt
-            )) {
-            break;
-        }
-        asiprintf(&logfile_name, "%s/%s", eom_hal_get_sd_mount_point(), name_buf);
-        if (logfile_name == NULL || stat(logfile_name, &st) != 0) break;
-    }
-    if (logfile_name != NULL && stat(logfile_name, &st) == 0) {
-        ESP_LOGE(TAG, "Every name for this recording is taken: %s", logfile_name);
-        free(logfile_name);
-        logfile_name = NULL;
-    }
-
-    if (!logfile_name) {
-        ESP_LOGE(TAG, "Logfile filename buffer issues.");
+    if (!writer_start()) {
+        ESP_LOGE(TAG, "Couldn't start the recording's writer (low memory)");
         ui_toast("%s", _("Error opening logfile!"));
         return;
     }
 
-    ESP_LOGI(TAG, "Opening logfile: %s", logfile_name);
-    // Named before it is opened, so that nobody else reads a file this is about to write.
-    const char* name = strrchr(logfile_name, '/');
+    logger_state.recording_start_ms = (esp_timer_get_time() / 1000UL);
+    logger_state.active = true;
+    opening.pending = true;
+    opening.seq = writer.seq;
+    opening.quiet = quiet;
+
+    // Drop markers from before this recording; the first row names the current mode.
+    uint16_t first_marker = mode_marker(orgasm_control_get_output_mode());
     portENTER_CRITICAL(&marker_lock);
-    strlcpy(recording_name, name ? name + 1 : logfile_name, sizeof(recording_name));
+    pending_markers = first_marker;
+    marks_open = true;
     portEXIT_CRITICAL(&marker_lock);
-    FILE* file = fopen(logfile_name, "w+");
-    bool header_ok = file != NULL && fputs(RECORDING_CSV_HEADER, file) >= 0;
 
-    if (file != NULL && (!header_ok || !writer_start(file))) {
-        // writer_start() closes the file when it cannot start.
-        if (!header_ok) fclose(file);
-        remove(logfile_name);
-        file = NULL;
-    }
-
-    if (!file) {
-        ESP_LOGE(TAG, "Couldn't open logfile to save! (%s)", logfile_name);
-        ui_toast("%s", _("Error opening logfile!"));
-        portENTER_CRITICAL(&marker_lock);
-        recording_name[0] = '\0';
-        portEXIT_CRITICAL(&marker_lock);
-    } else {
-        logger_state.recording_start_ms = (esp_timer_get_time() / 1000UL);
-        logger_state.active = true;
-
-        // Drop markers from before this recording; the first row names the current mode.
-        uint16_t first_marker = mode_marker(orgasm_control_get_output_mode());
-        portENTER_CRITICAL(&marker_lock);
-        pending_markers = first_marker;
-        marks_open = true;
-        portEXIT_CRITICAL(&marker_lock);
-
-        ui_set_icon(UI_ICON_RECORD, RECORD_ICON_RECORDING);
-        char* fntok = basename(logfile_name);
-        if (!quiet) ui_toast(_("Recording started:\n%s"), fntok);
-    }
-
-    free(logfile_name);
+    ui_set_icon(UI_ICON_RECORD, RECORD_ICON_RECORDING);
 }
 
 void data_logger_start_recording(void) {
@@ -565,7 +662,7 @@ static void request_tick(void) {
     if (action == RECORD_REQUEST_NONE) return;
 
     record_result_t result = RECORD_RESULT_OK;
-    uint32_t closed_seq = 0;
+    uint32_t closed_seq = 0, opened_seq = 0;
     char name[sizeof(request_out.name)];
     // A stop names the recording it closes; the name goes when the writer has closed it.
     data_logger_get_recording_name(name, sizeof(name));
@@ -579,7 +676,11 @@ static void request_tick(void) {
             result = RECORD_RESULT_SAVING;
         } else {
             start_recording(true);
-            if (!logger_state.active) result = RECORD_RESULT_OPEN_FAILED;
+            if (!logger_state.active) {
+                result = RECORD_RESULT_OPEN_FAILED;
+            } else if (opening.pending) {
+                opened_seq = opening.seq;
+            }
         }
         data_logger_get_recording_name(name, sizeof(name));
         if (!logger_state.active) name[0] = '\0';
@@ -594,6 +695,7 @@ static void request_tick(void) {
     record_request_report(&record_request, result);
     strlcpy(request_out.name, name, sizeof(request_out.name));
     request_out.closed_seq = closed_seq;
+    request_out.opened_seq = opened_seq;
     request_out.dropped = last_dropped;
     portEXIT_CRITICAL(&marker_lock);
 }
@@ -624,13 +726,14 @@ data_logger_request(bool start, uint32_t timeout_ms, data_logger_reply_t* reply)
     TickType_t begin = xTaskGetTickCount();
     TickType_t limit = pdMS_TO_TICKS(timeout_ms);
     record_result_t result;
-    uint32_t closed_seq = 0;
+    uint32_t closed_seq = 0, opened_seq = 0;
     for (;;) {
         portENTER_CRITICAL(&marker_lock);
         bool done = record_request_done(&record_request, id, &result);
         if (done) {
             strlcpy(reply->name, request_out.name, sizeof(reply->name));
             closed_seq = request_out.closed_seq;
+            opened_seq = request_out.opened_seq;
             reply->dropped = request_out.dropped;
         }
         portEXIT_CRITICAL(&marker_lock);
@@ -647,15 +750,38 @@ data_logger_request(bool start, uint32_t timeout_ms, data_logger_reply_t* reply)
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    // The time left for waiting on the writer: what is left of the timeout, at most
+    // WRITER_REPLY_WAIT_MS.
+    TickType_t waited = xTaskGetTickCount() - begin;
+    TickType_t wait = waited < limit ? limit - waited : 0;
+    if (wait > pdMS_TO_TICKS(WRITER_REPLY_WAIT_MS)) wait = pdMS_TO_TICKS(WRITER_REPLY_WAIT_MS);
+    TickType_t wait_begin = xTaskGetTickCount();
+
+    if (start && opened_seq != 0) {
+        // A start: the writer opens the file. Wait a little for it, as for a stop's save. The
+        // name the control task saw may be one the writer chose but has not opened yet: only the
+        // writer's result names the recording.
+        reply->name[0] = '\0';
+        for (;;) {
+            portENTER_CRITICAL(&marker_lock);
+            bool known = (int32_t)(last_open.seq - opened_seq) >= 0;
+            bool own = last_open.seq == opened_seq;
+            bool ok = !own || last_open.ok;
+            if (own && ok) strlcpy(reply->name, last_open.name, sizeof(reply->name));
+            portEXIT_CRITICAL(&marker_lock);
+            if (known) return ok ? DATA_LOGGER_OK : DATA_LOGGER_OPEN_FAILED;
+            if (xTaskGetTickCount() - wait_begin >= wait) {
+                reply->starting = true;
+                return DATA_LOGGER_OK;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
     if (start || closed_seq == 0) return to_result(result);
 
     // A stop: the writer saves and closes the file after the control task has let go of it. Wait
     // a little for it here, on the requester's task, within what is left of the timeout.
     reply->closed = true;
-    TickType_t waited = xTaskGetTickCount() - begin;
-    TickType_t wait = waited < limit ? limit - waited : 0;
-    if (wait > pdMS_TO_TICKS(WRITER_REPLY_WAIT_MS)) wait = pdMS_TO_TICKS(WRITER_REPLY_WAIT_MS);
-    TickType_t wait_begin = xTaskGetTickCount();
     bool saved;
     while (!writer_closed(closed_seq, &saved, &reply->writer_stack_free)) {
         if (xTaskGetTickCount() - wait_begin >= wait) {
@@ -669,6 +795,7 @@ data_logger_request(bool start, uint32_t timeout_ms, data_logger_reply_t* reply)
 
 void data_logger_tick(unsigned long tick_ms) {
     closing_tick();
+    opening_tick();
     request_tick();
     auto_record_tick(tick_ms);
     if (!logger_state.active && !Config.classic_serial) return;
