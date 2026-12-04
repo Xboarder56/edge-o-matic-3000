@@ -62,6 +62,14 @@ int recording_csv_write_readings(FILE* file, const recording_sample_t* sample);
 /** A full recording row with its line terminator. Returns 0, or -1 on a write error. */
 int recording_csv_write_row(FILE* file, const recording_sample_t* sample);
 
+/**
+ * The millis column of a row whose control step ran at tick_ms, in a recording that started at
+ * *start_ms. A step can be older than the start: a recording started on request is opened at the
+ * top of a step whose time was taken before. The start then moves back to that step, so the first
+ * row reads 0 instead of wrapping below zero, and later rows count from it. Wrap-safe.
+ */
+unsigned long recording_csv_elapsed_ms(unsigned long* start_ms, unsigned long tick_ms);
+
 #ifdef __cplusplus
 }
 #endif

@@ -554,7 +554,7 @@ void data_logger_tick(unsigned long tick_ms) {
         return;
     }
 
-    sample.elapsed_ms = tick_ms - logger_state.recording_start_ms;
+    sample.elapsed_ms = recording_csv_elapsed_ms(&logger_state.recording_start_ms, tick_ms);
     sample.pressure = orgasm_control_get_last_pressure();
     sample.markers = take_markers();
     // A full ring drops this row; its events and marks go into the next one.

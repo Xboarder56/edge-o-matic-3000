@@ -113,6 +113,9 @@ void test_event_names(void);
 void test_user_mark_bits(void);
 void test_user_mark_names(void);
 void test_marks_follow_events_in_one_row(void);
+void test_elapsed_of_a_step_older_than_the_start_is_zero(void);
+void test_elapsed_counts_from_the_start(void);
+void test_elapsed_across_the_millis_wrap(void);
 
 // test_auto_record.c
 void test_ar_session_start_starts_a_recording(void);
@@ -347,6 +350,9 @@ int main(void) {
     RUN_TEST(test_user_mark_bits);
     RUN_TEST(test_user_mark_names);
     RUN_TEST(test_marks_follow_events_in_one_row);
+    RUN_TEST(test_elapsed_of_a_step_older_than_the_start_is_zero);
+    RUN_TEST(test_elapsed_counts_from_the_start);
+    RUN_TEST(test_elapsed_across_the_millis_wrap);
     RUN_TEST(test_ar_session_start_starts_a_recording);
     RUN_TEST(test_ar_boot_in_automatic_is_not_a_session_start);
     RUN_TEST(test_ar_setting_off_starts_nothing);

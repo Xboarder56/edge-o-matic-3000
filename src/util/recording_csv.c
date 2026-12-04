@@ -45,3 +45,9 @@ int recording_csv_write_row(FILE* file, const recording_sample_t* sample) {
         return -1;
     return fputc('\n', file) == EOF ? -1 : 0;
 }
+
+unsigned long recording_csv_elapsed_ms(unsigned long* start_ms, unsigned long tick_ms) {
+    // In 32 bits, as on the device, so the wrap is the same in the native tests.
+    if ((int32_t)((uint32_t)tick_ms - (uint32_t)*start_ms) < 0) *start_ms = tick_ms;
+    return (uint32_t)((uint32_t)tick_ms - (uint32_t)*start_ms);
+}

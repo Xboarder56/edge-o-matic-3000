@@ -124,3 +124,27 @@ void test_marks_follow_events_in_one_row(void) {
         row(REC_MARK_MODE_AUTO | recording_csv_user_mark(9) | recording_csv_user_mark(2))
     );
 }
+
+// A recording started on request opens at the top of a control step whose time was taken
+// before: the first row was 4294967264 (-32) on the device (2026-12-04).
+void test_elapsed_of_a_step_older_than_the_start_is_zero(void) {
+    unsigned long start = 10032;
+    TEST_ASSERT_EQUAL_UINT32(0, recording_csv_elapsed_ms(&start, 10000));
+    TEST_ASSERT_EQUAL_UINT32(10000, start);
+    TEST_ASSERT_EQUAL_UINT32(30, recording_csv_elapsed_ms(&start, 10030));
+    TEST_ASSERT_EQUAL_UINT32(60, recording_csv_elapsed_ms(&start, 10060));
+}
+
+void test_elapsed_counts_from_the_start(void) {
+    unsigned long start = 5000;
+    TEST_ASSERT_EQUAL_UINT32(19, recording_csv_elapsed_ms(&start, 5019));
+    TEST_ASSERT_EQUAL_UINT32(5000, start);
+}
+
+void test_elapsed_across_the_millis_wrap(void) {
+    unsigned long start = 0xFFFFFFF0UL;
+    TEST_ASSERT_EQUAL_UINT32(0x20, recording_csv_elapsed_ms(&start, 0x10));
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFF0UL, start);
+    TEST_ASSERT_EQUAL_UINT32(0, recording_csv_elapsed_ms(&start, 0xFFFFFFE0UL));
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFE0UL, start);
+}
