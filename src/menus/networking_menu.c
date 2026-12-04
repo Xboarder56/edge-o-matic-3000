@@ -3,6 +3,7 @@
 #include "config.h"
 #include "menus/common.h"
 #include "menus/index.h"
+#include "orgasm_control.h"
 #include "ui/input.h"
 #include "ui/menu.h"
 #include "ui/toast.h"
@@ -31,15 +32,30 @@ static void on_bluetooth_state_save(int value, int final, UI_INPUT_ARG_TYPE arg)
     if (!final) return;
 
     if (!value) {
-        // Disconnect accessories first, while the stack still runs, so each plugin's disconnect
-        // handler can still reach its accessory (some drivers run patterns on their own). If one
-        // does not go in time, deinit releases it anyway.
-        if (bluetooth_manager_has_connections()) {
-            ui_toast_blocking("%s", _("Disconnecting accessories..."));
-            bluetooth_manager_disconnect_all(BLUETOOTH_DISCONNECT_TIMEOUT_MS);
-            ui_toast_clear();
+        // Disconnect accessories first. Losing the link is what stops an accessory that runs
+        // patterns on its own: a plugin's disconnect handler runs only after the link is gone, so
+        // it cannot write to the accessory any more. Bluetooth can only stop once no connection
+        // is left (a plugin could still be calling NimBLE for one).
+        if (bluetooth_manager_has_connections() &&
+            orgasm_control_get_output_mode() != OC_MANUAL_CONTROL) {
+            // The wait blocks this task, so the control loop stops running: in automatic (or
+            // plugin) control nothing would react to arousal meanwhile and a denial could be
+            // missed. Stop the motor and switch to manual first.
+            orgasm_control_set_motor_speed(0);
+            orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
         }
-        bluetooth_manager_deinit();
+        bool stopped = menu_disconnect_accessories(); // shows why if not
+        if (stopped && !bluetooth_manager_deinit()) {
+            stopped = false;
+            ui_toast("%s", _("Couldn't turn Bluetooth off. Try again."));
+        }
+        if (!stopped) {
+            // Bluetooth stays on. The toggle has already stored "off": put it back, and don't
+            // save it.
+            Config.bt_on = true;
+            ui_reenter_menu();
+            return;
+        }
     } else if (!bluetooth_manager_start()) {
         ui_toast("%s", _("Bluetooth off:\nlow memory."));
     }

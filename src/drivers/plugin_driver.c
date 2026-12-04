@@ -557,15 +557,26 @@ void plugin_driver_disconnect_peer(peer_t* peer) {
 }
 
 static void disconnect_all_cb(mta_driver_instance_t* instance, void* arg) {
-    (void)arg;
+    uint32_t* longest_ms = (uint32_t*)arg;
     ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
     // Pinned by the walk, so ctx and its peer are not freed meanwhile (see disconnect_cb). A peer
     // whose connection already ended has conn_handle NONE: nothing to do.
-    if (ctx != NULL && ctx->peer != NULL) bluetooth_manager_disconnect(ctx->peer);
+    if (ctx == NULL || ctx->peer == NULL) return;
+
+    uint16_t conn_handle = ctx->peer->conn_handle;
+    struct ble_gap_conn_desc desc;
+    // Current value (a connection parameter update may have changed it since connecting).
+    if (conn_handle != BLE_HS_CONN_HANDLE_NONE && ble_gap_conn_find(conn_handle, &desc) == 0) {
+        uint32_t ms = (uint32_t)desc.supervision_timeout * 10; // 10 ms units
+        if (ms > *longest_ms) *longest_ms = ms;
+    }
+    bluetooth_manager_disconnect(ctx->peer);
 }
 
-void plugin_driver_disconnect_all(void) {
-    mta_driver_instance_foreach(disconnect_all_cb, NULL);
+uint32_t plugin_driver_disconnect_all(void) {
+    uint32_t longest_ms = 0;
+    mta_driver_instance_foreach(disconnect_all_cb, &longest_ms);
+    return longest_ms;
 }
 
 static void ctx_start_op(ble_conn_ctx_t* ctx);

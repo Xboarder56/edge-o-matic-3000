@@ -53,7 +53,10 @@ typedef void (*bluetooth_manager_scan_callback_t)(peer_t* peer, void* arg);
 
 // init/deinit do nothing when Bluetooth is already running / already stopped.
 void bluetooth_manager_init(void);
-void bluetooth_manager_deinit(void);
+// Stops Bluetooth. Refuses (returns false, Bluetooth stays on) while a connection is up: a plugin
+// could still be calling NimBLE for it. Disconnect first with bluetooth_manager_disconnect_all().
+// Returns whether Bluetooth is now stopped.
+bool bluetooth_manager_deinit(void);
 bool bluetooth_manager_is_running(void);
 // Start Bluetooth only if enough memory is free; returns whether it is running.
 bool bluetooth_manager_start(void);
@@ -64,14 +67,18 @@ bool bluetooth_manager_start(void);
 #define BLUETOOTH_CONNECT_NO_RESULT (-1)
 bool bluetooth_manager_has_connections(void);
 
-// How long bluetooth_manager_disconnect_all() waits before giving up, for the menus.
-#define BLUETOOTH_DISCONNECT_TIMEOUT_MS 3000
+// Bounds of the wait in bluetooth_manager_disconnect_all() (see there).
+#define BLUETOOTH_DISCONNECT_MIN_WAIT_MS 3000
+#define BLUETOOTH_DISCONNECT_MARGIN_MS 1000
+#define BLUETOOTH_DISCONNECT_MAX_WAIT_MS 10000
 
-// Asks every accessory to disconnect, then waits (polling, up to timeout_ms) until each
-// connection has been released: the plugin's disconnect handler has run and the peer is freed.
-// The release happens on the plugin task, so call this from another task, and before update mode
-// pauses the plugin task. Returns whether no connection is left.
-bool bluetooth_manager_disconnect_all(uint32_t timeout_ms);
+// Asks every accessory to disconnect, then waits (polling) until each connection has been
+// released: the plugin's disconnect handler has run and the peer is freed. The wait lasts as long
+// as the slowest link may take to end (its supervision timeout plus a margin, at least 3 s, at
+// most 10 s), so it times out only if the stack misbehaves. The release happens on the plugin
+// task, so call this from another task, and before update mode pauses the plugin task. Returns
+// whether no connection is left.
+bool bluetooth_manager_disconnect_all(void);
 
 void bluetooth_manager_start_advertising(void);
 void bluetooth_manager_stop_advertising(void);

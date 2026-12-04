@@ -1,6 +1,7 @@
 #include "accessory_driver.h"
 #include "bluetooth_manager.h"
 #include "data_logger.h"
+#include "menus/common.h"
 #include "orgasm_control.h"
 #include "system/event_manager.h"
 #include "update_mode.h"
@@ -78,25 +79,23 @@ static void on_local_update_found(const um_update_info_t* info, void* arg) {
 }
 
 static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
+    // Stop the motor and edging first: disconnecting accessories below blocks this task, so the
+    // control loop does not run meanwhile.
+    orgasm_control_set_motor_speed(0);
+    orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
+
     // Some BLE drivers run independent patterns. There is no shared stop/ack command, so
-    // disconnect them: each plugin's disconnect handler runs on the plugin task, so this must
-    // finish before update mode pauses it. Pairing starts from the main UI, so no new connection
-    // can start inside this menu.
-    if (bluetooth_manager_has_connections()) {
-        ui_toast_blocking("%s", _("Disconnecting accessories..."));
-        bluetooth_manager_disconnect_all(BLUETOOTH_DISCONNECT_TIMEOUT_MS);
-        ui_toast_clear();
-    }
-    // One that did not go in time: refuse, as before.
-    if (bluetooth_manager_has_connections()) {
-        ui_toast("%s", _("Stop and disconnect Bluetooth accessories first."));
-        return;
-    }
+    // disconnect them; losing the link is what stops them. Each plugin's disconnect handler runs
+    // on the plugin task, so this must finish before update mode pauses it. Pairing starts from
+    // the main UI, so no new connection can start inside this menu. One that won't disconnect:
+    // refuse (the helper says so), since Bluetooth must stop for the update.
+    if (!menu_disconnect_accessories()) return;
     if (!update_mode_enter()) {
         ui_toast("%s", _("Device busy. Try again."));
         return;
     }
 
+    // Again now that update mode is on: it refuses any new motor start from here on.
     orgasm_control_set_motor_speed(0);
     orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
     if (!accessory_driver_halt()) {
@@ -107,10 +106,11 @@ static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_ME
 
     // HTTPS needs more memory than is free while Bluetooth runs alongside plugins. No accessory
     // is connected (checked above), so stop Bluetooth for the update and start it again on close.
+    // If it still won't stop (deinit refuses while a connection is up), the check below may run
+    // out of memory, as it did before Bluetooth was paused here.
     if (bluetooth_manager_is_running()) {
         ui_toast_blocking("%s", _("Pausing Bluetooth..."));
-        bluetooth_manager_deinit();
-        bt_paused = !bluetooth_manager_is_running();
+        bt_paused = bluetooth_manager_deinit();
     }
     ui_menu_clear(m);
 
@@ -146,9 +146,10 @@ static void on_close(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
         bt_paused = false;
         if (!bluetooth_manager_start()) ui_toast("%s", _("Bluetooth off:\nlow memory."));
     }
-    // prepare_update() switched to manual while update mode was active, and update mode pauses
-    // plugin event delivery, so plugins never saw that mode change (a plugin tracking a session,
-    // or smart-lock ending a game, would act on stale state). Send the current mode now.
+    // Update mode pauses plugin event delivery, so plugins may have missed mode changes while it
+    // was on (prepare_update() switches to manual before and again after entering it; a plugin
+    // tracking a session, or smart-lock ending a game, would act on stale state). Send the
+    // current mode now.
     event_manager_dispatch(EVT_MODE_SET, NULL, orgasm_control_get_output_mode());
 }
 

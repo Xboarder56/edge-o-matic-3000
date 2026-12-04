@@ -62,10 +62,16 @@ range) no longer risks a crash. Its driver used to be torn down by the Bluetooth
 plugin was still sending to it; the teardown and the plugin's `disconnect` handler now run on the
 plugin task, after everything else has finished with the accessory. Disconnecting from the
 Connected Accessories menu is safe even if the accessory has already gone. Turning Bluetooth off
-in the Networking menu, or choosing Check for Updates, with accessories connected now disconnects
-them first ("Disconnecting accessories..."), so each plugin can stop its accessory, then goes on.
-In 2.1.0, turning Bluetooth off stopped it under the running plugins, and the Update menu asked
-you to disconnect them yourself; it still does if one has not gone after 3 seconds.
+in the Networking menu, or choosing Check for Updates, now disconnects connected accessories
+first ("Disconnecting accessories..."); losing the connection is what stops an accessory that
+runs patterns on its own. If one won't disconnect, it says so ("Couldn't disconnect accessories.
+Try again.") and leaves Bluetooth on. It waits only until the accessories are gone, and gives
+up after as long as a connection can take to drop (about 3.5 seconds, at most 10). Meanwhile
+the motor is stopped and the device switches to manual mode (Check for Updates always; turning
+Bluetooth off only if automatic or plugin control was running), because edging control pauses
+while it waits.
+In 2.1.0, turning Bluetooth off stopped it under the running plugins, which could crash, and the
+Update menu asked you to disconnect them yourself.
 
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in

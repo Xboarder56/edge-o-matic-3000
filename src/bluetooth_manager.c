@@ -114,28 +114,41 @@ void bluetooth_manager_init(void) {
     _running = true;
 }
 
-void bluetooth_manager_deinit(void) {
-    if (!_running) return;
+bool bluetooth_manager_deinit(void) {
+    if (!_running) return true;
 
+    // A plugin (on the plugin task, or a handler run from the web server) checks that its
+    // connection is still up and then calls NimBLE; it can be held up between the two (e.g. on
+    // its TX mutex). Stopping NimBLE under it would crash. Once every connection has been
+    // released no plugin has a connection left to call NimBLE for, so stop only then.
+    if (bluetooth_manager_has_connections()) {
+        ESP_LOGW(TAG, "Not stopping Bluetooth: accessories still connected");
+        return false;
+    }
+
+    // Cleared first, so nothing starts a new NimBLE call (connect, plugin GATT procedures) while
+    // the stack stops. Nothing here relies on it still being set: the GAP event handler, which
+    // runs during the stop, does not check it.
+    _running = false;
     int rc = nimble_port_stop();
     if (rc != 0) {
         // Still running: keep the semaphore the connect path waits on.
         ESP_LOGE(TAG, "Nimble port stop failed, rc = %d", rc);
-        return;
+        _running = true;
+        return false;
     }
 
-    // Stopping terminated every connection; a DISCONNECT the stack failed to deliver (its
-    // terminate timeout) would leave a driver bound to a dead link. Hand those to the plugin task
-    // too. Its disconnect handlers run later, after NimBLE is gone: _running false keeps them
-    // from calling into it. (Both menus that stop Bluetooth refuse while accessories are
-    // connected, so normally there is nothing left here.)
-    _running = false;
+    // No connection was up (checked above), so normally there is nothing left here. Should a
+    // driver still be bound to a link whose DISCONNECT never came, hand it to the plugin task;
+    // its disconnect handler runs later, after NimBLE is gone, and _running false keeps it from
+    // calling into it.
     plugin_driver_bluetooth_stopped();
 
     nimble_port_deinit();
     esp_nimble_hci_and_controller_deinit();
     vSemaphoreDelete(_ble_connect_sem);
     _ble_connect_sem = NULL;
+    return true;
 }
 
 /**
@@ -218,10 +231,23 @@ int bluetooth_manager_connect(peer_t* peer) {
     return _connect_status;
 }
 
-bool bluetooth_manager_disconnect_all(uint32_t timeout_ms) {
+bool bluetooth_manager_disconnect_all(void) {
     if (!bluetooth_manager_has_connections()) return true;
 
-    plugin_driver_disconnect_all();
+    // How long to wait. After ble_gap_terminate() a link ends once the peer acknowledges, or at
+    // the latest when the link supervision timeout expires without hearing from it (the Link
+    // Layer termination procedure times out after the supervision timeout). NimBLE then reports
+    // BLE_GAP_EVENT_DISCONNECT and the plugin task releases the connection on its next tick. So
+    // wait for the longest supervision timeout among the links (ble_gap_conn_desc
+    // .supervision_timeout, in 10 ms units; NimBLE's default for our connections is
+    // BLE_GAP_INITIAL_SUPERVISION_TIMEOUT, 0x100 = 2.56 s) plus a margin for that release, and at
+    // least the 3 s this used to wait. Capped at 10 s, since a peer may negotiate up to 32 s and
+    // this blocks the UI. Only the task watchdog's idle-task check is enabled, which the delay
+    // below keeps fed. Running out of time means the stack is misbehaving: callers then leave
+    // Bluetooth on (bluetooth_manager_deinit() refuses anyway).
+    uint32_t timeout_ms = plugin_driver_disconnect_all() + BLUETOOTH_DISCONNECT_MARGIN_MS;
+    if (timeout_ms < BLUETOOTH_DISCONNECT_MIN_WAIT_MS) timeout_ms = BLUETOOTH_DISCONNECT_MIN_WAIT_MS;
+    if (timeout_ms > BLUETOOTH_DISCONNECT_MAX_WAIT_MS) timeout_ms = BLUETOOTH_DISCONNECT_MAX_WAIT_MS;
 
     TickType_t start = xTaskGetTickCount();
     while (bluetooth_manager_has_connections()) {
