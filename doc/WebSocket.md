@@ -26,7 +26,9 @@ arguments to that command. Responses streamed from the device should be handled 
 {
     "configList": {
         "nonce": 1234,
-        "config": {…}
+        "_filename": "/config.json",
+        "motor_max_speed": 255,
+        …
     }
 }
 ```
@@ -35,6 +37,12 @@ Multiple commands can be sent in either direction, but only one of each command 
 that you send only one command per request. To track responses to commands, you can use the “nonce” parameter, which 
 some commands support. This is a numeric identifier that is returned with the associated response and can be used to 
 filter duplicate responses.
+
+**Replies.** Every command's reply comes back under the command's name. A `nonce` is returned
+only when the command's value is an object that has one (`"getState": {"nonce": 7}`; a bare value
+such as `"setMotor": 128` cannot carry one). A command whose reply would be empty (for example a
+`configSet` that worked, sent without a `nonce`) sends no reply at all. A failed command's reply
+has `error` and/or `errno` and `code` (below).
 
 ### Compatibility, errors and limits
 
@@ -64,6 +72,8 @@ IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update
 `invalid_argument` (`errno` 1), `failed` (`errno` -1), `not_found` (`errno` 255),
 `subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`,
 `nesting_too_deep`, `no_memory` (the device ran short of memory; see **Memory** below).
+Commands add codes of their own, listed with each command. The control lock (`setLock`) locks
+only the device's buttons and knob: no command is refused because of it.
 
 **Frame size.** Inbound frames larger than `maxFrame` bytes (4096) are answered with
 `{"error": "Frame too large", "code": "frame_too_large"}` and the connection is closed. A full
@@ -115,16 +125,27 @@ accepted, so a client that sends back everything `configList` gave it keeps work
 `configSchema` marks such a setting with `"localOnly": true`.
 
 A `time_zone` that is not a POSIX TZ string is refused the same way, with `"code":
-"invalid_argument"` (since 2.1.1; see `setTime`).
+"invalid_argument"` (since 2.1.1; see `setTime`). A value that is not an object is refused with
+`invalid_argument`. Out-of-range numbers are corrected, not refused (see `configSchema`). A
+`configSet` that worked replies only with its `nonce` (nothing without one); the settings are
+saved to the card shortly after, and then every client subscribed with `streamReadings` gets a
+`configList` message and every `streamEvents` subscriber a `config_changed` event.
  
 
 ### `configList`
-Requests all config values to be sent.
+Requests all config values to be sent. The reply has `_filename` (the settings file on the card)
+and every setting by its key, side by side (see `configList` under Server Responses).
 
 **Example:**
 ```json
 "configList": null
 ```
+
+
+### `configLoad` and `configSave`
+Since 1.0.2. **They do nothing**: the code that would load or save a settings file is commented
+out in the firmware. They take any value and reply only with the `nonce`, if one was given. Use
+`configSet` (it saves by itself) or the console's `config load` / `config save` on the device.
  
 
 ### `configSchema`
@@ -175,7 +196,7 @@ Each item:
 |unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
 |secret|Boolean|`true` for the Wi-Fi password: do not display its value|
 |localOnly|Boolean|`true` for a setting `configSet` refuses to change (`remote_console_enabled`): show it read-only|
-|help|String|Help text, as shown on the device. Nine settings have none|
+|help|String|Help text, as shown on the device. Six settings have none|
 
 `min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few
 depend on another setting (`motor_min_speed` cannot exceed `motor_max_speed`,
@@ -199,7 +220,7 @@ again after changing those. `configSet` corrects an out-of-range value instead o
 
 Errors: `invalid_argument` (an `offset` that is not a whole number from 0 to `total`, a `key` that
 is not a string, a `help` that is not a boolean), `not_found` (no setting with that `key`),
-`no_memory`. A reply with an error has no `items`.
+`failed` (one setting's description does not fit a page; should not happen), `no_memory`. A reply with an error has no `items`.
 
 
 ### `serialCmd`
@@ -312,7 +333,7 @@ Supports `nonce`.
 ```
 **Reply:**
 ```json
-"getWiFiStatus": { "ssid": "MyNetwork", "ip": "192.168.1.50", "rssi": -61, "connected": true }
+"getWiFiStatus": { "ssid": "MyNetwork", "ip": "192.0.2.50", "rssi": -61, "connected": true }
 ```
  
 
@@ -361,6 +382,45 @@ is not a whole number in the range or `timeZone` is not a TZ string; nothing is 
 "setTime": {"timeSet": true, "synced": false, "time": 1764900000, "timeValid": true,
             "timeZone": "PST8PDT,M3.2.0,M11.1.0"}
 ```
+
+
+### `info`
+Since 1.0.2; `apiLevel`, `features`, `readingsMaxHz`, `maxFrame` and `maxDepth` since 2.1.1. Takes
+any value (`{}`; an object may carry a `nonce`). The reply:
+
+|Field|Type|Description|
+|---|---|---|
+|device|String|Always `"Edge-o-Matic 3000"`|
+|serial|String|The device's serial number|
+|hwVersion|String|Hardware version|
+|fwVersion|String|Firmware version, as in `getState`|
+|apiLevel|Numeric|1. Goes up by one with each set of additions|
+|features|Array|What this build supports; the list is under "Compatibility, errors and limits" above|
+|readingsMaxHz|Numeric|Highest `hz` for `streamReadings` (50)|
+|maxFrame|Numeric|Largest message the device takes, bytes (4096)|
+|maxDepth|Numeric|Deepest nesting of objects and arrays the device takes (8)|
+
+```json
+"info": {"nonce": 1}
+```
+
+
+### `time`
+Since 1.0.2. **Does nothing**: takes any value and replies only with the `nonce`, if one was given,
+so it can serve as a ping. To read the clock use `serialCmd` `system time`, or `setTime` with
+only the `timeZone` the device already has (`time_zone` in `configList`), which changes nothing
+and replies with `time`. To set the clock use `setTime`.
+
+
+### `restart`
+Since 1.0.2. Restarts the device at once, like switching it off and on: no reply is sent and the
+connection drops. A recording that is running is not closed first (stop it with
+`recordingStop`), and settings not yet saved are lost. Not refused in any state, also not during a session; only during a firmware update
+(`busy`). Takes any value.
+
+```json
+"restart": {}
+```
  
 
 ### `setMode`
@@ -370,11 +430,18 @@ Sets the current run mode.
 
 |Argument|Type|Description|
 |---|---|---|
-|mode|String|`automatic`, `manual`|
+|mode|String|`automatic` or `manual`, or a run-mode name: `MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (spelled so) or `PLUGIN_CONTROL` (any letter case)|
+
+The value is the bare string. The reply has `mode`: the run mode now, as a run-mode name. Any other
+value fails with `invalid_argument`.
 
 **Example:**
 ```json
 "setMode": "automatic"
+```
+**Reply:**
+```json
+"setMode": {"mode": "AUTOMAITC_CONTROL"}
 ```
  
 
@@ -385,17 +452,25 @@ Sets vibration speed. Will enter manual mode.
 
 |Argument|Type|Description|
 |---|---|---|
-|speed|Byte|0-255 motor speed|
+|speed|Byte|0-255 motor speed (a bare number; values outside are clamped)|
+
+The reply has `speed` (the speed set) and, if the device was not in manual mode, `mode`
+(`MANUAL_CONTROL`). A value that is not a number fails with `invalid_argument`.
 
 **Example:**
 ```json
 "setMotor": 128
 ```
+**Reply:**
+```json
+"setMotor": {"mode": "MANUAL_CONTROL", "speed": 128}
+```
  
 
 ### `streamReadings`
 Subscribes to (`true`) or stops (`false`) the `readings` broadcast. Subscribing also subscribes
-to system status (Wi-Fi, SD). Before 2.1.0-rc.3, any value subscribed.
+to system status (`wifiStatus` every 10 seconds, `configList` after settings are saved); `false`
+keeps that subscription. Before 2.1.0-rc.3, any value subscribed.
 
 `true` streams at about 15 Hz, as in every earlier version. Since 2.1.1 a client can choose its
 own rate with `{"hz": N}` (1 to 50, per connection; check `info.features` for `readingsHz`). The
@@ -625,9 +700,11 @@ triggered by naming handlers `remote_*` (see `doc/PluginHostAPI.md`).
 |event|String|Handler name without the `remote_` prefix: lowercase letters, digits, `_`, up to 24 characters|
 |value|Numeric|Optional argument passed to the handler (default 0)|
 
-The response has `handled: true` and the handler's `status`, or `errno: 1` with an `error`:
-`plugin not loaded`, `plugin has no handler for this event`, or `driver plugins cannot take
-remote events`.
+The response has `plugin`, `event` (the handler's full name, `remote_<event>`), `handled: true`
+and the handler's `status`; a `status` other than 0 also gives `errno: -1` and `code` `failed`.
+Otherwise it has `errno: 1`, `code` `invalid_argument` and an `error`: `plugin not loaded`,
+`plugin has no handler for this event`, or `driver plugins cannot take remote events` (a missing
+`plugin` or a bad `event` name gives the same code without an `error` text).
 ```json
 "pluginEvent": {"plugin": "smart-lock", "event": "release", "value": 0}
 ```
@@ -673,6 +750,8 @@ Refused with `code`:
 |`invalid_json`|Not a JSON object, not well-formed, or nested too deep. The upload has ended.|
 |`crc_mismatch`, `name_mismatch`|At the end: the checksum differs; the file's `"name"` (in the reply as `pluginName`) is not `name`. The upload has ended.|
 |`write_failed`|The card could not be written, or did not hold what was sent. The upload has ended.|
+|`failed`|At the begin: the plugin is loaded from a file whose name does not end in `.json`, which cannot be replaced this way.|
+|`no_memory`|The device ran short of memory. An upload being begun has ended.|
 
 Installing over a plugin that was removed (`pluginRemove`) and then installed again deletes the old
 `plugin.off`. After an error that ends the upload the plugin that was installed before is still in place.
@@ -732,6 +811,9 @@ firmware update.
 The reply has `logs`, an array of `{"name", "size"}` (bytes) in the order the card lists them,
 with `"recording": true` on the one being written now (or, after a stop, still being saved); `offset` and `count`; and `next` if there
 are more (a reply carries about 60). Names sort by date when the device's clock was set.
+
+Refused with `code`: `invalid_argument` (an `offset` that is not a whole number), `updating`,
+`no_sd`, `read_failed` (the card's folder could not be read), `no_memory`.
 ```json
 "logList": {"offset": 0, "count": 2, "logs": [
     {"name": "log-20261203-220000.csv", "size": 133826},
@@ -756,9 +838,10 @@ about 490 requests.
 
 Refused with `code`: `session_active` (automatic or plugin mode is running or the motor is on),
 `recording_active` (a recording is being written, this one or another, or a stopped one is still
-being saved; wait until it has ended), `updating`, `no_sd`, `invalid_argument` (the name is not a plain `.csv` name, or a bad
-offset or length), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
-`read_failed`.
+being saved; wait until it has ended), `updating`, `no_sd`, `invalid_argument` (the name is not a
+plain `.csv` name, or a bad offset or length; for a bad offset or length the reply has `chunk`,
+2048), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
+`read_failed`, `no_memory`.
 ```json
 "logGet": {"name": "log-20261203-220000.csv", "offset": 0}
 ```
@@ -780,7 +863,9 @@ this is a printed document and not live documentation. See GitHub for more up-to
 
 
 ### `configList`
-A listing of the current configuration.
+A listing of the current configuration: the reply to `configList`, and, without a `nonce` or
+`_filename`, a message to clients subscribed with `streamReadings` each time changed settings
+have been saved to the card.
 
 **Parameters:**
 
@@ -820,7 +905,8 @@ error codes).
  
 
 ### `wifiStatus`
-The current Wi-Fi connection status.
+The current Wi-Fi connection status, sent every 10 seconds to clients subscribed with
+`streamReadings`.
 
 **Parameters:**
 
@@ -835,14 +921,16 @@ The current Wi-Fi connection status.
 ```json
 "wifiStatus": {
     "rssi": -56,
-    "ssid": "FBI Spy-Fi",
-    "ip": "10.0.102.192"
+    "ssid": "MyNetwork",
+    "ip": "192.0.2.50",
+    "connected": true
 }
 ```
  
 
 ### `sdStatus`
-Current SD card status.
+Current SD card status. Current firmware never sends this message by itself; ask with
+`getSDStatus`, which replies with the same fields.
 
 **Parameters:**
 
