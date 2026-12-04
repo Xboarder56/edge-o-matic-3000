@@ -361,8 +361,17 @@ Supports `nonce`.
  
 
 ### `getSDStatus`
-Since 2.1.1. Returns the SD card status (same fields as the `sdStatus` message) in the reply.
-Supports `nonce`.
+Since 2.1.1. Returns the SD card's size. Supports `nonce`.
+
+|Field|Type|Description|
+|---|---|---|
+|size|Numeric|Size of the card in MB (1,000,000 bytes); 0 without a card|
+|sizeBytes|Numeric|Size of the card in bytes; 0 without a card|
+|type|String|Type of card (always empty)|
+
+The card is mounted once, at power-on, and these are its values then: a card taken out later still
+shows its size, and a card put in later shows 0 until a restart. `getState` has the same as
+`sdCard`.
 
 **Example:**
 ```json
@@ -577,6 +586,7 @@ connecting without waiting for `readings`. Supports `nonce`.
 |pluginControl|Boolean|A plugin holds motor control|
 |recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
 |recordingDropped|Numeric|Since 2.1.1 (feature `recordingControl`): rows the running recording has lost, or else the last one since power-on, because the SD card fell more than about 1.3 s (at 100 Hz; 3.8 s at the usual 34 Hz) behind. Normally 0. A lost row's events and marks go into the next row, so the file shows a gap in `millis` but no lost event.|
+|sdCard|Boolean|Since 2.1.1-dev.15: an SD card was mounted at power-on. The card is mounted only then, so a card taken out later is not noticed (and one put in later is not used) until a restart. `getSDStatus` has its size|
 |calibration|Object|Only present after "Calibrate Limit" (Edging Settings) has reached its result since power-on (since 2.1.1, feature `calibration`): `{"rest", "noise", "squeeze", "suggested"}` in sensor counts, `"pickup"` (noise with the motor running; absent if the motor check was skipped or stopped) and `"applied"` (the suggested limit was made the Arousal Limit). See doc/Configuration.md, "Calibrating your limit".|
 |lock|Object|`{"locked": bool, "reason": string}`: the button/encoder lock|
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|
@@ -982,27 +992,6 @@ The current Wi-Fi connection status, sent every 10 seconds to clients subscribed
     "ssid": "MyNetwork",
     "ip": "192.0.2.50",
     "connected": true
-}
-```
- 
-
-### `sdStatus`
-Current SD card status. Current firmware never sends this message by itself; ask with
-`getSDStatus`, which replies with the same fields.
-
-**Parameters:**
-
-|Parameter|Type|Description|
-|---|---|---|
-|size|Numeric|Size of card in MB|
-|sizeBytes|Numeric|Since 2.1.1. Size of card in bytes|
-|type|String|Type of card inserted (currently always empty)|
-
-**Example:**
-```json
-"sdStatus": {
-    "size": 127,
-    "type": "MMC"
 }
 ```
  

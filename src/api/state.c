@@ -46,6 +46,8 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
     // Rows the open (or last) recording lost because the card fell behind (2.1.1).
     cJSON_AddNumberToObject(response, "recordingDropped", data_logger_get_dropped());
+    // An SD card was mounted at power-on (a card taken out later is not noticed) (2.1.1-dev.15).
+    cJSON_AddBoolToObject(response, "sdCard", eom_hal_get_sd_size_bytes() > 0);
 
     cJSON* lock = cJSON_AddObjectToObject(response, "lock");
     cJSON_AddBoolToObject(lock, "locked", control_lock_is_locked());

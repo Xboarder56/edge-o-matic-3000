@@ -82,15 +82,6 @@ void api_add_storage_status(cJSON* root) {
     cJSON_AddStringToObject(root, "type", "");
 }
 
-void api_broadcast_storage_status(void) {
-    cJSON* payload = cJSON_CreateObject();
-    cJSON* root = cJSON_AddObjectToObject(payload, "sdStatus");
-    api_add_storage_status(root);
-
-    websocket_broadcast(payload, WS_BROADCAST_SYSTEM);
-    cJSON_Delete(payload);
-}
-
 void api_add_network_status(cJSON* root) {
     bool connected = wifi_manager_get_status() == WIFI_MANAGER_CONNECTED;
 
