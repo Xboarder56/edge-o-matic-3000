@@ -155,6 +155,47 @@ static const vibration_mode_controller_t* orgasm_control_getVibrationMode() {
     }
 }
 
+// Smallest rise that counts: a tenth of the limit unless a fixed gate is configured.
+static long _peak_gate(void) {
+    int fixed_gate = Config.arousal_peak_gate;
+    return fixed_gate > 0 ? fixed_gate : orgasm_control_get_effective_threshold() / 10;
+}
+
+/**
+ * arousal_count_rising: a squeeze adds its height to arousal only when the pressure turns down
+ * again, so a squeeze that takes arousal over the limit stops the motor at its peak. This says
+ * the same thing while the squeeze is still rising: its rise so far, added now, would take
+ * arousal over the limit. The rise is measured exactly as the peak logic in
+ * orgasm_control_updateArousal() will measure it (last_value - peak_start, counted only from the
+ * gate upward), so it never counts a rise that the peak logic would ignore if the pressure turned
+ * down at this step.
+ *
+ * Read-only: the stored arousal, the display and the event arguments do not change.
+ */
+static bool _rising_squeeze_over_limit(void) {
+    long rise = (long)arousal_state.last_value - (long)arousal_state.peak_start;
+    if (rise <= 0 || rise < _peak_gate()) return false;
+    return (long)arousal_state.arousal + rise > (long)orgasm_control_get_effective_threshold();
+}
+
+/**
+ * The test that stops the motor (RUNNING) and keeps it stopped (COOLDOWN).
+ *
+ * arousal_count_rising only ever adds a reason: this is the test of every release so far, OR the
+ * rising squeeze. With the setting off it is the old test. With it on, and the same state, the
+ * motor is stopped at every step at which the old test stops it.
+ *
+ * The same test must serve both states. With the rising squeeze counted only for the stop, a
+ * slow squeeze stopped the motor, the cooldown ran out while the squeeze was still rising (stored
+ * arousal still below the limit), the motor restarted, and the squeeze then peaked inside the
+ * hold-off: several denials for one squeeze, and the motor on at the peak, where the old test
+ * has it off.
+ */
+static bool _over_limit(void) {
+    if (arousal_state.arousal > orgasm_control_get_effective_threshold()) return true;
+    return Config.arousal_count_rising && _rising_squeeze_over_limit();
+}
+
 /**
  * Main orgasm detection / edging algorithm happens here.
  * This runs once per control tick. Everything that is a rate (decay, ramps, filters) uses the
@@ -223,9 +264,7 @@ static void orgasm_control_updateArousal() {
         }
     }
 
-    // Smallest rise that counts: a tenth of the limit unless a fixed gate is configured.
-    int fixed_gate = Config.arousal_peak_gate;
-    long peak_gate = fixed_gate > 0 ? fixed_gate : orgasm_control_get_effective_threshold() / 10;
+    long peak_gate = _peak_gate();
 
     // Increment arousal
     if (p_check < arousal_state.last_value) {                      // falling edge of peak
@@ -293,7 +332,7 @@ static void orgasm_control_updateMotorSpeed() {
         }
 
         // Detect arousal threshold breach (guard: hold-off must have elapsed)
-        if (arousal_state.arousal > orgasm_control_get_effective_threshold() &&
+        if (_over_limit() &&
             output_state.motor_speed > 0 &&
             (now_ms - output_state.resume_start_ms) >= (unsigned long)Config.arousal_holdoff_ms) {
             float edge_response = controller->on_edge();
@@ -328,7 +367,7 @@ static void orgasm_control_updateMotorSpeed() {
         output_state.motor_speed = 0;
 
         // Anti-twitch: reset cooldown timer on arousal spike
-        if (arousal_state.arousal > orgasm_control_get_effective_threshold()) {
+        if (_over_limit()) {
             output_state.cooldown_start_ms = now_ms;
         }
 

@@ -95,6 +95,11 @@ static const ui_input_numeric_t AROUSAL_LIMIT_INPUT = {
     .input.help = SENSITIVITY_THRESHOLD_HELP
 };
 
+static const ui_input_toggle_t AROUSAL_COUNT_RISING_INPUT = {
+    ToggleInputValues("Count Rising Squeeze", &Config.arousal_count_rising, on_config_save),
+    .input.help = AROUSAL_COUNT_RISING_HELP,
+};
+
 static int get_sensor_reading(int sens, int final, UI_INPUT_ARG_TYPE arg) {
     static int last_setting = 0;
 
@@ -123,6 +128,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_add_input(m, (ui_input_t*)&COOLDOWN_RANDOM_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_HOLDOFF_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_LIMIT_INPUT);
+    ui_menu_add_input(m, (ui_input_t*)&AROUSAL_COUNT_RISING_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&SENSOR_SENSITIVITY_INPUT);
 }
 

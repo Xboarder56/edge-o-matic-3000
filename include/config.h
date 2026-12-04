@@ -161,6 +161,9 @@ struct config {
     // Seconds over which the low point that rises are measured from creeps up toward the current
     // pressure, so that a slow upward drift is not counted. 0 (default): off; otherwise 5 or more.
     int arousal_trough_relax_s;
+    // Stop as soon as the squeeze in progress would take arousal over the limit, instead of at
+    // its peak. Only the stop decision uses it; arousal itself is unchanged. Default off.
+    bool arousal_count_rising;
 
     //= Orgasm Detection
 

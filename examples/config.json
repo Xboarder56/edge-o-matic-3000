@@ -34,6 +34,7 @@
   "arousal_decay_mode": 0,
   "arousal_peak_gate": 0,
   "arousal_trough_relax_s": 0,
+  "arousal_count_rising": false,
   "od_mode": 0,
   "od_sustained_threshold": 200,
   "od_sustained_fallback_ms": 5000,

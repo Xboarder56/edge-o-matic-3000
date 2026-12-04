@@ -60,7 +60,36 @@ time and are unchanged.
 | `use_average_values` | false | Use the averaged pressure for arousal (smoother, slower). |
 | `arousal_decay_rate`, `arousal_decay_mode` | 60, 0 | See the timing table. |
 | `arousal_peak_gate` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
+| `arousal_count_rising` | false | Optional. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Counting a rising squeeze" below. |
 | `arousal_trough_relax_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
+
+### Counting a rising squeeze (`arousal_count_rising`)
+
+A squeeze adds its height to arousal only when the pressure turns down again. So a squeeze that
+takes arousal over the limit stops the motor at its peak, and the motor runs at full speed while
+the squeeze builds. With `arousal_count_rising` on (Edging Settings: "Count Rising Squeeze"), the
+motor stops as soon as arousal plus the rise so far is over the limit. Off by default.
+
+- Only the decision to stop, and to stay stopped, changes. The arousal value itself (on the
+  display, in recordings and in events) and the orgasm detector are worked out as before.
+- In simulation a single squeeze from rest stopped the motor 0.19 to 0.44 seconds sooner: for a
+  squeeze just over the limit, 0.13 s instead of 0.33 s after it began (fast squeeze) or 0.54 s
+  instead of 0.77 s (slow squeeze). It has not been tried on a person.
+- It adds stops. Arousal fades while a squeeze builds, so a squeeze can pass the test on its way
+  up and still end just under the limit. Expect a few more denials, for squeezes that would only
+  just have been let through.
+- The rise counts only from the size that would be added at the peak (`arousal_peak_gate`, or a
+  tenth of the limit), so small ripples do not stop the motor.
+- The cooldown does not run out while a squeeze in progress is still over the limit by this test.
+  If the pressure reading is stuck at its maximum after a rise, the motor therefore stays off until
+  the pressure comes down.
+- The arousal value in a denial event (`EVT_ORGASM_DENIAL`, `orgasm_denial`) and on the denial's
+  row of a recording can be **below** the limit: it is the stored arousal, without the rise in
+  progress.
+- In Enhancement mode the response at the limit comes sooner in the same way.
+- A stop earlier in a session moves the restart and the hold-off after it
+  (`arousal_holdoff_ms`, during which arousal is not checked). A later squeeze can therefore
+  fall into a hold-off that it would have missed, as it can with the setting off.
 
 ## Orgasm detector
 

@@ -55,6 +55,7 @@ CONFIG_DEFS {
     CFG_NUMBER(arousal_decay_mode, 0);
     CFG_NUMBER(arousal_peak_gate, 0);
     CFG_NUMBER(arousal_trough_relax_s, 0);
+    CFG_BOOL(arousal_count_rising, false);
 
     // Orgasm Detection Settings
     CFG_ENUM(od_mode, orgasm_detect_mode_t, OD_MODE_AUTO);
