@@ -48,6 +48,13 @@ static httpd_handle_t start_webserver(void) {
     // of the socket pool is left for outbound connections (OTA, HTTP client).
     config.max_open_sockets = 4;
 
+    // The command handlers run on this task, some down the SD card's path (pluginRemove,
+    // pluginInstall, logList, logGet) with log lines on top (a full vfprintf each:
+    // NEWLIB_NANO_FORMAT is off). 4096 left 720 bytes after ws_contract --clients (measured,
+    // 2026-12-04); with pluginRemove's buffers moved to the heap, 5120 leaves about 2.5 KB there
+    // and about 1.5 KB for an error logged from inside the card driver. Costs 1 KB of heap.
+    config.stack_size = 5120;
+
     // When every slot is taken, drop the least recently used session instead of refusing new
     // clients. Stale sessions (peer vanished) otherwise lock everyone out.
     config.lru_purge_enable = true;

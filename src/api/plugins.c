@@ -387,6 +387,15 @@ static const websocket_command_t cmd_plugin_install_s = {
     .func = &cmd_plugin_install,
 };
 
+// pluginRemove's path buffers: on the heap, not on the WebSocket task's stack, under which the
+// card's rename path and the log lines (a full vfprintf each) still have to fit.
+typedef struct {
+    char probe[PLUGIN_FILE_PATH_MAX];
+    char files[PLUGIN_FILE_CANDIDATES_MAX][PLUGIN_FILE_PATH_MAX];
+    char off[PLUGIN_FILE_PATH_MAX];
+    char prev[PLUGIN_FILE_PATH_MAX];
+} remove_paths_t;
+
 /**
  * {"pluginRemove": {"name": "foo"}}: turn plugin foo off from the next restart, by renaming its
  * file plugin.json (or <file>.json) to plugin.off. Nothing is deleted but a plugin.prev left by an
@@ -398,44 +407,28 @@ static const websocket_command_t cmd_plugin_install_s = {
  * it finds. The reply is built before anything is renamed, so that running short of memory
  * changes nothing; a rename that fails stops there, and sending the command again finishes it.
  */
-static command_err_t
-cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
-    cJSON* name_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "name") : NULL;
-    const char* name = cJSON_IsString(name_item) ? name_item->valuestring : NULL;
-
-    if (!transfer_valid_plugin_name(name)) {
-        return _fail(
-            response, "name must be 1 to 32 letters, digits, '-' or '_', as in the plugin's \"name\"",
-            "invalid_argument"
-        );
-    }
-    if (cJSON_AddStringToObject(response, "name", name) == NULL) {
-        return _fail(response, "Out of memory", "no_memory");
-    }
-    if (_refused(response)) return CMD_FAIL;
-
+static command_err_t _plugin_remove(cJSON* response, const char* name, remove_paths_t* p) {
     const char* mount = eom_hal_get_sd_mount_point();
     const char* loaded = action_manager_get_plugin_path(name);
     // A loaded file whose path is too long for the buffers here would be left on and the reply
     // would still say removed: refuse instead.
-    char probe[PLUGIN_FILE_PATH_MAX];
     if (loaded != NULL &&
-        !plugin_file_swap_ext(probe, sizeof(probe), loaded, JSON_EXT, PLUGIN_FILE_PREV)) {
+        !plugin_file_swap_ext(p->probe, sizeof(p->probe), loaded, JSON_EXT, PLUGIN_FILE_PREV)) {
         return _fail(
             response, "The plugin's file path is too long to change here; rename it on the card",
             "path_too_long"
         );
     }
-    char files[PLUGIN_FILE_CANDIDATES_MAX][PLUGIN_FILE_PATH_MAX];
-    size_t count = plugin_file_candidates(files, mount, name, loaded);
+    char (*files)[PLUGIN_FILE_PATH_MAX] = p->files;
+    size_t count = plugin_file_candidates(p->files, mount, name, loaded);
     bool rename_it[PLUGIN_FILE_CANDIDATES_MAX] = { false };
     size_t found = 0;
 
     cJSON* paths = cJSON_AddArrayToObject(response, "paths");
     bool ok = paths != NULL;
     for (size_t i = 0; ok && i < count; i++) {
-        char off[PLUGIN_FILE_PATH_MAX];
-        if (!plugin_file_swap_ext(off, sizeof(off), files[i], JSON_EXT, PLUGIN_FILE_OFF)) continue;
+        char* off = p->off;
+        if (!plugin_file_swap_ext(off, sizeof(p->off), files[i], JSON_EXT, PLUGIN_FILE_OFF)) continue;
 
         plugin_remove_action_t action = plugin_file_remove_action(_exists(files[i]), _exists(off));
         if (action == PLUGIN_REMOVE_NONE) continue;
@@ -464,9 +457,10 @@ cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
     for (size_t i = 0; i < count; i++) {
         // Gone already: another spelling of a path renamed above.
         if (!rename_it[i] || !_exists(files[i])) continue;
-        char off[PLUGIN_FILE_PATH_MAX], prev[PLUGIN_FILE_PATH_MAX];
-        plugin_file_swap_ext(off, sizeof(off), files[i], JSON_EXT, PLUGIN_FILE_OFF);
-        plugin_file_swap_ext(prev, sizeof(prev), files[i], JSON_EXT, PLUGIN_FILE_PREV);
+        char* off = p->off;
+        char* prev = p->prev;
+        plugin_file_swap_ext(off, sizeof(p->off), files[i], JSON_EXT, PLUGIN_FILE_OFF);
+        plugin_file_swap_ext(prev, sizeof(p->prev), files[i], JSON_EXT, PLUGIN_FILE_PREV);
 
         // FAT cannot rename onto a file: a plugin.off from an earlier removal makes way. The
         // plugin.prev goes after the rename; the boot leaves it alone next to a plugin.off.
@@ -491,6 +485,29 @@ cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
         }
     }
     return CMD_OK;
+}
+
+static command_err_t
+cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
+    cJSON* name_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "name") : NULL;
+    const char* name = cJSON_IsString(name_item) ? name_item->valuestring : NULL;
+
+    if (!transfer_valid_plugin_name(name)) {
+        return _fail(
+            response, "name must be 1 to 32 letters, digits, '-' or '_', as in the plugin's \"name\"",
+            "invalid_argument"
+        );
+    }
+    if (cJSON_AddStringToObject(response, "name", name) == NULL) {
+        return _fail(response, "Out of memory", "no_memory");
+    }
+    if (_refused(response)) return CMD_FAIL;
+
+    remove_paths_t* paths = malloc(sizeof(*paths));
+    if (paths == NULL) return _fail(response, "Out of memory", "no_memory");
+    command_err_t err = _plugin_remove(response, name, paths);
+    free(paths);
+    return err;
 }
 
 static const websocket_command_t cmd_plugin_remove_s = {
