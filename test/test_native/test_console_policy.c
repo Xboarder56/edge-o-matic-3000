@@ -172,6 +172,8 @@ void test_console_policy_refuses_the_history_file(void) {
     static const char* const lines[] = {
         "cat history.txt", "CAT HISTORY.TXT", "cat /history.txt", "cat ./History.Txt",
         "cat plugins/history.txt", "cat history.txt.", "cat history.txt..", "cat \\history.txt",
+        "cat history.txt/", "cat history.txt/.", "cat history.txt\\.", "cat ./history.txt/",
+        "cat history.txt//", "cat history.txt/./", "cat /history.txt\\",
     };
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
         TEST_ASSERT_EQUAL_MESSAGE(CONSOLE_REFUSE_FILE, check_line(lines[i]), lines[i]);
@@ -180,6 +182,7 @@ void test_console_policy_refuses_the_history_file(void) {
     TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("cat history.tx"));
     TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("cat myhistory.txt"));
     TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("ls history.txt"));
+    TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("cat history.txt/x"));
     TEST_ASSERT_NOT_NULL(console_policy_reason(CONSOLE_REFUSE_FILE));
 }
 

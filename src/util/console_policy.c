@@ -44,18 +44,31 @@ static bool leaves_card(const char* path) {
     }
 }
 
-// True for a path whose last part is the console's history file, which can hold old Wi-Fi
-// passwords typed at the USB port. FAT ignores letter case and drops dots and spaces at the end
-// of a name, so "HISTORY.TXT." opens the same file.
+// True for a path whose last real part is the console's history file, which can hold old Wi-Fi
+// passwords typed at the USB port. Parts are compared as the card sees them: FAT ignores letter
+// case and drops dots and spaces at the end of a name ("HISTORY.TXT." opens the same file), and
+// the console's path join skips empty and "." parts ("history.txt/." and "history.txt/" too).
 static bool is_history(const char* path) {
-    const char* name = path;
-    for (const char* p = path; *p != '\0'; p++) {
-        if (*p == '/' || *p == '\\') name = p + 1;
-    }
     static const char HISTORY[] = "history.txt";
-    size_t len = strlen(name);
-    while (len > 0 && (name[len - 1] == '.' || name[len - 1] == ' ')) len--;
-    return len == sizeof(HISTORY) - 1 && strncasecmp(name, HISTORY, len) == 0;
+    const char* last = NULL; // the last part that names something
+    size_t last_len = 0;
+    const char* part = path;
+
+    for (const char* p = path;; p++) {
+        if (*p == '/' || *p == '\\' || *p == '\0') {
+            size_t len = (size_t)(p - part);
+            while (len > 0 && (part[len - 1] == '.' || part[len - 1] == ' ')) len--;
+            if (len > 0) {
+                last = part;
+                last_len = len;
+            }
+            if (*p == '\0') break;
+            part = p + 1;
+        }
+    }
+
+    return last != NULL && last_len == sizeof(HISTORY) - 1 &&
+           strncasecmp(last, HISTORY, last_len) == 0;
 }
 
 console_verdict_t console_policy_check(int argc, char* const* argv) {
