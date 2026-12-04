@@ -12,11 +12,13 @@ Needs the Python package websockets 13 or later (pip install websockets). Test h
 each answering JSON:
 
     /_mock/state                     the simulated device
-    /_mock/set?mode=auto&sd=0&...    mode, motor, sd, lock, slowcard, race, retake, corrupt, slowlog,
-                                     time_valid, synced, recording, fail_next (a code)
+    /_mock/set?mode=auto&sd=0&...    mode, motor, sd, lock, slowcard, race, retake, corrupt, slowlog
+                                     (ms per download or upload piece),
+                                     time_valid, synced, fail_next (a code)
     /_mock/drop                      close every WebSocket at once (as a Wi-Fi drop)
     /_mock/down?s=5                  drop them and refuse new ones for s seconds
-    /_mock/log                       commands received, by name, and the last frames
+    /_mock/log                       commands received, by name, and the last frames (_t: when
+                                     each ran, in ms of the clock /_mock/state reports as now)
 """
 import argparse
 import asyncio
@@ -317,10 +319,10 @@ class Device:
             client.queue.put_nowait({"error": "Parse error", "code": "parse_error"})
             return
         client.last_cmd = time.monotonic()
-        self.log_frames.append(msg)
-        del self.log_frames[:-80]
         out = {}
         async with self.lock:
+            self.log_frames.append(dict(msg, _t=int(time.monotonic() * 1000)))
+            del self.log_frames[:-80]
             for cmd, arg in msg.items():
                 self.log_counts[cmd] = self.log_counts.get(cmd, 0) + 1
                 nonce = arg.get("nonce") if isinstance(arg, dict) else None
@@ -653,7 +655,7 @@ class Device:
         if self.session_active():
             raise Refused("session_active")
 
-    def cmd_pluginInstall(self, arg, c):
+    async def cmd_pluginInstall(self, arg, c):
         if not isinstance(arg, dict) or not isinstance(arg.get("name"), str) or not re.match(r"^[A-Za-z0-9_-]{1,32}$", arg["name"]):
             raise Refused("invalid_argument", errno=1)
         name = arg["name"]
@@ -675,6 +677,8 @@ class Device:
         up = self.upload
         if not up or up["name"] != name:
             raise Refused("no_upload")
+        if self.hooks["slowlog"]:
+            await asyncio.sleep(self.hooks["slowlog"] / 1000)
         if arg.get("offset") != len(up["data"]):
             raise Refused("bad_offset", next=len(up["data"]))
         try:
@@ -823,7 +827,7 @@ def mock_hook(path, q):
     d = DEV
     one = {k: v[0] for k, v in q.items()}
     if path == "/_mock/state":
-        return {"mode": MODES[d.mode], "motor": d.motor, "arousal": d.arousal, "clients": len(d.clients),
+        return {"now": int(time.monotonic() * 1000), "mode": MODES[d.mode], "motor": d.motor, "arousal": d.arousal, "clients": len(d.clients),
                 "hooks": d.hooks, "lock": d.lock_state, "recording": d.recording and d.recording["name"],
                 "plugins": [p["name"] for p in d.plugins], "pluginFiles": list(d.plugin_files),
                 "removed": sorted(d.removed), "logs": {k: {"size": len(v), "crc32": "%08x" % zlib.crc32(v)} for k, v in d.logs.items()},

@@ -109,7 +109,7 @@ python3 web/ui/dev/mock_device.py --port 8080    # then open http://127.0.0.1:80
 ```
 
 Test hooks (plain GET, answering JSON) set its state: `/_mock/set?mode=auto`, `?sd=0` (no card),
-`?lock=1`, `?slowcard=1`, `?slowlog=30` (ms per download piece), `?corrupt=2` (bad pieces),
+`?lock=1`, `?slowcard=1`, `?slowlog=30` (ms per download or upload piece), `?corrupt=2` (bad pieces),
 `?race=1` and `?retake=1` (the two STOP cases above), `?time_valid=0`, `?fail_next=<code>`;
 `/_mock/drop` and `/_mock/down?s=5` drop the connections; `/_mock/log` lists the commands received.
 
