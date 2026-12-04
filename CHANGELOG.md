@@ -152,7 +152,11 @@ Memory. Each loaded plugin takes 316 bytes less: the queue for events a plugin r
 its own handler is now made when the first such event comes, not with the plugin. A plugin's
 settings list takes about a tenth of the memory it did (28 bytes and the texts per setting instead
 of 350 to 450 bytes): 2.9 KB less for smart-lock, 2.2 KB for the Lovense Max driver, 2.0 KB for the
-Coyote driver, 1.4 KB for sensitivity-per-denial. Settings behave as before.
+Coyote driver, 1.4 KB for sensitivity-per-denial. Settings behave as before. The several hundred
+small parts of a loaded plugin (actions, arguments, conditions, names) are taken from a few larger
+blocks instead of one block each: another 2.6 KB less for smart-lock, 1.6 KB for the Coyote driver,
+0.9 KB for sensitivity-per-denial. With all three changes smart-lock takes 21.2 KB once loaded,
+where it took 27.0 KB (figures from a model of the device's memory, not measured on a device).
 
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
