@@ -1,0 +1,303 @@
+# Edge-o-Matic 3000: what this firmware adds
+
+This is a companion to Maus-Tec's user guide
+([Edge-o-Matic_UserGuide.pdf](Edge-o-Matic_UserGuide.pdf)), which still covers setting up and
+using the device. This page covers only what this community firmware adds or changes, and how to
+use it. Every setting is described in more detail in [Configuration.md](Configuration.md).
+
+## Finding your way around
+
+On the main screen (the one with the arousal bar):
+
+- **Click the knob** to open the **Main Menu** (Edging Settings, Orgasm Settings, Networking,
+  Update and more).
+- **Left button (MENU)** opens the **Edging Menu** (recording and the denial count).
+- **Middle button (STOP)** stops the motor and switches to manual.
+- **Right button (AUTO / MANUAL)** switches between automatic edging and manual control.
+- **Turning the knob** sets the motor speed in manual mode, and the Arousal Limit in automatic
+  mode.
+
+In a menu, BACK goes up one level.
+
+## Updates
+
+Main Menu > Update > **Check for Updates**
+
+The device looks for a newer version online (Wi-Fi must be connected) and for firmware files
+(`.bin`) at the top of the SD card. Each one it finds is listed: "Update via Internet" or
+"SD: *version*". Choose one to install. The device restarts by itself when the install is done.
+If nothing is found you see "No updates found."
+
+Before it checks, the device stops the motor, switches to manual, disconnects any Bluetooth
+accessories (see [Bluetooth accessories](#bluetooth-accessories)), saves and ends any running
+recording, and pauses Bluetooth. Bluetooth starts again when you leave the Update menu.
+
+If an install fails you see "Failed: ..." and can retry, or press BACK to carry on with the
+version you have.
+
+### Automatic rollback
+
+After a new version starts for the first time, **leave the device on for 30 seconds**. Once it
+has run normally for 30 seconds it keeps the new version. If it is switched off, or crashes and
+restarts, before then, it goes back to the version it had before. You can then simply install the
+update again.
+
+### Update channels: joining or leaving the test channel
+
+There are two channels:
+
+- **Stable** (the default): releases only.
+- **Test**: every test build, and each release. Test builds are for trying out new features
+  before a release; they may have problems.
+
+The channel is the `remote_update_url` setting. There is no menu item for it. To change it, edit
+`config.json` on the SD card and restart the device (or send it with the WebSocket `configSet`
+command):
+
+- Join the test channel:
+  `"remote_update_url": "https://xboarder56.github.io/edge-o-matic-3000/test"`
+- Go back to stable:
+  `"remote_update_url": "https://xboarder56.github.io/edge-o-matic-3000"`, or remove the line.
+
+Then use Check for Updates as usual. A device that is running a test build is not offered an
+older stable release after going back to the stable channel; it is offered the next release when
+it comes out. Channels only move forward: you will not be offered a version older than the one
+you have.
+
+## Edging Settings
+
+Main Menu > Edging Settings
+
+### Arousal Limit
+
+Main Menu > Edging Settings > **Arousal Limit**
+
+The arousal level at which the motor stops (a denial). Lower stops sooner. The menu and the knob
+go from 10 to 2048. In automatic mode you can also turn the knob on the main screen to change it;
+it stops at 2048. A higher value set in `config.json` (up to 65535) is kept and is not lowered by
+the knob.
+
+### Calibrate Limit
+
+Main Menu > Edging Settings > **Calibrate Limit** (just below Arousal Limit)
+
+How big a squeeze looks to the device depends on you, the plug, how far it is inflated and the
+sensor sensitivity. Calibrate Limit measures your resting pressure and three squeezes and
+suggests an Arousal Limit. **Nothing changes unless you press APPLY at the end.**
+
+Before you start: be in manual mode with the motor off (pressing STOP on the main screen does
+both), and wear the plug as you would in a session. Otherwise you see "Switch to manual first."
+or "Turn the motor off first."
+
+BACK leaves at any step and changes nothing. The screens are:
+
+1. **Start.** Explains what will happen. Press START.
+2. **1/3 Rest.** Stay relaxed for 8 seconds while a bar fills.
+3. **2/3 Squeeze 1 of 3** (then 2 and 3). Squeeze firmly, then let go. "Rise" shows how big the
+   squeeze is right now and how big it needs to be to count. Each squeeze must come within
+   15 seconds.
+4. **3/3 Motor check** (optional). RUN turns the motor on for 3 seconds at your Motor Max Speed
+   to see how much it disturbs the sensor; SKIP leaves it out. While the motor runs, **any
+   button stops it**. The motor never starts unless you press RUN.
+5. **Result.** Turn the knob to see the whole list. "Suggested limit" is the new value and
+   "Limit now" is the current one. **APPLY** sets and saves the suggested limit, and takes you
+   back to Edging Settings with the message "Arousal Limit set to *N*." BACK keeps your current
+   limit.
+
+Warnings that may appear on the result screen:
+
+- "! Sensor near its top": your squeezes nearly reach the top of the sensor's range. Let a little
+  air out of the plug, or lower Sensor Sensitivity.
+- "! Noise high for limit": the sensor reading is unsteady compared with the suggested limit, so
+  small movements could add arousal.
+- "! Detector not idle": the orgasm detector did not settle while you were at rest (see
+  [Auto Re-zero](#auto-re-zero)).
+
+If something goes wrong (no squeeze within 15 seconds, a squeeze not let go, the mode changed),
+the screen says "Calibration stopped.", why, and "Nothing was changed."
+
+The suggestion is a starting point, not a measurement of your edge. Adjust from there with the
+knob. The squeezes during calibration are real squeezes to the rest of the device: arousal rises
+and plugins see them.
+
+### Early Stop
+
+Main Menu > Edging Settings > **Early Stop** (off by default)
+
+Normally a squeeze is counted when it peaks and the pressure starts to fall, so the motor stops
+at the top of the squeeze that crosses the limit. With Early Stop on, the motor stops as soon as
+the squeeze in progress would take arousal over the limit, a fraction of a second sooner. Expect
+stops to come sooner and possibly a few more denials (for squeezes that would only just have been
+let through). It has not yet been tried on a person; see [Configuration.md](Configuration.md#early-stop-arousal_early_stop).
+
+## Orgasm Settings
+
+Main Menu > Orgasm Settings
+
+### What the orgasm detector does, and doesn't do
+
+The detector watches the pressure for an actual orgasm: a long clench, or a regular series of
+contractions. When it sees one it reports it: in recordings, to plugins and to WebSocket apps.
+
+It does **not** stop or start the motor. Edging (arousal, the Arousal Limit and denials) works
+separately. The only way the detector affects the motor is **Clench Arousal Boost**, below.
+
+### Auto Re-zero
+
+Main Menu > Orgasm Settings > **Auto Re-zero** (after Recovery Time). Choices: Off (default),
+1 min, 2 min, 5 min.
+
+The detector measures clenches against your resting pressure. If your resting pressure rises and
+stays up (the plug re-inflated, a change of position), every later reading looks like a clench:
+the detector reports an orgasm and then gets stuck, reporting nothing more for the rest of the
+session. With Auto Re-zero set, once the new level has lasted that long and has been steady for
+10 seconds, the detector takes it as the new resting pressure and starts watching again. 2 min is
+a good value.
+
+It does not affect the motor or edging. Side effect: a very long orgasm whose contractions pause
+for about 10 seconds and then resume may be reported twice; a longer time makes that less likely.
+If a value that is not one of the choices was set in `config.json`, the list shows an extra row,
+"Keep ...", and the value only changes if you pick another row.
+
+### Sustained Dropout
+
+Main Menu > Orgasm Settings > **Sustained Dropout** (default 500 ms)
+
+A clench that lasts 5 seconds (Sustained Fallback) counts as an orgasm. Sustained Dropout is how
+long the pressure may dip during that time without the count starting again.
+
+**Keep it at about 1000 ms or less.** Above that, the gaps between separate squeezes are bridged
+too: steady, deliberate squeezing (about one squeeze a second) then counts as one long clench, and
+after 5 seconds the detector reports an orgasm that did not happen. This matters if a plugin acts
+on orgasm reports, or if Clench Arousal Boost is on.
+
+### Clench Arousal Boost
+
+Main Menu > Orgasm Settings > **Clench Arousal Boost** (off by default) and **Boost Amount**
+(0-50, default 5)
+
+While the detector sees a clench, add to arousal, so a clench brings the stop sooner. Boost Amount
+is how much is added each control step (about 35 times a second).
+
+## Recording
+
+Recordings are CSV files written to the SD card. They are useful for looking at a session
+afterwards, or for tuning your settings.
+
+### Start and stop by hand
+
+Left button (MENU) on the main screen > Edging Menu > **Start Recording** / **Stop Recording**
+
+The menu shows whichever applies. Starting shows "Recording started:" and the file name;
+stopping shows "Recording stopped."
+
+### Auto CSV Record
+
+Edging Menu > **Auto CSV Record** (off by default)
+
+With it on, a recording starts each time you switch from manual to automatic, and ends
+**three minutes after you return to manual**, so that what happens after the session (an orgasm
+can last a couple of minutes) is in the file too. If you go back to automatic within those three
+minutes, the same recording carries on. A recording you started yourself is left alone, and
+"Stop Recording" ends an automatic one at once.
+
+An automatic recording starts and ends without a message; watch for the **record icon** in the
+status bar at the top of the screen. A message appears only if something goes wrong (no card, a
+write error).
+
+### Knob Marks
+
+Edging Menu > **Knob Marks** (off by default)
+
+With it on, while a recording is running, **a click of the knob on the main screen writes a
+mark** into the recording instead of opening the Main Menu. The knob light flashes white briefly
+to confirm (not in plugin control). **Hold the knob for half a second** to open the Main Menu.
+When no recording is running, a click opens the Main Menu as usual.
+
+Every click writes the same mark; the device does not count clicks. If you want marks to mean
+different things, use a number of quick clicks and count them in the file afterwards. A
+suggestion:
+
+| Clicks | Meaning |
+|---|---|
+| 1 | Close (getting near the edge) |
+| 2 | Late (the stop came too late) |
+| 3 | False (a stop that was not needed) |
+
+If a message is on screen, the first click only closes the message and no mark is written.
+
+### The record icon, files and columns
+
+- The **record icon** in the status bar shows while any recording is running.
+- Files go in the top folder of the SD card, named by the date and time they started, as the
+  device's clock has it: `log-YYYYMMDD-HHMMSS.csv`.
+- The device keeps up to 15 seconds of readings in memory between writes to the card. **Before
+  switching off**, wait for the record icon to go out, or use Stop Recording.
+
+Each row is one control step (about 35 a second). The columns, in short:
+
+- `millis`: time in milliseconds.
+- `pressure`, `avg_pressure`: the sensor reading and its average.
+- `arousal`, `motor_speed`, `sensitivity_threshold`: arousal, the motor speed and the Arousal
+  Limit.
+- `detect_state` through `last_interval_ms`: what the orgasm detector is doing.
+- `events`: what happened in that step, such as `edge`, `orgasm`, `denial`, `permit`,
+  `mode_manual`, `mode_auto`, `mode_plugin`, and marks (`mark1` for a knob click).
+
+## Bluetooth accessories
+
+### Pairing
+
+1. Main Menu > Networking > **Enable Bluetooth**: on.
+2. Main Menu > Networking > **Scan for Devices** > **Start Scan...**
+3. Choose your accessory from the list. "Connected!" means it is ready.
+
+Only accessories that one of your installed plugins can drive appear in the list.
+
+**Two accessories at once:** pair the second one the same way. Pairing a second accessory no
+longer disconnects the first.
+
+To disconnect one: Main Menu > Networking > **Connected Accessories**, choose it (DISC).
+
+### Turning Bluetooth off, and Check for Updates
+
+Turning Bluetooth off (Networking > Enable Bluetooth) and Check for Updates both **disconnect
+your accessories first**. You see "Disconnecting accessories..." for a moment. Losing the
+connection is what stops an accessory that runs patterns on its own. If accessories are
+connected, the motor stops and the device switches to manual first, because edging pauses while
+it waits.
+
+If an accessory will not disconnect, you see **"Couldn't disconnect accessories. Try again."**
+Bluetooth stays on (or the update does not start). Try again; if it keeps happening, switch the
+accessory off and retry.
+
+## The stop button and the controls lock
+
+**The middle button (STOP) on the main screen always stops the motor**, even while a message is
+showing. Other buttons only close the message.
+
+**Controls lock.** A plugin (such as smart-lock) or a WebSocket app can lock the device's
+controls. While locked, **all buttons and the knob are ignored, including STOP**. The screen does
+not show the lock, so if nothing responds, the controls may be locked. To unlock, **hold BACK and
+OK (the left and right buttons) together for 5 seconds**. This always works, whatever locked the
+device. Switching the device off and on also clears the lock.
+
+## Apps and the WebSocket API
+
+If you use an app or script that talks to the device over Wi-Fi, the commands and events it can
+use are in [WebSocket.md](WebSocket.md).
+
+## Settings only in config.json
+
+Some settings have no menu item. Change them in `config.json` on the SD card (then restart), or
+with the WebSocket `configSet` command. Each is described in [Configuration.md](Configuration.md):
+
+- `remote_update_url`: the update channel (see [Updates](#update-channels-joining-or-leaving-the-test-channel)).
+- `calibrate_limit_percent`: how high Calibrate Limit sets the suggestion, as a percentage of
+  your squeeze (default 100).
+- `arousal_peak_min_amplitude`: the smallest squeeze that adds to arousal.
+- `arousal_drift_follow_s`: ignore a slow upward drift of the resting pressure.
+- `arousal_decay_mode`: how arousal fades.
+- `pressure_smoothing`, `use_average_values`: averaging of the pressure reading.
+- `update_frequency_hz`: how often the control step runs.
+- `od_auto_rezero_before_orgasm`: let Auto Re-zero act before an orgasm has been reported.

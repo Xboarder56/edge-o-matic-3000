@@ -28,7 +28,8 @@ Maus-Tec support.
 
 ### What's different from upstream
 
-The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). The main points:
+The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). For device owners,
+[doc/UserGuide.md](doc/UserGuide.md) explains what this fork adds and how to use it. The main points:
 
 **2.1.0** (stable)
 
