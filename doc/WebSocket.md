@@ -137,7 +137,7 @@ saved to the card shortly after, and then every client subscribed with `streamRe
 
 **Settings that need a restart** (since 2.1.1-dev.15; `info.features` has `configRestart`). Most settings apply at once. The ones `configSchema`
 marks `"restart": true` are read only when the device starts (Wi-Fi, Bluetooth, the server's port
-and TLS, host name, mDNS, LED brightness, language file): they are stored and saved, but do nothing
+and TLS, host name, mDNS, language file): they are stored and saved, but do nothing
 until the device restarts. When such a setting now holds another value, the reply adds two members;
 they are absent otherwise (sending the value it already has, or a value that is refused or put back,
 adds nothing):
@@ -150,7 +150,7 @@ adds nothing):
 the values; it is left out if the device ran out of memory building it, `restartNeeded` is not.
 Without a `nonce` a reply is sent only when it has these members. To apply them, send
 [`restart`](#restart), which is refused while a session is running. The device menus apply the
-Wi-Fi and Bluetooth switches, the LED brightness and the language at once; a Wi-Fi reconnect from
+Wi-Fi and Bluetooth switches and the language at once; a Wi-Fi reconnect from
 the Networking menu also applies the network settings.
  
 

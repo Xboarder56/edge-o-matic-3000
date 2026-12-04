@@ -349,7 +349,6 @@ plugin is stored and saved, but does nothing until the device restarts. `configS
 | `wifi_ssid`, `wifi_key`, `hostname`, `mdns_enabled`, `websocket_port`, `use_ssl`, `ssl_cacert_path`, `ssl_prvtkey_path` | yes | a Wi-Fi reconnect from the Networking menu |
 | `bt_on` | yes | the Networking menu's Bluetooth switch |
 | `bt_display_name` | yes | (the mDNS instance name also on a Wi-Fi reconnect) |
-| `led_brightness` | yes | the UI Settings menu |
 | `language_file_name` | yes | the language menu. Clearing it back to English applies at once |
 
 `bt_on` turned on while Wi-Fi is on is put back to off unless `force_bt_coex` is set; that is no

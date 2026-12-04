@@ -431,7 +431,7 @@ void test_schema_every_setting_fits_one_page_with_its_help(void) {
 // reads it: at start-up or when Wi-Fi connects, never again while running (doc/Configuration.md).
 static const char* const RESTART_KEYS[] = {
     "wifi_ssid", "wifi_key", "wifi_on", "bt_display_name", "bt_on", "websocket_port", "use_ssl",
-    "ssl_cacert_path", "ssl_prvtkey_path", "hostname", "mdns_enabled", "led_brightness",
+    "ssl_cacert_path", "ssl_prvtkey_path", "hostname", "mdns_enabled",
     "language_file_name",
 };
 #define RESTART_KEY_COUNT (sizeof(RESTART_KEYS) / sizeof(RESTART_KEYS[0]))
@@ -461,6 +461,7 @@ void test_schema_restart_flag_only_on_settings_read_at_start_up(void) {
     TEST_ASSERT_FALSE(find("remote_update_url")->restart);
     TEST_ASSERT_FALSE(find("force_bt_coex")->restart);
     TEST_ASSERT_FALSE(find("motor_max_speed")->restart);
+    TEST_ASSERT_FALSE(find("led_brightness")->restart); // applied by config_defs.c
 
     TEST_ASSERT_EQUAL_STRING(
         "{\"key\":\"mdns_enabled\",\"type\":\"bool\",\"default\":true,\"restart\":true}",
@@ -519,7 +520,7 @@ static void change_mixed(config_t* c) {
     test_strlcpy(c->wifi_ssid, "other", sizeof(c->wifi_ssid)); // restart
     c->motor_max_speed = 200;                                    // live
     test_strlcpy(c->hostname, "eom3k", sizeof(c->hostname));     // same value again
-    c->led_brightness = 10;                                      // restart
+    test_strlcpy(c->wifi_key, "secret12", sizeof(c->wifi_key));  // restart
 }
 static void change_same(config_t* c) {
     test_strlcpy(c->wifi_ssid, "home", sizeof(c->wifi_ssid));
@@ -528,6 +529,7 @@ static void change_same(config_t* c) {
 }
 static void change_live_only(config_t* c) {
     c->motor_max_speed = 255;
+    c->led_brightness = 10;
     test_strlcpy(c->time_zone, "CET-1", sizeof(c->time_zone));
 }
 static void change_path_to_null(config_t* c) {
@@ -542,7 +544,7 @@ void test_restart_changes_list_only_changed_restart_settings(void) {
     set_up_cfg();
     // A configSet that mixes restart and live settings lists the restart ones that changed.
     TEST_ASSERT_EQUAL_size_t(2, restart_changes(&cfg, change_mixed));
-    TEST_ASSERT_EQUAL_STRING("wifi_ssid,led_brightness", changed_keys);
+    TEST_ASSERT_EQUAL_STRING("wifi_ssid,wifi_key", changed_keys);
 
     // The same values again (also a string at a new address) need no restart.
     set_up_cfg();

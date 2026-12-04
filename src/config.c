@@ -36,7 +36,7 @@ CONFIG_DEFS {
     CFG_BOOL(remote_console_enabled, false);
 
     // UI Settings
-    CFG_RESTART(CFG_NUMBER(led_brightness, 128));
+    CFG_NUMBER(led_brightness, 128);
     CFG_NUMBER(screen_dim_seconds, 0);
     CFG_NUMBER(screen_timeout_seconds, 0);
     CFG_BOOL(enable_screensaver, false);

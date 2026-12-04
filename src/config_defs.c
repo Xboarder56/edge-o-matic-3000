@@ -508,6 +508,16 @@ void json_to_config(cJSON* root, config_t* cfg) {
     if (root_version != NULL) cfg->_version = root_version->valueint;
 }
 
+// The knob LED's brightness applied when configSet, `config set` or a plugin changes it. Boot
+// applies the loaded value once in app_main; the UI Settings menu applies its own and writes
+// Config directly, not through here, so nothing is applied twice. The LEDC duty update is short
+// and takes the driver's own lock, so it is safe from the HTTP or plugin task.
+static void _apply_led_brightness(const config_t* cfg, uint8_t before) {
+    if (cfg == &Config && cfg->led_brightness != before) {
+        eom_hal_set_encoder_brightness(cfg->led_brightness);
+    }
+}
+
 static void add_restart_key(const char* key, void* arg) {
     cJSON_AddItemToArray((cJSON*)arg, cJSON_CreateString(key));
 }
@@ -518,12 +528,14 @@ size_t json_to_config_merge(cJSON* root, config_t* cfg, cJSON* restart_keys) {
     // is no change.
     config_restart_snapshot_t before;
     config_restart_snapshot(cfg, &before);
+    uint8_t led_before = cfg->led_brightness;
 
     // A merge applies a partial update (WebSocket configSet), not a config file, so file
     // migrations do not apply. Running them here queued a save and showed "Your config file has
     // updated" on every configSet.
     _config_defs(CFG_MERGE, root, cfg, NULL, NULL, NULL, 0, NULL);
     _validate_config(cfg);
+    _apply_led_brightness(cfg, led_before);
 
     return config_restart_changes(
         cfg, &before, restart_keys != NULL ? add_restart_key : NULL, restart_keys
@@ -533,9 +545,11 @@ size_t json_to_config_merge(cJSON* root, config_t* cfg, cJSON* restart_keys) {
 bool set_config_value(const char* option, const char* value, bool* require_reboot) {
     config_restart_snapshot_t before;
     config_restart_snapshot(&Config, &before);
+    uint8_t led_before = Config.led_brightness;
 
     if (_config_defs(CFG_SET, NULL, &Config, option, value, NULL, 0, NULL)) {
         _validate_config(&Config);
+        _apply_led_brightness(&Config, led_before);
         if (require_reboot != NULL) {
             *require_reboot = config_restart_changes(&Config, &before, NULL, NULL) > 0;
         }
