@@ -13,9 +13,11 @@
 #include "linenoise/linenoise.h"
 #include "tscode.h"
 #include "update_mode.h"
+#include "util/console_policy.h"
 #include "version.h"
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -164,14 +166,22 @@ static void console_task(void* args) {
                 tscode_process_buffer(line, &tscode_handler, out, 256);
                 printf("%s\n", out);
             } else {
-                linenoiseHistoryAdd(line);
-
-                if (_history_file[0] != '\0') {
-                    linenoiseHistorySave(_history_file);
-                }
+                // The line as typed, for the history: splitting it into words changes it.
+                char* typed = strdup(line);
 
                 char* argv[ARGV_MAX] = { 0 };
                 int argc = esp_console_split_argv(line, argv, ARGV_MAX);
+
+                // A line that sets the Wi-Fi password is not kept: history.txt is plain text.
+                if (typed != NULL && console_history_keeps(argc, argv)) {
+                    linenoiseHistoryAdd(typed);
+
+                    if (_history_file[0] != '\0') {
+                        linenoiseHistorySave(_history_file);
+                    }
+                }
+                free(typed);
+
                 console_run_command(argc, argv, &uart_console);
             }
         }

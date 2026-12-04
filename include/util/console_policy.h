@@ -26,6 +26,7 @@ typedef enum {
     CONSOLE_REFUSE_ARGS,     // on the list, but not with these arguments
     CONSOLE_REFUSE_REDIRECT, // "> file" would write a file
     CONSOLE_REFUSE_PATH,     // a path that leaves the SD card ("..")
+    CONSOLE_REFUSE_FILE,     // a file that is not read over the network (history.txt)
 } console_verdict_t;
 
 /** Most characters of a command line taken from the network. */
@@ -36,6 +37,13 @@ typedef enum {
  * Command names must be spelled out: the console's one-letter aliases are refused.
  */
 console_verdict_t console_policy_check(int argc, char* const* argv);
+
+/**
+ * May this typed line, split into words as the console splits it, go into the console's history
+ * (history.txt on the card)? Not a line with a word "wifi_key" in it, in any letter case: the
+ * history would keep the Wi-Fi password ("config set wifi_key ...") in plain text.
+ */
+bool console_history_keeps(int argc, char* const* argv);
 
 /** A sentence for the client saying why not; NULL for CONSOLE_ALLOWED. */
 const char* console_policy_reason(console_verdict_t verdict);

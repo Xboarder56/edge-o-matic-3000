@@ -96,6 +96,8 @@ void test_console_policy_keeps_paths_on_the_card(void);
 void test_console_policy_empty_and_odd_input(void);
 void test_console_policy_list_matches_the_table(void);
 void test_console_policy_names_the_file_of_cat(void);
+void test_console_policy_refuses_the_history_file(void);
+void test_console_history_skips_the_wifi_key(void);
 void test_console_printable_keeps_text_and_line_ends(void);
 void test_console_private_key_text_is_recognised(void);
 void test_console_sanitize_keeps_good_utf8(void);
@@ -228,6 +230,8 @@ int main(void) {
     RUN_TEST(test_console_policy_empty_and_odd_input);
     RUN_TEST(test_console_policy_list_matches_the_table);
     RUN_TEST(test_console_policy_names_the_file_of_cat);
+    RUN_TEST(test_console_policy_refuses_the_history_file);
+    RUN_TEST(test_console_history_skips_the_wifi_key);
     RUN_TEST(test_console_printable_keeps_text_and_line_ends);
     RUN_TEST(test_console_private_key_text_is_recognised);
     RUN_TEST(test_console_sanitize_keeps_good_utf8);

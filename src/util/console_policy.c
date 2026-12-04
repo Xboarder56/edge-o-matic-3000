@@ -44,6 +44,20 @@ static bool leaves_card(const char* path) {
     }
 }
 
+// True for a path whose last part is the console's history file, which can hold old Wi-Fi
+// passwords typed at the USB port. FAT ignores letter case and drops dots and spaces at the end
+// of a name, so "HISTORY.TXT." opens the same file.
+static bool is_history(const char* path) {
+    const char* name = path;
+    for (const char* p = path; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') name = p + 1;
+    }
+    static const char HISTORY[] = "history.txt";
+    size_t len = strlen(name);
+    while (len > 0 && (name[len - 1] == '.' || name[len - 1] == ' ')) len--;
+    return len == sizeof(HISTORY) - 1 && strncasecmp(name, HISTORY, len) == 0;
+}
+
 console_verdict_t console_policy_check(int argc, char* const* argv) {
     if (argc <= 0 || argv == NULL || argv[0] == NULL || argv[0][0] == '\0') {
         return CONSOLE_REFUSE_EMPTY;
@@ -78,7 +92,10 @@ console_verdict_t console_policy_check(int argc, char* const* argv) {
             if (count == 0) return CONSOLE_ALLOWED;
             // The console's commands take a first word like "-b" or "-r" as an option.
             if (args[0][0] == '-') return CONSOLE_REFUSE_ARGS;
-            return leaves_card(args[0]) ? CONSOLE_REFUSE_PATH : CONSOLE_ALLOWED;
+            if (leaves_card(args[0])) return CONSOLE_REFUSE_PATH;
+            // "cat" would print it; "ls" only shows its name.
+            bool shown = ALLOWED[i].args == ARGS_PATH && is_history(args[0]);
+            return shown ? CONSOLE_REFUSE_FILE : CONSOLE_ALLOWED;
         }
     }
 
@@ -92,8 +109,16 @@ const char* console_policy_reason(console_verdict_t verdict) {
     case CONSOLE_REFUSE_ARGS: return "Not with these arguments over the network";
     case CONSOLE_REFUSE_REDIRECT: return "Output cannot be written to a file over the network";
     case CONSOLE_REFUSE_PATH: return "The path leaves the SD card";
+    case CONSOLE_REFUSE_FILE: return "This file cannot be read over the network";
     default: return "This command cannot be run over the network";
     }
+}
+
+bool console_history_keeps(int argc, char* const* argv) {
+    for (int i = 0; i < argc && argv != NULL; i++) {
+        if (argv[i] != NULL && strcasecmp(argv[i], "wifi_key") == 0) return false;
+    }
+    return true;
 }
 
 const char* console_policy_file_arg(int argc, char* const* argv) {

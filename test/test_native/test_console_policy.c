@@ -168,6 +168,42 @@ void test_console_policy_names_the_file_of_cat(void) {
     TEST_ASSERT_FALSE(console_policy_uses_card(0, NULL));
 }
 
+void test_console_policy_refuses_the_history_file(void) {
+    static const char* const lines[] = {
+        "cat history.txt", "CAT HISTORY.TXT", "cat /history.txt", "cat ./History.Txt",
+        "cat plugins/history.txt", "cat history.txt.", "cat history.txt..", "cat \\history.txt",
+    };
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        TEST_ASSERT_EQUAL_MESSAGE(CONSOLE_REFUSE_FILE, check_line(lines[i]), lines[i]);
+    }
+    TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("cat history.txt.bak"));
+    TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("cat history.tx"));
+    TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("cat myhistory.txt"));
+    TEST_ASSERT_EQUAL(CONSOLE_ALLOWED, check_line("ls history.txt"));
+    TEST_ASSERT_NOT_NULL(console_policy_reason(CONSOLE_REFUSE_FILE));
+}
+
+void test_console_history_skips_the_wifi_key(void) {
+    static const char* const skipped[] = {
+        "config set wifi_key secret", "CONFIG SET WIFI_KEY secret", "c s wifi_key secret",
+        "config get wifi_key",
+    };
+    for (size_t i = 0; i < sizeof(skipped) / sizeof(skipped[0]); i++) {
+        char copy[64];
+        char* argv[8];
+        int argc = 0;
+        snprintf(copy, sizeof(copy), "%s", skipped[i]);
+        for (char* w = strtok(copy, " "); w != NULL && argc < 8; w = strtok(NULL, " ")) {
+            argv[argc++] = w;
+        }
+        TEST_ASSERT_FALSE_MESSAGE(console_history_keeps(argc, argv), skipped[i]);
+    }
+    char cfg[] = "config", set[] = "set", ssid[] = "wifi_ssid", name[] = "home";
+    char* kept[] = { cfg, set, ssid, name };
+    TEST_ASSERT_TRUE(console_history_keeps(4, kept));
+    TEST_ASSERT_TRUE(console_history_keeps(0, NULL));
+}
+
 void test_console_printable_keeps_text_and_line_ends(void) {
     for (int c = 0; c < 256; c++) {
         bool kept = (c >= 0x20 && c != 0x7F) || c == '\n' || c == '\r' || c == '\t';
