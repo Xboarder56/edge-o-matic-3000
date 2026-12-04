@@ -9,7 +9,8 @@ Upstream (`MausTec/edge-o-matic-3000`) no longer accepts contributions, and its
 This fork keeps it buildable and self-hosted:
 
 * `lib/mt-actions` -> [Xboarder56/mt-actions](https://github.com/Xboarder56/mt-actions):
-  a verified reconstruction of mt-actions v1.3.2 (see that repo for how it was validated).
+  a verified reconstruction of mt-actions (v1.3.3 from 2.1.1, plus thread-safety fixes for
+  Bluetooth accessories; see that repo for how it was validated).
 * Maus-Tec-hosted dependencies are mirrored here. The exact commits the release pins are
   protected by an `eom3k-v2.1.0-rc.1` tag in each fork:
   [eom-hal-dist](https://github.com/Xboarder56/eom-hal-dist) (precompiled HAL),
@@ -21,6 +22,49 @@ This fork keeps it buildable and self-hosted:
   publish a GitHub Release and update both update channels (see below) with the app image (`eom3k-firmware-<version>.bin` since 2.1.0-rc.5,
   `firmware.bin` before), `bootloader.bin`, `partitions.bin` and `plugin-api.json`. The app image
   is what USB flashing writes at `0x10000` and what the on-device updater downloads.
+
+This is community firmware, not an official Maus-Tec release: report problems here, not to
+Maus-Tec support.
+
+### What's different from upstream
+
+The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). The main points:
+
+**2.1.0** (stable)
+
+* **Stability:** the HTTP/WebSocket server no longer locks up, boot no longer freezes, a bad
+  setting (in `config.json`, over WebSocket or from a plugin) is rejected instead of crashing the
+  device, and a failed Bluetooth connection no longer freezes it.
+* **Updates:** a bad update rolls back on its own, SD-card installs handle errors and can be
+  retried, the motor and accessories stay stopped during an update, and a separate test channel
+  carries numbered test builds (below).
+* **Memory:** much more free memory, enough to run several plugins.
+* **Bluetooth:** two accessories can stay connected; pairing a second no longer drops the first.
+* **Plugins:** HTTP(S) requests, Bluetooth reads, notifications and encryption, byte and crypto
+  helpers, a session-only threshold offset, and access to automatic mode and the denial count
+  ([doc/PluginHostAPI.md](doc/PluginHostAPI.md)).
+* **WebSocket API:** a state snapshot, denial reset, button lock, plugin triggers, connected
+  devices and more events ([doc/WebSocket.md](doc/WebSocket.md)).
+* **Recordings:** correct CSV columns, a save every 15 seconds, an events column (edges, denials,
+  orgasms, mode changes), and working average pressure.
+
+**2.1.1** (in test builds)
+
+* **Edging timing:** decay, ramp and detector timing follow the real clock, so the feel no longer
+  changes when the device is busy (screen, Wi-Fi, SD logging). Profiles tuned on 2.1.0 feel the
+  same.
+* **Orgasm detector:** optional Auto Re-zero un-sticks a detector stuck after a lasting pressure
+  change (a re-inflated plug, a change of position).
+* **Edging:** optional Early Stop (stops as soon as a squeeze would cross the limit, never later
+  than before) and Calibrate Limit (measures your rest level and squeezes and suggests an Arousal
+  Limit; nothing changes without your OK).
+* **Recordings:** optional automatic recording of every automatic session (with three minutes
+  after it ends), marks set with a knob click or over WebSocket, and `recording` in the WebSocket
+  state.
+* **Bluetooth:** an accessory disconnecting no longer crashes the device, and turning Bluetooth
+  off or checking for updates disconnects accessories first.
+* **Safety:** the stop button on the main screen works even while a message is showing.
+* Every setting is documented in [doc/Configuration.md](doc/Configuration.md).
 
 ### Update channels and test builds
 
