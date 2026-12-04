@@ -106,8 +106,9 @@ JavaScript; only `--dev` keeps it, and the firmware build never passes it. There
 `?ws=<address>` points a page opened from `localhost` at another device or mock. It must never
 reach the firmware: a link with `?ws=` could otherwise point the page at any server, which could
 show the motor as stopped while it runs, swallow STOP, and receive plugin uploads. `build_page.py`
-fails the build if the production page reads the URL's query at all (`location.search`,
-`URLSearchParams`, a `ws` parameter) or still has a dev marker (`PROD_FORBIDDEN`).
+fails the build if the production page reads the URL at all (`location.search`, `location.href`,
+`URLSearchParams`, a `ws` parameter) or still has a dev marker (`PROD_FORBIDDEN`). To change pages,
+use `location.hash`.
 
 **Without a device:** `web/ui/dev/mock_device.py` is a pretend device (needs the Python package
 `websockets`, version 13 or later). It serves the page from `web/ui/src`, rebuilt on every load (the
