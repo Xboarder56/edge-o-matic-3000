@@ -65,6 +65,9 @@ The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). For device owne
 * **Bluetooth:** an accessory disconnecting no longer crashes the device, and turning Bluetooth
   off or checking for updates disconnects accessories first.
 * **Safety:** the stop button on the main screen works even while a message is showing.
+* **Web page:** the device serves its own control page at `http://<device address>/ui`: live
+  chart, mode and motor, every setting, recordings, plugins, diagnostics, and a STOP button on
+  every page ([doc/WebUI.md](doc/WebUI.md)).
 * Every setting is documented in [doc/Configuration.md](doc/Configuration.md).
 
 ### Update channels and test builds
