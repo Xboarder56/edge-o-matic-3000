@@ -8,8 +8,10 @@
 #include "esp_system.h"
 #include "system/event_manager.h"
 #include "ui/toast.h"
+#include "util/json_scan.h"
 #include "util/list.h"
 #include "util/strcase.h"
+#include "util/transfer.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <esp_log.h>
@@ -115,6 +117,20 @@ void action_manager_load_plugin(const char* path) {
 
     if (result != fsize) {
         ESP_LOGE(TAG, "Failed to read entire plugin file: %s", path);
+        goto cleanup;
+    }
+
+    // An upload deeper than this is refused, but a file copied onto the card is not checked
+    // there. cJSON recurses once per level, on the stack of the task that loads plugins.
+    int depth = json_scan_depth(buffer, fsize);
+    if (depth > TRANSFER_PLUGIN_MAX_DEPTH) {
+        ESP_LOGE(
+            TAG,
+            "Plugin file nested %d levels deep, at most %d: not loaded: %s",
+            depth,
+            TRANSFER_PLUGIN_MAX_DEPTH,
+            path
+        );
         goto cleanup;
     }
 

@@ -34,9 +34,15 @@ extern "C" {
 #define TRANSFER_LOG_NAME_MAX 64
 
 /**
- * Deepest JSON nesting accepted in an uploaded plugin. Known plugins reach 15. The loader parses
- * the file on the main task at start-up, about 130 bytes of stack a level: a file nested deeper
- * than that stack holds would crash the device at every start.
+ * Deepest JSON nesting accepted in a plugin: refused at upload, and skipped at start-up
+ * (action_manager_load_plugin) for a file copied onto the card. Known plugins reach 15.
+ *
+ * The loader parses the file at start-up on the IDF main task (app_main), whose stack is
+ * CONFIG_ESP_MAIN_TASK_STACK_SIZE 6144 + 512 = 6656 bytes (sdkconfig.defaults; freed when
+ * app_main returns). cJSON's parse_value takes 128 bytes a level (parse_object and parse_array
+ * are inlined into it): at 24 levels that is 25 frames, 3.2 KB, plus about 0.4 KB for the
+ * callers, 3.6 KB in all, leaving about 3 KB for an interrupt's frame and a log line. With the
+ * old 3072-byte setting (3584) a file at this depth overflowed the stack at every start.
  */
 #define TRANSFER_PLUGIN_MAX_DEPTH 24
 
