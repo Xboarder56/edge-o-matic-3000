@@ -56,7 +56,7 @@ time and are unchanged.
 | `cooldown_random_ms` | 1000 | Up to this much random time added to each cooldown. 0 for none. |
 | `arousal_holdoff_ms` | 1000 | After the motor restarts, arousal is not checked against the limit for this long. |
 | `vibration_mode` | 1 | 1 Ramp/Stop (ramp up, stop at the limit), 2 Depletion, 3 Enhancement, 4 Pattern. |
-| `pressure_smoothing` | 5 | Number of readings averaged, 1-255. A change applies on the next control tick; no restart needed. |
+| `pressure_smoothing` | 5 | Number of readings averaged, 1-255. A change over `configSet`, from a plugin or the console applies on the next control tick, without a restart. |
 | `use_average_values` | false | Use the averaged pressure for arousal (smoother, slower). |
 | `arousal_decay_rate`, `arousal_decay_mode` | 60, 0 | See the timing table. |
 | `arousal_peak_min_amplitude` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
