@@ -13,6 +13,7 @@ static command_err_t cmd_config_list(int argc, char** argv, console_t* console) 
 
     if (buffer == NULL) {
         fprintf(console->out, "Failed to serialize current config.\n");
+        cJSON_Delete(root);
         return CMD_FAIL;
     }
 
