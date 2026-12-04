@@ -62,6 +62,7 @@ time and are unchanged.
 | `arousal_peak_min_amplitude` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
 | `arousal_early_stop` | false | Early Stop. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Early Stop" below. |
 | `calibrate_limit_percent` | 100 | "Calibrate Limit" (Edging Settings) suggests an Arousal Limit of this percentage of your measured squeeze. 25-300. Config file and API only, not in the menu. See "Calibrating your limit" below. |
+| `arousal_limit_floor_percent` | 0 | Limit Floor (Edging Settings). How far a plugin may lower the limit for a session: never below this percentage of the Arousal Limit. 0-100; 0 is off. See "Limit Floor" below. |
 | `arousal_drift_follow_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
 
 ### Early Stop (`arousal_early_stop`)
@@ -158,6 +159,33 @@ What to know:
 - The squeezes are real squeezes to the rest of the firmware: arousal rises, and the orgasm
   detector and plugins see them.
 - The numbers are written to the log, and `getState` reports the last result as `calibration`.
+
+### Limit Floor (`arousal_limit_floor_percent`)
+
+A plugin can move the limit for the length of a session without changing your setting: it gives
+an offset, and the motor stops at the Arousal Limit plus that offset (the plugin function
+`set_arousal_threshold_offset`). The offset is never saved and goes back to 0 on the return to
+manual. Until now the only lower end was 10, whatever your Arousal Limit.
+
+`arousal_limit_floor_percent` (Edging Settings: "Limit Floor", in steps of 5) sets a lower end
+that follows your own setting: the limit in use never goes below that percentage of the Arousal
+Limit. With an Arousal Limit of 600 and a floor of 50, a plugin can bring the limit down to 300
+and no further, whatever offset it asks for. 100 means a plugin cannot lower it at all.
+
+- **Off (0) by default.** With 0 everything is as before: same limit for every offset.
+- It only holds an offset back from *lowering* the limit. An offset that raises the limit is not
+  limited by it.
+- It does not hold back changes to the Arousal Limit itself: the knob, the menu, the API, and a
+  plugin that changes the saved limit (`set_arousal_threshold`, `increment_arousal_threshold`) work
+  as before. The floor is a percentage of whatever the Arousal Limit is at the moment.
+- It is a guard against a plugin that goes further than you meant, not against one written to get
+  round it: a plugin with the permission to write system settings can change this setting too.
+- Why have one: with a very low limit the motor stops at the first small squeeze and can stay
+  stopped, because arousal no longer gets back under the limit. In the control simulation (four
+  synthetic six-minute sessions replayed, not a person), a limit of 285 lowered by 250 stopped the
+  motor once at the start of each session and never started it again. Held at 50 % (142), the
+  motor ran for 58 % of the time with 89 stops; with no offset it ran 84 % with 61 stops.
+- Set it before you enable a plugin that lowers the limit by itself. 50 is a reasonable start.
 
 ## Orgasm detector
 

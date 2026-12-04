@@ -57,6 +57,7 @@ CONFIG_DEFS {
     CFG_NUMBER(arousal_drift_follow_s, 0);
     CFG_BOOL(arousal_early_stop, false);
     CFG_NUMBER(calibrate_limit_percent, 100);
+    CFG_NUMBER(arousal_limit_floor_percent, 0);
 
     // Orgasm Detection Settings
     CFG_ENUM(od_mode, orgasm_detect_mode_t, OD_MODE_AUTO);

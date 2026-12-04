@@ -157,7 +157,8 @@ static int host_increment_arousal_threshold(
  * Adjust the arousal (sensitivity) threshold for the current session only. Edging decisions use
  * the saved threshold plus this offset (minimum 10). Negative values make the device stop
  * sooner. The offset is never saved and resets to 0 when the device returns to manual mode.
- * Replaces any previous offset.
+ * Replaces any previous offset. If the user has set arousal_limit_floor_percent, the result is
+ * not taken below that percentage of the saved threshold, whatever the offset.
  *
  * @plugin set_arousal_threshold_offset
  * @module arousal

@@ -31,6 +31,15 @@ arousal value itself is worked out as before. In simulation a squeeze from rest 
 only just have stayed under the limit, and the arousal value in a denial event can be below the
 limit. See doc/Configuration.md, "Early Stop".
 
+**Limit Floor: new setting `arousal_limit_floor_percent`, off (0) by default** (Edging Settings:
+"Limit Floor", 0-100 in steps of 5). A plugin can lower the limit for a session with an offset
+(`set_arousal_threshold_offset`); until now it could take it down to 10 whatever your Arousal
+Limit. With a floor, the limit in use never goes below that percentage of the Arousal Limit: at
+50, a plugin can halve it and no more. It does not limit an offset that raises the limit, and it
+does not hold back the knob, the menu or a plugin that changes the Arousal Limit itself. With 0
+nothing changes (the control simulation prints the same bytes as before, with and without plugin
+offsets). See doc/Configuration.md, "Limit Floor". Not yet tried on a device.
+
 **Calibrate Limit** (Edging Settings, under "Arousal Limit"): measures your resting pressure,
 noise and squeeze size and suggests an Arousal Limit (squeeze size x the new setting
 `calibrate_limit_percent`, default 100; config file and API only). Manual mode only; eight

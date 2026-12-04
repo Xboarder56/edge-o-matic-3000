@@ -10,6 +10,7 @@
 #include "system/websocket_handler.h"
 #include "ui/ui.h"
 #include "update_mode.h"
+#include "util/arousal_limit.h"
 #include "util/i18n.h"
 #include "util/running_average.h"
 #include <math.h>
@@ -580,9 +581,12 @@ int orgasm_control_get_arousal_threshold(void) {
 // Written by the plugin task, read by the main task; an aligned int store is atomic here.
 static volatile int threshold_offset;
 
+// Arousal Limit + the plugin's offset, held at arousal_limit_floor_percent of the Arousal Limit
+// (off by default) and never below 10.
 int orgasm_control_get_effective_threshold(void) {
-    int threshold = Config.sensitivity_threshold + threshold_offset;
-    return threshold >= 10 ? threshold : 10;
+    return arousal_limit_effective(
+        Config.sensitivity_threshold, threshold_offset, Config.arousal_limit_floor_percent
+    );
 }
 
 void orgasm_control_set_threshold_offset(int offset) {

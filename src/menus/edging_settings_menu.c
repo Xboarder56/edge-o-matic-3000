@@ -8,6 +8,7 @@
 #include "ui/page.h"
 #include "ui/toast.h"
 #include "ui/ui.h"
+#include "util/arousal_limit.h"
 #include "util/i18n.h"
 #include "util/unit_str.h"
 #include <math.h>
@@ -106,6 +107,16 @@ static const ui_input_toggle_t AROUSAL_EARLY_STOP_INPUT = {
     .input.help = AROUSAL_EARLY_STOP_HELP,
 };
 
+// How far a plugin's session offset may lower the limit (util/arousal_limit.h). 0 is off.
+static const ui_input_numeric_t AROUSAL_LIMIT_FLOOR_INPUT = {
+    UnsignedInputValues(
+        "Limit Floor", &Config.arousal_limit_floor_percent, UNIT_PERCENT, on_config_save
+    ),
+    .max = AROUSAL_LIMIT_FLOOR_PERCENT_MAX,
+    .step = 5,
+    .input.help = AROUSAL_LIMIT_FLOOR_PERCENT_HELP
+};
+
 // "Calibrate Limit" measures the resting pressure and the size of a squeeze and suggests an
 // Arousal Limit (pages/calibrate.c). It needs manual mode and the motor off. The item is always
 // listed, and says what is missing when it cannot start: the mode can change while this menu is
@@ -174,6 +185,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     // The page pointer only marks the row for edging_settings_menu_return().
     ui_menu_add_item(m, _("Calibrate Limit"), on_calibrate, (void*)&PAGE_CALIBRATE);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_EARLY_STOP_INPUT);
+    ui_menu_add_input(m, (ui_input_t*)&AROUSAL_LIMIT_FLOOR_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&SENSOR_SENSITIVITY_INPUT);
 }
 

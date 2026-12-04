@@ -93,6 +93,12 @@ void test_bl_link_without_a_peer_just_ends(void);
 void test_bl_only_the_latest_abandoned_peer_is_tracked(void);
 void test_bl_table_holds_the_stack_maximum(void);
 
+// test_arousal_limit.c
+void test_arousal_limit_off_is_unchanged(void);
+void test_arousal_limit_floor_value(void);
+void test_arousal_limit_floor_holds_offset(void);
+void test_arousal_limit_floor_properties(void);
+
 // test_toast_state.c
 void test_toast_same_task_replaces_its_toast(void);
 void test_toast_other_task_does_not_overwrite_a_refusal(void);
@@ -208,5 +214,9 @@ int main(void) {
     RUN_TEST(test_toast_wrap_long_word_stays_within_the_line_buffer);
     RUN_TEST(test_toast_wrap_never_exceeds_the_line_and_loses_no_text);
     RUN_TEST(test_toast_wrap_matches_the_old_layout_where_that_was_sound);
+    RUN_TEST(test_arousal_limit_off_is_unchanged);
+    RUN_TEST(test_arousal_limit_floor_value);
+    RUN_TEST(test_arousal_limit_floor_holds_offset);
+    RUN_TEST(test_arousal_limit_floor_properties);
     return UNITY_END();
 }
