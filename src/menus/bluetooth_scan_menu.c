@@ -15,6 +15,24 @@ static const char* TAG = "bluetooth_scan_menu";
 
 static void update_scan_item(const ui_menu_t* m);
 
+typedef struct {
+    const ble_addr_t* addr;
+    bool found;
+} bound_find_t;
+
+// Called within the driver instance walk, which pins the peer.
+static void find_bound_cb(peer_t* peer, void* arg) {
+    bound_find_t* f = (bound_find_t*)arg;
+    if (ble_addr_cmp(&peer->addr, f->addr) == 0) f->found = true;
+}
+
+// Whether a driver plugin holds a live connection to this address.
+static bool is_bound(const ble_addr_t* addr) {
+    bound_find_t f = { .addr = addr, .found = false };
+    plugin_driver_enumerate(find_bound_cb, &f);
+    return f.found;
+}
+
 static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
     if (m == NULL || item == NULL || item->arg == NULL) return;
     const peer_t* listed = (const peer_t*)item->arg;
@@ -54,9 +72,16 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
     rc = bluetooth_manager_connect(peer);
 
     if (rc == BLE_HS_EDONE) {
+        // NimBLE still has a link to this address: either a driver has it, or it is a link that
+        // is being dropped (e.g. no driver matched it a moment ago).
         plugin_driver_claim_end();
+        bool bound = is_bound(&peer->addr);
         free(peer); // No GAP events — we must free
-        ui_toast("%s", _("Already connected."));
+        if (bound) {
+            ui_toast("%s", _("Already connected."));
+        } else {
+            ui_toast("%s", _("Still disconnecting. Try again."));
+        }
     } else if (rc == BLUETOOTH_CONNECT_NO_RESULT) {
         // NimBLE never reported the outcome and may still reference peer: leave it allocated
         // (bluetooth_manager drops a link that still comes up; its release frees peer).

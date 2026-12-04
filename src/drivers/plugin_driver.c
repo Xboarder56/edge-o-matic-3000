@@ -499,6 +499,13 @@ void plugin_driver_bluetooth_stopped(void) {
     mta_driver_instance_foreach(stopped_cb, NULL);
 }
 
+bool plugin_driver_release_pending(void) {
+    portENTER_CRITICAL(&_release_lock);
+    bool pending = _released != NULL;
+    portEXIT_CRITICAL(&_release_lock);
+    return pending;
+}
+
 static peer_t* take_released(void) {
     peer_t* peer = NULL;
 

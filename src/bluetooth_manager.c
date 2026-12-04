@@ -129,12 +129,21 @@ void bluetooth_manager_init(void) {
 
     if (_running) return;
     _ble_connect_sem = xSemaphoreCreateBinary();
-    // Nothing from a previous run can still arrive: the host task has ended.
+    // Nothing from a previous run can still arrive: the host task has ended. deinit stopped only
+    // with nothing counted, so a count left now is a link that came up after its check (a late
+    // result of an abandoned attempt) and whose DISCONNECT the stop never delivered. Nothing owns
+    // that peer any more (it has no driver), so it leaks, as with NO_RESULT. Clear the count, or
+    // Bluetooth could never be turned off again. A link whose DISCONNECT did arrive is queued on
+    // the plugin task, which ends its count when it frees it: leave the count to it then.
+    bool releasing = plugin_driver_release_pending();
     portENTER_CRITICAL(&connection_lock);
+    unsigned stale = releasing ? 0 : connections;
+    if (!releasing) connections = 0;
     attempt_state = ATTEMPT_NONE;
     attempt_peer = NULL;
     live_count = 0;
     portEXIT_CRITICAL(&connection_lock);
+    if (stale != 0) ESP_LOGE(TAG, "Clearing %u connection(s) left from the last run", stale);
 
     esp_nimble_hci_and_controller_init();
     nimble_port_init();
@@ -352,10 +361,22 @@ bool bluetooth_manager_disconnect_all(void) {
     if (timeout_ms < BLUETOOTH_DISCONNECT_MIN_WAIT_MS) timeout_ms = BLUETOOTH_DISCONNECT_MIN_WAIT_MS;
     if (timeout_ms > BLUETOOTH_DISCONNECT_MAX_WAIT_MS) timeout_ms = BLUETOOTH_DISCONNECT_MAX_WAIT_MS;
 
+    // Once no link is up, what is still counted is being released on the plugin task (a plugin's
+    // disconnect handler can take a while): allow it a little longer, within the same cap.
+    uint32_t releasing_ms = timeout_ms + BLUETOOTH_DISCONNECT_RELEASE_EXTRA_MS;
+    if (releasing_ms > BLUETOOTH_DISCONNECT_MAX_WAIT_MS) releasing_ms = BLUETOOTH_DISCONNECT_MAX_WAIT_MS;
+
     TickType_t start = xTaskGetTickCount();
     while (bluetooth_manager_has_connections()) {
-        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(timeout_ms)) {
-            ESP_LOGW(TAG, "Accessories still connected after %u ms", (unsigned)timeout_ms);
+        portENTER_CRITICAL(&connection_lock);
+        bool links_up = live_count != 0;
+        portEXIT_CRITICAL(&connection_lock);
+        uint32_t limit_ms = links_up ? timeout_ms : releasing_ms;
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(limit_ms)) {
+            ESP_LOGW(
+                TAG, "Accessories still connected after %u ms (%s)", (unsigned)limit_ms,
+                links_up ? "link up" : "not released"
+            );
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(20));

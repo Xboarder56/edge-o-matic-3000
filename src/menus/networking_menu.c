@@ -32,17 +32,23 @@ static void on_bluetooth_state_save(int value, int final, UI_INPUT_ARG_TYPE arg)
     if (!final) return;
 
     if (!value) {
+        // The toggle has already stored "off". Bluetooth is still on until deinit succeeds, so
+        // say so meanwhile: a config save during the wait (a plugin can trigger one) must not
+        // write "off" to the file if Bluetooth then stays on.
+        Config.bt_on = true;
+
         // Disconnect accessories first. Losing the link is what stops an accessory that runs
         // patterns on its own: a plugin's disconnect handler runs only after the link is gone, so
         // it cannot write to the accessory any more. Bluetooth can only stop once no connection
         // is left (a plugin could still be calling NimBLE for one).
-        if (bluetooth_manager_has_connections() &&
-            orgasm_control_get_output_mode() != OC_MANUAL_CONTROL) {
-            // The wait blocks this task, so the control loop stops running: in automatic (or
-            // plugin) control nothing would react to arousal meanwhile and a denial could be
-            // missed. Stop the motor and switch to manual first.
+        if (bluetooth_manager_has_connections()) {
+            // The wait blocks this task, so the UI and the control loop stop: stop the motor (the
+            // knob can't be used meanwhile), and leave automatic or plugin control, in which
+            // nothing would react to arousal and a denial could be missed.
             orgasm_control_set_motor_speed(0);
-            orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
+            if (orgasm_control_get_output_mode() != OC_MANUAL_CONTROL) {
+                orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
+            }
         }
         bool stopped = menu_disconnect_accessories(); // shows why if not
         if (stopped && !bluetooth_manager_deinit()) {
@@ -50,12 +56,11 @@ static void on_bluetooth_state_save(int value, int final, UI_INPUT_ARG_TYPE arg)
             ui_toast("%s", _("Couldn't turn Bluetooth off. Try again."));
         }
         if (!stopped) {
-            // Bluetooth stays on. The toggle has already stored "off": put it back, and don't
-            // save it.
-            Config.bt_on = true;
+            // Bluetooth stays on, and Config.bt_on says so; don't save.
             ui_reenter_menu();
             return;
         }
+        Config.bt_on = false;
     } else if (!bluetooth_manager_start()) {
         ui_toast("%s", _("Bluetooth off:\nlow memory."));
     }

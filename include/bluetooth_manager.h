@@ -73,6 +73,8 @@ bool bluetooth_manager_has_connections(void);
 #define BLUETOOTH_DISCONNECT_MIN_WAIT_MS 3000
 #define BLUETOOTH_DISCONNECT_MARGIN_MS 1000
 #define BLUETOOTH_DISCONNECT_MAX_WAIT_MS 10000
+// Extra time once every link is down but the plugin task is still releasing one.
+#define BLUETOOTH_DISCONNECT_RELEASE_EXTRA_MS 2000
 
 // Asks every connected accessory to disconnect (every link that is up, whether a plugin claimed
 // it or not), then waits (polling) until each connection has been

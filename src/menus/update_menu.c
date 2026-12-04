@@ -79,10 +79,13 @@ static void on_local_update_found(const um_update_info_t* info, void* arg) {
 }
 
 static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
-    // Stop the motor and edging first: disconnecting accessories below blocks this task, so the
-    // control loop does not run meanwhile.
-    orgasm_control_set_motor_speed(0);
-    orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
+    // Disconnecting accessories below blocks this task, so the control loop does not run
+    // meanwhile: stop the motor and edging first, but only if there is anything to wait for, so a
+    // refused update does not end a session for nothing.
+    if (bluetooth_manager_has_connections()) {
+        orgasm_control_set_motor_speed(0);
+        orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
+    }
 
     // Some BLE drivers run independent patterns. There is no shared stop/ack command, so
     // disconnect them; losing the link is what stops them. Each plugin's disconnect handler runs

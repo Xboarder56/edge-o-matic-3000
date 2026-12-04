@@ -66,10 +66,10 @@ in the Networking menu, or choosing Check for Updates, now disconnects connected
 first ("Disconnecting accessories..."); losing the connection is what stops an accessory that
 runs patterns on its own. If one won't disconnect, it says so ("Couldn't disconnect accessories.
 Try again.") and leaves Bluetooth on. It waits only until the accessories are gone, and gives
-up after as long as a connection can take to drop (about 3.5 seconds, at most 10). Meanwhile
-the motor is stopped and the device switches to manual mode (Check for Updates always; turning
-Bluetooth off only if automatic or plugin control was running), because edging control pauses
-while it waits.
+up after as long as a connection can take to drop (about 3.5 seconds, at most 10). If there
+are accessories to wait for, the motor is stopped and the device switches to manual mode first,
+because edging control pauses while it waits. Check for Updates still stops the motor and
+switches to manual once the update screen opens.
 In 2.1.0, turning Bluetooth off stopped it under the running plugins, which could crash, and the
 Update menu asked you to disconnect them yourself.
 
