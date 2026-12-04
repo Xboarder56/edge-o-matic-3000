@@ -2,13 +2,51 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0e1116">
+<!-- No favicon request: the device has four sockets and nothing to spare for it. -->
 <link rel="icon" href="data:,">
 <title>Edge-o-Matic 3000</title>
 <style>/*@CSS@*/</style>
 </head>
 <body>
-<p>placeholder</p>
+<!-- Icons: one inline sprite, used as <svg><use href="#i-name"></svg>. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="i-live" viewBox="0 0 24 24"><path d="M2 12h4l3-8 4 16 3-8h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+<symbol id="i-control" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
+<symbol id="i-plugins" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-device" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+</defs>
+</svg>
+
+<header class="top">
+<div class="brand">Edge-o-Matic</div>
+<nav class="tabs tabs-top" id="nav-top" aria-label="Pages"></nav>
+<div class="status">
+<span class="pill rec" id="rec-pill" hidden></span>
+<span class="pill lock" id="lock-pill" hidden></span>
+<button type="button" class="pill conn" id="conn-pill" data-state="connecting">Connecting</button>
+</div>
+</header>
+
+<div id="banners"></div>
+
+<main id="main"></main>
+
+<footer class="bottom">
+<div id="savebar" class="savebar" hidden></div>
+<button type="button" id="stop" class="stop" data-state="offline">STOP</button>
+<nav class="tabs tabs-bottom" id="nav-bottom" aria-label="Pages"></nav>
+</footer>
+
+<div id="modal-root"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<noscript><p class="noscript">This page needs JavaScript.</p></noscript>
 <script>/*@JS@*/</script>
 </body>
 </html>
