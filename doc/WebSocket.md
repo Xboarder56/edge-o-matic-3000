@@ -48,7 +48,8 @@ build supports (since 2.1.1):
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
-                 "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl"],
+                 "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
+                 "clientList", "pluginRemove"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -415,12 +416,45 @@ connecting without waiting for `readings`. Supports `nonce`.
 |freeHeap|Numeric|Free internal heap, bytes|
 |readingsDropped|Numeric|Since 2.1.1 (feature `readingsDropped`): `readings` frames that were due to this connection at its rate but not sent, because the network had not yet taken the earlier ones or free heap was below 20480 bytes. Counted from when the connection opened. See `readings`, "Memory and dropped readings"|
 |readingsSkipped|Numeric|Since 2.1.1 (feature `readingsDropped`): control samples since power-on for which no `readings` frame was built at all while a client was subscribed (free heap below 20480 bytes, or the device still busy sending the previous one). These are lost for every subscriber|
+|clients|Numeric|Since 2.1.1 (feature `clientList`): WebSocket connections open now, this one included. Plain HTTP requests are not counted. `clientList` says who they are|
+|readingsSubscribers|Numeric|Since 2.1.1 (feature `clientList`): how many of them are subscribed to `readings`|
 |fwVersion|String|Firmware version|
 |millis|Numeric|Millisecond timestamp|
 
 **Example:**
 ```json
 "getState": {"nonce": 7}
+```
+
+### `clientList`
+Since 2.1.1 (feature `clientList`). Lists every WebSocket connection, so you can see who else is
+connected and what they take, for example an app that connected by itself and is subscribed to
+readings. Supports `nonce`. The reply is `{"clients": [...]}`, one object per connection:
+
+|Field|Type|Description|
+|---|---|---|
+|id|Numeric|The connection's number: no other connection since power-on has had it|
+|you|Boolean|Only on your own connection: `true`|
+|ip, port|String, Numeric|The other end's address and port (`ip` is `""` if it could not be read)|
+|connectedMs|Numeric|How long it has been connected, ms|
+|readingsHz|Numeric|The `readings` rate it asked for (`streamReadings`), to 0.1 Hz; 0 if not subscribed|
+|events|Boolean|Subscribed to `streamEvents`|
+|readingsDropped|Numeric|As in `getState`, for that connection|
+|lastCommandAgoMs|Numeric|How long ago it last sent a command, ms. Absent if it has sent none|
+
+The device has no access control on its network (no password, token or Origin check: the owner's
+decision), so any client on the network can see these addresses, as it can already do everything
+else.
+
+```json
+"clientList": {"nonce": 3}
+```
+```json
+"clientList": {"nonce": 3, "clients": [
+    {"id": 7, "you": true, "ip": "192.0.2.10", "port": 52144, "connectedMs": 1520, "readingsHz": 0,
+     "events": false, "readingsDropped": 0, "lastCommandAgoMs": 0},
+    {"id": 4, "ip": "192.0.2.23", "port": 50311, "connectedMs": 3604112, "readingsHz": 14.9,
+     "events": true, "readingsDropped": 12, "lastCommandAgoMs": 3603990}]}
 ```
 
 ### `resetDenials`
@@ -571,7 +605,8 @@ Refused with `code`:
 |`crc_mismatch`, `name_mismatch`|At the end: the checksum differs; the file's `"name"` (in the reply as `pluginName`) is not `name`. The upload has ended.|
 |`write_failed`|The card could not be written, or did not hold what was sent. The upload has ended.|
 
-After an error that ends the upload the plugin that was installed before is still in place.
+Installing over a plugin that was removed (`pluginRemove`) and then installed again deletes the old
+`plugin.off`. After an error that ends the upload the plugin that was installed before is still in place.
 The device does not check what the plugin does, only that the loader can read it: a plugin runs
 with the permissions it asks for, as one copied to the card does.
 ```json
@@ -582,6 +617,35 @@ with the permissions it asks for, as one copied to the card does.
 "pluginInstall": {"name": "smart-lock", "next": 28713, "version": "0.2.0",
                   "path": "/plugins/smart-lock/plugin.json", "replaced": true,
                   "restartNeeded": true, "installed": true}
+```
+
+### `pluginRemove`
+Since 2.1.1 (`info.features` has `pluginRemove`). Turns a plugin off from the next restart by
+renaming its file from `.json` to `.off` (`plugin.json` becomes `plugin.off`). Nothing is deleted:
+to have the plugin back, rename the file back on the card, or install it again with
+`pluginInstall`. Its settings in `/plugincfg` stay. A running plugin is not stopped; it runs
+until the device restarts.
+
+`{"name"}`: the plugin's `"name"`, as for `pluginInstall`. Every file the plugin could be loaded
+from is renamed: the one it was loaded from, `/plugins/<name>/plugin.json` and
+`/plugins/<name>.json`. A `.off` left by an earlier removal is replaced, and a `plugin.prev` left
+by an install that was cut short is deleted; while a `plugin.off` is there, the device never puts
+a `plugin.prev` back at start-up. An upload of the same plugin that is under way ends.
+
+The reply has `removed: true`, `paths` (the `.off` files on the card) and `restartNeeded` (the
+plugin is loaded now, so it runs until a restart). Removing again before the restart answers the
+same; nothing more is renamed.
+
+Refused with `code`, like `pluginInstall`: `session_active`, `updating`, `no_sd`,
+`invalid_argument` (the name), `not_found` (no `.json` or `.off` file of this name; `removed` is
+`false`), `write_failed` (a rename failed; sending the command again finishes the job), `no_memory`
+(nothing was renamed).
+```json
+"pluginRemove": {"name": "smart-lock"}
+```
+```json
+"pluginRemove": {"name": "smart-lock", "paths": ["/plugins/smart-lock/plugin.off"],
+                 "removed": true, "restartNeeded": true}
 ```
 
 ### `logList`

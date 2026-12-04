@@ -13,6 +13,7 @@
 #include "util/list.h"
 #include "util/redact.h"
 #include "util/ws_backpressure.h"
+#include "util/ws_peer.h"
 #include <errno.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -60,6 +61,9 @@ static SemaphoreHandle_t _server_lock = NULL;
 #define WS_BROADCAST_MAX_PENDING 8
 static uint8_t _pending_jobs = 0;
 static bool _readings_pending = false;
+
+// Next connection's clientList id. Only the httpd task opens connections.
+static uint32_t _next_client_id = 1;
 
 // Number of clients subscribed to readings. Written on the httpd task, read by the main loop to
 // decide whether to build a readings frame at all.
@@ -429,6 +433,59 @@ esp_err_t websocket_broadcast(cJSON* root, int broadcast_flags) {
     return ESP_OK;
 }
 
+int websocket_client_count(void) {
+    int count = 0;
+    websocket_client_t* client = NULL;
+    list_foreach(_client_list, client) {
+        if (_is_websocket(client)) count++;
+    }
+    return count;
+}
+
+int websocket_readings_subscriber_count(void) {
+    return _readings_subscribers;
+}
+
+static bool _add_client(cJSON* array, const websocket_client_t* client, bool self, int64_t now_ms) {
+    cJSON* entry = cJSON_CreateObject();
+    if (entry == NULL) return false;
+    bool readings = (client->broadcast_flags & WS_BROADCAST_READINGS) != 0;
+    // The rate asked for, to 0.1 Hz; 0 when not subscribed.
+    double hz = readings && client->readings_interval_ms > 0
+                    ? (double)(int)(10000.0 / client->readings_interval_ms + 0.5) / 10.0
+                    : 0;
+
+    bool ok = cJSON_AddNumberToObject(entry, "id", client->id) != NULL &&
+              (!self || cJSON_AddBoolToObject(entry, "you", true) != NULL) &&
+              cJSON_AddStringToObject(entry, "ip", client->peer) != NULL &&
+              cJSON_AddNumberToObject(entry, "port", client->port) != NULL &&
+              cJSON_AddNumberToObject(entry, "connectedMs", now_ms - client->connected_ms) != NULL &&
+              cJSON_AddNumberToObject(entry, "readingsHz", hz) != NULL &&
+              cJSON_AddBoolToObject(
+                  entry, "events", (client->broadcast_flags & WS_BROADCAST_EVENTS) != 0
+              ) != NULL &&
+              cJSON_AddNumberToObject(entry, "readingsDropped", client->readings_dropped) != NULL &&
+              (client->last_command_ms == 0 ||
+               cJSON_AddNumberToObject(
+                   entry, "lastCommandAgoMs", now_ms - client->last_command_ms
+               ) != NULL);
+    if (!ok || !cJSON_AddItemToArray(array, entry)) {
+        cJSON_Delete(entry);
+        return false;
+    }
+    return true;
+}
+
+bool websocket_add_client_list(cJSON* array, const websocket_client_t* self) {
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    websocket_client_t* client = NULL;
+    list_foreach(_client_list, client) {
+        if (!_is_websocket(client)) continue;
+        if (!_add_client(array, client, client == self, now_ms)) return false;
+    }
+    return true;
+}
+
 static void _json_add_error(cJSON* root, const char* error) {
     const char* err_key = "error";
     if (root == NULL || !cJSON_IsObject(root)) {
@@ -544,13 +601,23 @@ void websocket_run_commands(cJSON* commands, cJSON* response, websocket_client_t
 }
 
 esp_err_t websocket_open_fd(httpd_handle_t hd, int sockfd) {
-    char ipstr[INET6_ADDRSTRLEN];
-    struct sockaddr_in6 addr;
+    // The server's socket is IPv6 and takes IPv4 too: an IPv4 peer comes as ::ffff:a.b.c.d.
+    char ipstr[INET6_ADDRSTRLEN] = "";
+    uint16_t port = 0;
+    struct sockaddr_storage addr;
     socklen_t addr_size = sizeof(addr);
-    if (getpeername(sockfd, (struct sockaddr*)&addr, &addr_size) < 0) {
-        ipstr[0] = '\0';
-    } else {
-        inet_ntop(AF_INET6, &addr.sin6_addr, ipstr, sizeof(ipstr));
+    if (getpeername(sockfd, (struct sockaddr*)&addr, &addr_size) == 0) {
+        if (addr.ss_family == AF_INET6) {
+            struct sockaddr_in6* in6 = (struct sockaddr_in6*)&addr;
+            if (!ws_peer_ipv4_text(in6->sin6_addr.s6_addr, ipstr, sizeof(ipstr))) {
+                inet_ntop(AF_INET6, &in6->sin6_addr, ipstr, sizeof(ipstr));
+            }
+            port = ntohs(in6->sin6_port);
+        } else if (addr.ss_family == AF_INET) {
+            struct sockaddr_in* in4 = (struct sockaddr_in*)&addr;
+            inet_ntop(AF_INET, &in4->sin_addr, ipstr, sizeof(ipstr));
+            port = ntohs(in4->sin_port);
+        }
     }
 
     ESP_LOGI(TAG, "websocket_open_fd(hd: %p, sockfd: %d) => IP: %s", hd, sockfd, ipstr);
@@ -575,6 +642,11 @@ esp_err_t websocket_open_fd(httpd_handle_t hd, int sockfd) {
     client->readings_interval_ms = 0;
     client->readings_next_ms = 0;
     client->readings_dropped = 0;
+    client->id = _next_client_id++;
+    strlcpy(client->peer, ipstr, sizeof(client->peer));
+    client->port = port;
+    client->connected_ms = esp_timer_get_time() / 1000;
+    client->last_command_ms = 0;
     list_add(&_client_list, client);
     // Let ESP-IDF handle cleanup of client context on socket close:
     httpd_sess_set_ctx(hd, sockfd, client, free);
@@ -685,6 +757,8 @@ esp_err_t websocket_handler(httpd_req_t* req) {
             if (req->sess_ctx == NULL) {
                 ESP_LOGE(TAG, "Request session context was NULL!");
             } else {
+                ((websocket_client_t*)req->sess_ctx)->last_command_ms =
+                    esp_timer_get_time() / 1000;
                 websocket_run_commands(command, response, (websocket_client_t*)req->sess_ctx);
             }
         }

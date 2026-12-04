@@ -247,6 +247,16 @@ void test_ring_write_csv_after_an_error_takes_rows_but_writes_none(void);
 void test_ring_two_threads_lose_nothing_uncounted(void);
 // end of test_sample_ring.c
 
+// test_plugin_files.c
+void test_plugin_file_swap_ext(void);
+void test_plugin_file_candidates(void);
+void test_plugin_file_prev_never_brings_back_a_removed_plugin(void);
+void test_plugin_file_remove_action(void);
+// test_ws_peer.c
+void test_ws_peer_ipv4_mapped_is_shown_as_ipv4(void);
+void test_ws_peer_other_ipv6_is_left_to_inet_ntop(void);
+void test_ws_peer_too_small_a_buffer_is_refused(void);
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -459,5 +469,12 @@ int main(void) {
     RUN_TEST(test_ws_heap_floor_sits_between_backlog_and_normal_use);
     RUN_TEST(test_ws_stall_starts_on_the_first_miss_and_expires_at_the_timeout);
     RUN_TEST(test_ws_stall_clock_restarts_after_a_frame_goes_out);
+    RUN_TEST(test_plugin_file_swap_ext);
+    RUN_TEST(test_plugin_file_candidates);
+    RUN_TEST(test_plugin_file_prev_never_brings_back_a_removed_plugin);
+    RUN_TEST(test_plugin_file_remove_action);
+    RUN_TEST(test_ws_peer_ipv4_mapped_is_shown_as_ipv4);
+    RUN_TEST(test_ws_peer_other_ipv6_is_left_to_inet_ntop);
+    RUN_TEST(test_ws_peer_too_small_a_buffer_is_refused);
     return UNITY_END();
 }

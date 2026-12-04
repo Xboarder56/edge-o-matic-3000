@@ -48,6 +48,10 @@ restarts the device or touches files.
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
+  Connections and plugin removal check (firmware with "clientList" and "pluginRemove"): opens a
+  second connection and finds it in clientList and the getState counts; then checks what
+  pluginRemove refuses. No plugin is removed (it asks for one that is not on the card).
+    python ws_contract.py <device-ip> --clients
 """
 
 import argparse
@@ -1060,6 +1064,51 @@ async def recording(url):
     return check.ok
 
 
+async def clients(url):
+    check = Checks()
+    connect = dict(open_timeout=5, max_size=2**20)
+    async with websockets.connect(url, **connect) as ws, websockets.connect(url, **connect) as other:
+        features = (await ask(ws, "info")).get("features", [])
+        if not check("info.features has clientList and pluginRemove",
+                     "clientList" in features and "pluginRemove" in features, features):
+            return False
+
+        # The other connection subscribes; info is the barrier (streamEvents has no reply).
+        await other.send(json.dumps({"streamReadings": {"hz": 10}, "streamEvents": True}))
+        await ask(other, "info")
+        entries = (await ask(ws, "clientList")).get("clients", [])
+        # Only counts and keys are printed: the entries hold this network's addresses.
+        keys = {"id", "ip", "port", "connectedMs", "readingsHz", "events", "readingsDropped"}
+        check("every entry has " + ", ".join(sorted(keys)),
+              entries and all(keys <= set(e) for e in entries), f"{len(entries)} entries")
+        check("exactly one entry is marked you", sum(1 for e in entries if e.get("you")) == 1,
+              f"{sum(1 for e in entries if e.get('you'))}")
+        ids = [e.get("id") for e in entries]
+        check("ids are distinct", len(set(ids)) == len(ids), ids)
+        theirs = [e for e in entries if not e.get("you") and e.get("readingsHz") == 10 and
+                  e.get("events") is True and "lastCommandAgoMs" in e]
+        check("the other connection shows readings at 10 Hz and events", len(theirs) == 1,
+              f"{len(theirs)} match")
+        state = await ask(ws, "getState")
+        counts = {k: state.get(k) for k in ("clients", "readingsSubscribers")}
+        check("getState counts both connections and the subscriber",
+              (counts["clients"] or 0) >= 2 and (counts["readingsSubscribers"] or 0) >= 1, counts)
+        await other.send(json.dumps({"streamReadings": False}))
+
+        for bad in ("", "../config", "a/b", "a.json", ".hidden", "x" * 33, 7, None):
+            reply = await ask(ws, "pluginRemove", {"name": bad})
+            check(f"pluginRemove name {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        reply = await ask(ws, "pluginRemove", {"name": "ws-contract-no-such-plugin"})
+        if state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0:
+            check(f"pluginRemove refused in {state.get('runMode')} with the motor at "
+                  f"{state.get('motor')}", reply.get("code") == "session_active", reply)
+        else:
+            check("pluginRemove of a plugin not on the card: not_found",
+                  reply.get("code") == "not_found" and reply.get("removed") is False, reply)
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -1076,6 +1125,7 @@ def main():
     g.add_argument("--logs", action="store_true")
     g.add_argument("--serial", action="store_true")
     g.add_argument("--recording", action="store_true")
+    g.add_argument("--clients", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -1097,6 +1147,8 @@ def main():
         sys.exit(0 if asyncio.run(serial(url)) else 1)
     if a.recording:
         sys.exit(0 if asyncio.run(recording(url)) else 1)
+    if a.clients:
+        sys.exit(0 if asyncio.run(clients(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

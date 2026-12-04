@@ -75,6 +75,9 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     // Readings this connection missed because it or the device could not keep up (2.1.1).
     if (client != NULL) cJSON_AddNumberToObject(response, "readingsDropped", client->readings_dropped);
     cJSON_AddNumberToObject(response, "readingsSkipped", websocket_readings_skipped());
+    // Who else is here (2.1.1, feature clientList): WebSocket connections, and readings subscribers.
+    cJSON_AddNumberToObject(response, "clients", websocket_client_count());
+    cJSON_AddNumberToObject(response, "readingsSubscribers", websocket_readings_subscriber_count());
     cJSON_AddStringToObject(response, "fwVersion", EOM_VERSION);
     cJSON_AddNumberToObject(response, "millis", esp_timer_get_time() / 1000);
     return CMD_OK;
@@ -83,6 +86,27 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
 static const websocket_command_t cmd_get_state_s = {
     .command = "getState",
     .func = &cmd_get_state,
+};
+
+/**
+ * {"clientList": {}} -> {"clientList": {"clients": [{"id", "you", "ip", "port", "connectedMs",
+ * "readingsHz", "events", "readingsDropped", "lastCommandAgoMs"}]}}: every WebSocket connection.
+ */
+static command_err_t cmd_client_list(cJSON* command, cJSON* response, websocket_client_t* client) {
+    if (client == NULL) return CMD_NOT_FOUND;
+
+    cJSON* clients = cJSON_AddArrayToObject(response, "clients");
+    if (clients == NULL || !websocket_add_client_list(clients, client)) {
+        cJSON_DeleteItemFromObject(response, "clients");
+        websocket_add_error(response, "Out of memory", "no_memory");
+        return CMD_FAIL;
+    }
+    return CMD_OK;
+}
+
+static const websocket_command_t cmd_client_list_s = {
+    .command = "clientList",
+    .func = &cmd_client_list,
 };
 
 /**
@@ -334,6 +358,7 @@ static const websocket_command_t cmd_get_devices_s = {
 
 void api_register_state(void) {
     websocket_register_command(&cmd_get_state_s);
+    websocket_register_command(&cmd_client_list_s);
     websocket_register_command(&cmd_reset_denials_s);
     websocket_register_command(&cmd_mark_s);
     websocket_register_command(&cmd_recording_start_s);

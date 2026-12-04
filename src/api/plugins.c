@@ -1,6 +1,7 @@
 /**
  * Plugin management over the WebSocket (2.1.1): "pluginInstall" puts a plugin's JSON on the SD
  * card, in chunks. The plugin is loaded at the next restart, like one copied to the card by hand.
+ * "pluginRemove" renames a plugin's file to .off, so that it is not loaded at the next restart.
  *
  * All commands run on the HTTP server task, one at a time, so the upload state needs no lock.
  */
@@ -15,6 +16,7 @@
 #include "update_mode.h"
 #include "util/base64.h"
 #include "util/i18n.h"
+#include "util/plugin_files.h"
 #include "util/transfer.h"
 #include <errno.h>
 #include <stdio.h>
@@ -217,13 +219,18 @@ static bool _verify_file(void) {
  * aside first and comes back if the new one cannot take its place. A power cut between the two
  * renames leaves the old file as plugin.prev and no plugin.json: the next start puts it back
  * (action_manager_load_all_plugins). A plugin loaded from a flat /plugins/<name>.json file is not
- * restored that way.
+ * restored that way. A plugin.off from an earlier pluginRemove goes first: next to it, the boot
+ * would take plugin.prev for a removed plugin's and leave it.
  */
 static bool _put_in_place(void) {
-    char backup[INSTALL_PATH_MAX];
+    char backup[INSTALL_PATH_MAX], off[INSTALL_PATH_MAX];
     _sibling(backup, install.target, BACKUP_EXT);
     bool existed = _exists(install.target);
 
+    if (existed && plugin_file_swap_ext(off, sizeof(off), install.target, JSON_EXT, PLUGIN_FILE_OFF)) {
+        unlink(off);
+        if (_exists(off)) return false;
+    }
     unlink(backup);
     if (existed && rename(install.target, backup) != 0) return false;
     if (rename(install.temp, install.target) != 0) {
@@ -379,6 +386,107 @@ static const websocket_command_t cmd_plugin_install_s = {
     .func = &cmd_plugin_install,
 };
 
+/**
+ * {"pluginRemove": {"name": "foo"}}: turn plugin foo off from the next restart, by renaming its
+ * file plugin.json (or <file>.json) to plugin.off. Nothing is deleted but a plugin.prev left by an
+ * install, and the plugin's settings in /plugincfg stay. A running plugin is not unloaded: freeing
+ * it while its driver instances live is not safe, so it runs until the restart.
+ *
+ * Every file the plugin may load from is turned off: the one it was loaded from, and
+ * /plugins/<name>/plugin.json and /plugins/<name>.json, of which the loader only takes the first
+ * it finds. The reply is built before anything is renamed, so that running short of memory
+ * changes nothing; a rename that fails stops there, and sending the command again finishes it.
+ */
+static command_err_t
+cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
+    cJSON* name_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "name") : NULL;
+    const char* name = cJSON_IsString(name_item) ? name_item->valuestring : NULL;
+
+    if (!transfer_valid_plugin_name(name)) {
+        return _fail(
+            response, "name must be 1 to 32 letters, digits, '-' or '_', as in the plugin's \"name\"",
+            "invalid_argument"
+        );
+    }
+    if (cJSON_AddStringToObject(response, "name", name) == NULL) {
+        return _fail(response, "Out of memory", "no_memory");
+    }
+    if (_refused(response)) return CMD_FAIL;
+
+    const char* mount = eom_hal_get_sd_mount_point();
+    const char* loaded = action_manager_get_plugin_path(name);
+    char files[PLUGIN_FILE_CANDIDATES_MAX][PLUGIN_FILE_PATH_MAX];
+    size_t count = plugin_file_candidates(files, mount, name, loaded);
+    bool rename_it[PLUGIN_FILE_CANDIDATES_MAX] = { false };
+    size_t found = 0;
+
+    cJSON* paths = cJSON_AddArrayToObject(response, "paths");
+    bool ok = paths != NULL;
+    for (size_t i = 0; ok && i < count; i++) {
+        char off[PLUGIN_FILE_PATH_MAX];
+        if (!plugin_file_swap_ext(off, sizeof(off), files[i], JSON_EXT, PLUGIN_FILE_OFF)) continue;
+
+        plugin_remove_action_t action = plugin_file_remove_action(_exists(files[i]), _exists(off));
+        if (action == PLUGIN_REMOVE_NONE) continue;
+        rename_it[i] = action == PLUGIN_REMOVE_RENAME;
+        found++;
+        ok = cJSON_AddItemToArray(paths, cJSON_CreateString(off + strlen(mount)));
+    }
+    ok = ok && cJSON_AddBoolToObject(response, "removed", found > 0) != NULL &&
+         cJSON_AddBoolToObject(response, "restartNeeded", found > 0 && loaded != NULL) != NULL;
+    if (!ok) {
+        cJSON_DeleteItemFromObject(response, "paths");
+        cJSON_DeleteItemFromObject(response, "removed");
+        return _fail(response, "Out of memory", "no_memory");
+    }
+    if (found == 0) {
+        cJSON_DeleteItemFromObject(response, "paths");
+        cJSON_DeleteItemFromObject(response, "restartNeeded");
+        return _fail(response, "No plugin file of this name on the SD card", "not_found");
+    }
+
+    // An upload of this plugin would bring the file back when it finishes.
+    if (install.active && !strcmp(install.name, name)) _abandon();
+
+    size_t renamed = 0;
+    for (size_t i = 0; i < count; i++) {
+        // Gone already: another spelling of a path renamed above.
+        if (!rename_it[i] || !_exists(files[i])) continue;
+        char off[PLUGIN_FILE_PATH_MAX], prev[PLUGIN_FILE_PATH_MAX];
+        plugin_file_swap_ext(off, sizeof(off), files[i], JSON_EXT, PLUGIN_FILE_OFF);
+        plugin_file_swap_ext(prev, sizeof(prev), files[i], JSON_EXT, PLUGIN_FILE_PREV);
+
+        // FAT cannot rename onto a file: a plugin.off from an earlier removal makes way. The
+        // plugin.prev goes after the rename; the boot leaves it alone next to a plugin.off.
+        unlink(off);
+        if (rename(files[i], off) != 0) {
+            ESP_LOGE(TAG, "Could not rename %s to %s", files[i], off);
+            cJSON_DeleteItemFromObject(response, "paths");
+            cJSON_DeleteItemFromObject(response, "removed");
+            cJSON_DeleteItemFromObject(response, "restartNeeded");
+            return _fail(response, "Writing to the SD card failed", "write_failed");
+        }
+        unlink(prev);
+        renamed++;
+        ESP_LOGI(TAG, "Plugin %s removed: %s is now %s", name, files[i], off);
+    }
+
+    if (renamed > 0) {
+        if (loaded != NULL) {
+            ui_toast("%s\n%s\n%s", _("Plugin removed:"), name, _("Restart to unload it."));
+        } else {
+            ui_toast("%s\n%s", _("Plugin removed:"), name);
+        }
+    }
+    return CMD_OK;
+}
+
+static const websocket_command_t cmd_plugin_remove_s = {
+    .command = "pluginRemove",
+    .func = &cmd_plugin_remove,
+};
+
 void api_register_plugins(void) {
     websocket_register_command(&cmd_plugin_install_s);
+    websocket_register_command(&cmd_plugin_remove_s);
 }
