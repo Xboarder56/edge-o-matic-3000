@@ -160,6 +160,12 @@ blocks instead of one block each: another 2.6 KB less for smart-lock, 1.6 KB for
 0.9 KB for sensitivity-per-denial. With all three changes smart-lock takes 21.2 KB once loaded,
 where it took 27.0 KB (figures from a model of the device's memory, not measured on a device).
 
+Example plugin. [`examples/plugins/adaptive-limit`](examples/plugins/adaptive-limit) is an example of
+a plugin that lowers the limit a little while edges come quickly and gives it back when they stop,
+within bounds, for the session only. It is not installed and not part of a release, is off until
+enabled, and is meant to be used with a Limit Floor. It has been run on the plugin runtime on a
+computer, not on a device.
+
 HTTPS server (`use_ssl`, off by default). The server's task was started with the plain server's
 4 KB stack instead of the 10 KB the TLS server asks for, because our settings were copied over
 the TLS defaults. It now keeps the larger stack. Not tried on a device; with `use_ssl` off nothing

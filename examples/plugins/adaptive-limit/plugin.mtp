@@ -1,0 +1,215 @@
+# Adaptive Limit: example feature plugin for the Edge-o-Matic 3000 (firmware 2.1.1 or newer)
+#
+# An example of a rule that changes the arousal limit during a session. It is not installed by
+# default and is switched off until you enable it in its settings.
+#
+# The rule:
+# - A denial that comes within "Quick Edge Secs" of the one before means the edges are coming
+#   fast: the limit is lowered by "Step %" of your Arousal Limit, so the next stop comes sooner.
+# - When "Give Back Secs" pass without a denial, one step is given back, until the limit is your
+#   own again.
+# - The total is never more than "Max Lower %", and the limit is never raised above your own.
+#
+# Guard rails:
+# - It uses set_arousal_threshold_offset(): the change is for this session only and is never
+#   saved. The firmware clears it when the device returns to manual mode.
+# - Set Edging Settings > Limit Floor on the device before you enable this. The floor is kept by
+#   the firmware whatever a plugin asks for; "Max Lower %" is this plugin's own bound, and a bug in
+#   a plugin cannot get past the floor.
+# - A rule like this feeds itself: a lower limit makes the next stop come sooner, which counts as
+#   another quick edge. That is why the steps are small, the total is bounded and the default
+#   bound is low. If the motor hardly runs, lower "Max Lower %" or turn the plugin off.
+#
+# Time is counted in whole seconds (millis() / 1000, which the tick event also carries in
+# milliseconds). Plugin arithmetic is in 32-bit floats and a number that does not fit an integer
+# must not be stored in one: a difference of two millisecond times can be that after the clock
+# wraps round (24.8 days of uptime), a difference of two second counts never is. So a window of
+# 20 seconds is 20 whole seconds, give or take one.
+#
+# License: MIT
+#
+defplugin AdaptiveLimit do
+  @display_name "Adaptive Limit"
+  @version      "0.1.0"
+  @sdk_version  "~> 1.1.0"
+  @type         "feature"
+  @description  "Example: lowers the arousal limit a little while edges come quickly, and gives it back when they stop"
+  @author       "Edge-o-Matic 3000 community firmware"
+  @license      "MIT"
+  @platforms    ["file:../../api/eom3k-2.1.0-rc.7.json"]
+  @permissions  ["arousal:read", "arousal:write", "ui:notify"]
+
+  config do
+    # Enable Adaptive Limit
+    bool enabled = false
+
+    # Step %
+    int step_pct = 2, min: 1, max: 10
+
+    # Max Lower %
+    int max_pct = 10, min: 1, max: 50
+
+    # Quick Edge Secs
+    int quick_s = 20, min: 5, max: 120
+
+    # Give Back Secs
+    int calm_s = 60, min: 10, max: 600
+
+    # Show Messages
+    bool show_toasts = false
+  end
+
+  globals do
+    # 1 from the start of an automatic session until the device returns to manual
+    int session = 0
+    # Percentage of the Arousal Limit currently taken off (0 = no change)
+    int lowered_pct = 0
+    # Arousal Limit the applied offset was computed from
+    int applied_limit = 0
+    # 1 once a denial has been seen in this session
+    int have_denial = 0
+    # Second (uptime) of the last denial
+    int last_denial_s = 0
+    # Second from which the time without a denial is counted
+    int calm_from_s = 0
+    # Second of the last check in the tick handler (once a second is enough)
+    int last_check_s = 0
+  end
+
+  # Write the offset for `pct` of the current Arousal Limit. Always writes (the firmware call is
+  # idempotent), so the device never keeps an offset the plugin no longer believes in.
+  def push(int pct) do
+    int limit
+    int offset
+
+    limit = get_arousal_threshold()
+    offset = round(0 - (limit * pct / 100))
+    set_arousal_threshold_offset(offset)
+    $applied_limit = limit
+    return offset
+  end
+
+  # Set the lowered percentage, and say so when it changed.
+  def apply(int pct) do
+    int prev
+
+    prev = $lowered_pct
+    push(pct)
+    $lowered_pct = pct
+
+    if config.show_toasts and pct != prev do
+      notify(concat("Adaptive limit -", to_string(pct), "%"))
+    end
+    return 1
+  end
+
+  # Forget the session and remove this plugin's change.
+  def reset() do
+    int none
+
+    none = 0
+    if $lowered_pct != 0 do
+      set_arousal_threshold_offset(none)
+    end
+    # Globals are assigned from a local inside `def`.
+    $lowered_pct = none
+    $applied_limit = none
+    $have_denial = none
+    $last_denial_s = none
+    $calm_from_s = none
+    $last_check_s = none
+    return 1
+  end
+
+  on :mode_set with mode do
+    if mode == 0 do
+      # Manual ends the session. The firmware clears the offset too; writing 0 here also covers
+      # a denial that was being handled while the mode changed.
+      set_arousal_threshold_offset(0)
+      $session = 0
+      reset()
+    end
+
+    if mode == 1 do
+      if $session == 0 do
+        $session = 1
+        reset()
+      else
+        # Automatic selected again during a session: send the offset again in case the firmware
+        # cleared it without the plugin hearing of it.
+        if config.enabled and $lowered_pct > 0 do
+          push($lowered_pct)
+        end
+      end
+    end
+
+    # mode 2 (a plugin holds the motor) keeps the session and its offset.
+  end
+
+  on :orgasm_denial do
+    int now
+    int since
+    int pct
+
+    return 0 unless config.enabled
+    return 0 if $session == 0
+
+    now = round(millis() / 1000)
+
+    if $have_denial == 1 do
+      since = now - $last_denial_s
+      # A negative difference is the clock wrapping round: no quick edge then.
+      if since >= 0 and since < config.quick_s do
+        pct = $lowered_pct + config.step_pct
+        if pct > config.max_pct do
+          pct = config.max_pct
+        end
+        apply(pct)
+      end
+    end
+
+    $have_denial = 1
+    $last_denial_s = now
+    $calm_from_s = now
+  end
+
+  on :tick with now_ms do
+    int now
+    int since
+    int pct
+
+    unless config.enabled do
+      if $lowered_pct != 0 do
+        reset()
+      end
+      return 0
+    end
+
+    # Nothing lowered: nothing to give back or to follow, and no host call.
+    return 0 if $session == 0
+    return 0 if $lowered_pct == 0
+
+    # Once a second is enough.
+    now = round(now_ms / 1000)
+    return 0 if now == $last_check_s
+    $last_check_s = now
+
+    # Give one step back after a calm stretch (or if the clock wrapped round).
+    since = now - $calm_from_s
+    if since < 0 or since >= config.calm_s do
+      pct = $lowered_pct - config.step_pct
+      if pct < 0 do
+        pct = 0
+      end
+      $calm_from_s = now
+      apply(pct)
+      return 0
+    end
+
+    # Follow a change of the Arousal Limit (the knob in automatic mode), so that the cut stays
+    # the same percentage of it.
+    if get_arousal_threshold() != $applied_limit do
+      push($lowered_pct)
+    end
+  end
+end
