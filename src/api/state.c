@@ -17,10 +17,12 @@
 #include "system/diagnostics.h"
 #include "system/websocket_handler.h"
 #include "ui/control_lock.h"
+#include "util/wall_clock.h"
 #include "version.h"
 #include "wifi_manager.h"
 #include <ctype.h>
 #include <string.h>
+#include <time.h>
 
 static const char* TAG = "api/state";
 
@@ -52,6 +54,23 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(response, "recordingDropped", data_logger_get_dropped());
     // An SD card was mounted at power-on (a card taken out later is not noticed) (2.1.1-dev.15).
     cJSON_AddBoolToObject(response, "sdCard", eom_hal_get_sd_size_bytes() > 0);
+    // The open recording file (also while a stopped one is still being saved) and how long the
+    // running one has been recording; null when there is none (2.1.1-dev.15).
+    char recording_name[48];
+    uint32_t elapsed_ms;
+    if (data_logger_get_recording_name(recording_name, sizeof(recording_name))) {
+        cJSON_AddStringToObject(response, "recordingName", recording_name);
+    } else {
+        cJSON_AddNullToObject(response, "recordingName");
+    }
+    if (data_logger_get_recording_elapsed_ms(&elapsed_ms)) {
+        cJSON_AddNumberToObject(response, "recordingElapsedMs", elapsed_ms);
+    } else {
+        cJSON_AddNullToObject(response, "recordingElapsedMs");
+    }
+    // The clock: set at all (by a time server or setTime), and by a time server (SNTP).
+    cJSON_AddBoolToObject(response, "timeValid", wall_clock_epoch_valid((int64_t)time(NULL)));
+    cJSON_AddBoolToObject(response, "timeSynced", wifi_manager_time_synced());
 
     cJSON* lock = cJSON_AddObjectToObject(response, "lock");
     cJSON_AddBoolToObject(lock, "locked", control_lock_is_locked());

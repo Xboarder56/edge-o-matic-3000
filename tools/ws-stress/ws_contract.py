@@ -1232,6 +1232,17 @@ def check_diag_state(check, st, label=""):
           (isinstance(rssi, int) and -127 <= rssi < 0), rssi)
     check(f"{label}resetReason is a known name", st.get("resetReason") in RESET_REASONS,
           st.get("resetReason"))
+    name, elapsed = st.get("recordingName", "missing"), st.get("recordingElapsedMs", "missing")
+    check(f"{label}recordingName and recordingElapsedMs follow recording",
+          (name is None or (isinstance(name, str) and name.startswith("log-") and
+                            name.endswith(".csv"))) and
+          (elapsed is None or (isinstance(elapsed, int) and elapsed >= 0)) and
+          (elapsed is not None) == (st.get("recording") is True) and
+          (not st.get("recording") or name is not None),
+          {"recording": st.get("recording"), "recordingName": name, "recordingElapsedMs": elapsed})
+    tv, ts = st.get("timeValid"), st.get("timeSynced")
+    check(f"{label}timeValid and timeSynced are booleans, synced only if valid",
+          isinstance(tv, bool) and isinstance(ts, bool) and (tv or not ts), [tv, ts])
     gap, at, now = st.get("controlGapMaxMs"), st.get("controlGapMaxAt"), st.get("millis")
     check(f"{label}controlGapMaxMs and controlGapMaxAt", isinstance(gap, int) and
           isinstance(at, int) and gap >= 0 and 0 <= at <= now and (gap == 0) == (at == 0),

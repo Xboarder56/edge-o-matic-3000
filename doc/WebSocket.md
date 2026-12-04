@@ -594,6 +594,10 @@ before the reset. Any other value changes nothing.
 |recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
 |recordingDropped|Numeric|Since 2.1.1 (feature `recordingControl`): rows the running recording has lost, or else the last one since power-on, because the SD card fell more than about 1.3 s (at 100 Hz; 3.8 s at the usual 34 Hz) behind. Normally 0. A lost row's events and marks go into the next row, so the file shows a gap in `millis` but no lost event.|
 |sdCard|Boolean|Since 2.1.1-dev.15: an SD card was mounted at power-on. The card is mounted only then, so a card taken out later is not noticed (and one put in later is not used) until a restart. `getSDStatus` has its size|
+|recordingName|String or null|Since 2.1.1-dev.15: the file name of the open recording (`"log-20261204-101500.csv"`, as `logList` names it), also while a stopped one is still being saved; `null` if none is open|
+|recordingElapsedMs|Numeric or null|Since 2.1.1-dev.15: ms since the running recording started; `null` when none is running|
+|timeValid|Boolean|Since 2.1.1-dev.15: the clock is set (reads 2025 or later), by a time server or `setTime`. Recordings are named by date only then|
+|timeSynced|Boolean|Since 2.1.1-dev.15: the clock was set from a time server (SNTP) in this start|
 |calibration|Object|Only present after "Calibrate Limit" (Edging Settings) has reached its result since power-on (since 2.1.1, feature `calibration`): `{"rest", "noise", "squeeze", "suggested"}` in sensor counts, `"pickup"` (noise with the motor running; absent if the motor check was skipped or stopped) and `"applied"` (the suggested limit was made the Arousal Limit). See doc/Configuration.md, "Calibrating your limit".|
 |lock|Object|`{"locked": bool, "reason": string}`: the button/encoder lock|
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|

@@ -99,6 +99,12 @@ data_logger_request(bool start, uint32_t timeout_ms, data_logger_reply_t* reply)
 bool data_logger_get_recording_name(char* out, size_t size);
 
 /**
+ * @brief Milliseconds since the running recording started, into `out`. Safe from any task.
+ * @return false (and `out` 0) if no recording is running.
+ */
+bool data_logger_get_recording_elapsed_ms(uint32_t* out);
+
+/**
  * @brief Write a mark into the open recording: the next row gets "mark<id>" in its events column.
  *
  * Safe from any task. Every call with a valid id is also sent to WebSocket clients that

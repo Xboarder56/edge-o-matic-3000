@@ -484,6 +484,15 @@ bool data_logger_is_recording(void) {
     return logger_state.active;
 }
 
+bool data_logger_get_recording_elapsed_ms(uint32_t* out) {
+    // Two aligned 32-bit reads: the start is set before active, and only the control task sets
+    // either.
+    bool active = logger_state.active;
+    uint32_t start_ms = (uint32_t)logger_state.recording_start_ms;
+    *out = active ? (uint32_t)(esp_timer_get_time() / 1000) - start_ms : 0;
+    return active;
+}
+
 bool data_logger_file_open(void) {
     return logger_state.active || writer_running();
 }
