@@ -135,13 +135,91 @@ let through). It has not yet been tried on a person; see [Configuration.md](Conf
 
 Main Menu > Orgasm Settings
 
-### What the orgasm detector does, and doesn't do
+### How orgasm detection works
 
-The detector watches the pressure for an actual orgasm: a long clench, or a regular series of
-contractions. When it sees one it reports it: in recordings, to plugins and to WebSocket apps.
+**The idea.** The detector watches the pressure for an actual orgasm. It first waits for a
+**clench**: the pressure rises a set amount above your resting pressure (Sustained Threshold),
+once arousal is high enough (Arousal Gate). From there, one of two rules reports an orgasm:
 
-It does **not** stop or start the motor. Edging (arousal, the Arousal Limit and denials) works
-separately. The only way the detector affects the motor is **Clench Arousal Boost**, below.
+- **The rhythm rule:** a series of contractions, evenly spaced (Rhythm Interval Min to Max apart,
+  no more uneven than Rhythm Variance). After Rhythmic Min Peaks of them, it reports an orgasm.
+- **The long-clench rule (Sustained Fallback):** the clench has lasted Sustained Fallback (5 s)
+  without letting go for longer than Sustained Dropout.
+
+An optional third rule, the **relaxation rule** (Relax Gate, off by default, for testing), makes
+the rhythm rule stricter: a contraction counts only if the pressure came back down near your
+resting pressure since the one before. A held clench with small wobbles then no longer passes as
+a rhythm; a real series of contractions, which relax in between, still does.
+
+After a report the detector waits until the pressure has been back near rest for Recovery Time,
+then watches again.
+
+**What it does not do.** It does **not** decide when the motor stops for a denial. That is arousal
+against the Arousal Limit (Edging Settings), and it works the same whether the detector sees
+anything or not.
+
+**What it does affect:**
+
+- **Reports.** "Edge" when a clench starts and "orgasm" when one is detected: in the `events`
+  column of recordings, to plugins (`edge_start`, `orgasm_start`), and to WebSocket apps. Plugins
+  can act on them, for example to change what happens after an orgasm; the firmware itself does
+  nothing more. With Detection Armed off nothing is reported, but the detector's columns are
+  still recorded.
+- **Clench Arousal Boost**, if you turn it on: while the detector sees a clench (or a rhythm
+  starting), arousal goes up faster, so a clench brings the stop sooner. This is the only way the
+  detector can affect the motor.
+
+**The settings**, Main Menu > Orgasm Settings, in the order you would look at them:
+
+| Menu item | Config key | Default | What it does | When to change it |
+|---|---|---|---|---|
+| ***Start here*** | | | | |
+| Detection Armed | `od_detection_armed` | On | Send the edge and orgasm reports. | Off to only record what the detector does, without plugins or apps reacting. |
+| Detection Mode | `od_mode` | Auto | Auto uses both rules; Rhythmic Only and Sustained Only use one. | Sustained Only if your contractions are never regular; Rhythmic Only if long holds give false reports. |
+| Arousal Gate | `od_arousal_gate_percent` | 70 % | Watch for a clench only once arousal is this share of the Arousal Limit (half of it for the rhythm rule's report). | Lower if real orgasms come at low arousal; 0 to always watch. |
+| Sustained Threshold | `od_sustained_threshold` | 200 | How far above rest the pressure must rise to count as a clench. | Higher if ordinary squeezes start a clench; lower if your clenches are weak. |
+| ***Rhythm rule*** | | | | |
+| Peak Min Amplitude | `od_peak_min_amplitude` | 40 | The smallest rise that counts as one contraction. | Lower if contractions are missed; higher if noise counts. |
+| Rhythmic Min Peaks | `od_rhythmic_min_peaks` | 4 | Contractions in a regular series before an orgasm is reported. | Higher for fewer false reports, at the cost of a later report. |
+| Rhythm Interval Min | `od_rhythmic_interval_min_ms` | 500 ms | The shortest time between two contractions. | Rarely. |
+| Rhythm Interval Max | `od_rhythmic_interval_max_ms` | 1200 ms | The longest time between two contractions. | Higher if your contractions are slower (see the example below). |
+| Rhythm Variance | `od_rhythmic_interval_variance_ms` | 200 ms | How uneven the spacing may be (standard deviation). | Higher if your rhythm is less regular. |
+| Rhythm Timeout | `od_rhythmic_timeout_ms` | 1500 ms | No contraction for this long: the series is over. | Higher together with Rhythm Interval Max. |
+| Relax Gate | `od_relax_gate` | Off | The relaxation rule: a contraction counts only after the pressure came back near rest. | On to test it if long holds are reported as rhythm. |
+| Relax Gate Level | `od_relax_gate_counts` | 50 | How near rest the pressure must come, above your resting pressure. | Lower is stricter. |
+| ***Long-clench rule*** | | | | |
+| Sustained Fallback | `od_sustained_fallback_ms` | 5000 ms | A clench this long is reported as an orgasm. | Higher if long deliberate holds are reported. |
+| Sustained Dropout | `od_sustained_dropout_ms` | 500 ms | How long the pressure may dip during the clench without it starting again. | Up to about 1000 ms; see below. |
+| ***Advanced*** | | | | |
+| Recovery Time | `od_recovery_ms` | 3000 ms | Time back near rest after a report before watching again. | Rarely. |
+| Auto Re-zero | `od_auto_rezero_ms` | Off | Take a new, steady resting pressure as rest, so the detector cannot get stuck. | 2 min if the resting pressure drifts up during a session; see below. |
+| Clench Arousal Boost | `od_clench_arousal_boost` | Off | Add to arousal while a clench is seen. | On if clenching should bring the stop sooner. |
+| Boost Amount | `od_clench_arousal_boost_amount` | 5 | How much is added each control step (about 35 a second). | With Boost on, to taste. |
+| Arousal Decay Rate | `arousal_decay_rate` | 60 | Not a detector setting: how slowly arousal fades (see [Configuration.md](Configuration.md)). | It changes edging, not detection: rarely. |
+
+Every key, with its range, is also in [Configuration.md](Configuration.md), "Orgasm detector".
+
+> **An example tuned from one real recording**
+>
+> - Rhythm Interval Max **2000 ms**: the contractions that were reported came 1.0 to 1.6 s apart;
+>   the default stops counting at 1.2 s.
+> - Rhythm Variance **350 ms**: their spacing varied by about 240 ms (standard deviation), more than
+>   the default allows; a held clench in the same recording varied by about 440 ms.
+> - Sustained Fallback **8000 ms**: a deliberate hold of a few seconds in that recording no
+>   longer counted as an orgasm; the real one was reported by its rhythm.
+> - Clench Arousal Boost **on**, Boost Amount **5**: a clench brings the stop a little sooner.
+>
+> The trade-off: an orgasm less regular than that one may be reported late or not at all, and
+> deliberate rhythmic squeezing still counts as a rhythm. Start from the defaults and change one
+> thing at a time.
+
+**How to check it.** Make a recording (see [Recording](#recording)) and look at the columns
+`detect_state` (0 resting, 1 clench, 2 rhythm, 3 orgasm reported), `detect_mode_used` (`R` rhythm
+or `S` clench, for the last report), `baseline` (the resting pressure), `sustained_ms`,
+`peak_count` and `last_interval_ms` (the time between the last two contractions), and the `edge`
+and `orgasm` events. A WebSocket app sees the same live in each reading: `detectState` (`IDLE`,
+`SUSTAINED`, `RHYTHMIC`, `DETECTED`), `detectBaseline`, `detectPeakCount`, `detectSustainedMs`,
+`detectLastIntervalMs` and `detectMode`.
 
 ### Auto Re-zero
 

@@ -192,11 +192,15 @@ and no further, whatever offset it asks for. 100 means a plugin cannot lower it 
 
 ## Orgasm detector
 
+How the detector works, what it changes (and that it does not decide denials), each menu item
+with when to change it, and a tuned example: [UserGuide.md](UserGuide.md), "How orgasm detection
+works". The keys:
+
 | Setting | Default | Meaning |
 |---|---|---|
-| `od_detection_armed` | true | Send detector events. Off: log only. |
+| `od_detection_armed` | true | Send detector events (`edge_start`, `orgasm_start`) to recordings, plugins and apps. Off: the detector's columns are still recorded, nothing is reported. |
 | `od_mode` | 0 | 0 Auto (rhythmic first, then sustained), 1 rhythmic only, 2 sustained only. |
-| `od_arousal_gate_percent` | 70 | Detection only arms once arousal is at least this percentage of the Arousal Limit. 0 for always. |
+| `od_arousal_gate_percent` | 70 | Detection only arms once arousal is at least this percentage of the Arousal Limit (half of it for a report by rhythm). 0 for always. |
 | `od_sustained_threshold` | 200 | Pressure above the resting baseline that counts as a clench. |
 | `od_sustained_fallback_ms` | 5000 | A clench this long counts as an orgasm (sustained path). |
 | `od_sustained_dropout_ms` | 500 | Pressure below the threshold this long resets to idle. See the note below before raising it. |
