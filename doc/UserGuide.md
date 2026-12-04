@@ -98,7 +98,8 @@ BACK leaves at any step and changes nothing. The screens are:
    15 seconds.
 4. **3/3 Motor check** (optional). RUN turns the motor on for 3 seconds at your Motor Max Speed
    to see how much it disturbs the sensor; SKIP leaves it out. While the motor runs, **any
-   button stops it**. The motor never starts unless you press RUN.
+   button stops it**, even when a message is showing on the screen. The motor never starts
+   unless you press RUN.
 5. **Result.** Turn the knob to see the whole list. "Suggested limit" is the new value and
    "Limit now" is the current one. **APPLY** sets and saves the suggested limit, and takes you
    back to Edging Settings with the message "Arousal Limit set to *N*." BACK keeps your current

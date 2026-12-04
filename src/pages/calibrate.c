@@ -9,7 +9,8 @@
  *   and the limit changes only for a click of the right-hand button (APPLY) on the result
  *   screen. Both count only if the button went down while that screen was showing, so a press
  *   that began on the screen before does nothing.
- * - While the motor runs, any button going down stops it at once.
+ * - While the motor runs, any button going down stops it at once, also while a message is on
+ *   screen (ui.c calls calibrate_page_stop_if_running() before the message takes the press).
  * - The knob does nothing here (on the main screen it would set the motor speed), except to
  *   scroll the result.
  */
@@ -20,6 +21,7 @@
 #include "menus/index.h"
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
+#include "pages/calibrate.h"
 #include "ui/graphics.h"
 #include "ui/page.h"
 #include "ui/toast.h"
@@ -310,7 +312,10 @@ on_button(eom_hal_button_t button, eom_hal_button_event_t event, void* arg) {
 
     // From here: PRESS (a click, on release) or HOLD (still down after half a second).
     if (phase == CALIBRATE_MOTOR_RUN) {
-        // Reached only if the DOWN event was not seen (a message was on screen).
+        // Reached when the button went down before the motor started (held through the RUN
+        // click) or while a message was on screen and that message has gone by the release. A
+        // press that goes down while a message shows has already stopped the motor
+        // (calibrate_page_stop_if_running()).
         calibration_stop_motor();
         if (button == EOM_HAL_BUTTON_BACK) leave(false);
         return RENDER;
@@ -356,6 +361,16 @@ on_button(eom_hal_button_t button, eom_hal_button_event_t event, void* arg) {
 
     // Never PASS: the default action for the knob button would open the main menu over this page.
     return RENDER;
+}
+
+bool calibrate_page_stop_if_running(eom_hal_button_t button) {
+    if (calibration_state()->phase != CALIBRATE_MOTOR_RUN) return false;
+
+    // As on_button() for DOWN: the press belongs to the motor check, so its release cannot
+    // count as a click on the result screen that follows (APPLY).
+    page.down_phase[button_index(button)] = CALIBRATE_MOTOR_RUN;
+    calibration_stop_motor();
+    return true;
 }
 
 static ui_render_flag_t on_encoder(int delta, void* arg) {

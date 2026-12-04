@@ -126,8 +126,9 @@ The screens, in order:
 4. **3/3 Motor check** (optional). The screen says what RUN does: the motor on at
    `motor_max_speed` (shown as a percentage) for 3 seconds, to measure the noise it adds to the
    sensor. SKIP goes on without it. While the motor runs, the screen counts down and all three
-   buttons read STOP: any button going down stops the motor at once. The motor is never started
-   without that press of RUN.
+   buttons read STOP: any button going down stops the motor at once, also while a message is on
+   screen (the same press then dismisses the message, if it can be dismissed). The motor is
+   never started without that press of RUN.
 5. **Result.** A list; turn the knob to see all of it:
    - "Suggested limit" = squeeze size x `calibrate_limit_percent` / 100, kept within 10 to 2048,
      and "Limit now". With the default 100, one firm squeeze from rest reaches the limit. APPLY

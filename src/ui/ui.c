@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "orgasm_control.h"
+#include "pages/calibrate.h"
 #include "ui/control_lock.h"
 #include "ui/graphics.h"
 #include "ui/screenshot.h"
@@ -96,9 +97,16 @@ static void handle_button(eom_hal_button_t button, eom_hal_button_event_t event)
     }
 
     // Handle Toast Clearing. Other buttons only dismiss the toast; forwarding them could
-    // trigger menu items unexpectedly.
+    // trigger menu items unexpectedly. The motor stops are the exception: they act first, and
+    // the toast is then handled as for any other press (a click still dismisses a dismissable
+    // toast; a blocking toast stays).
     if (ui_toast_is_active()) {
         if (handle_toast_stop_button(button, event)) UI.force_rerender = 1;
+
+        // Calibrate's motor check: any button going down stops it, as on the page itself.
+        if (event == EOM_HAL_BUTTON_DOWN && calibrate_page_stop_if_running(button)) {
+            UI.force_rerender = 1;
+        }
 
         if (ui_toast_is_dismissable() && event == EOM_HAL_BUTTON_PRESS) {
             ui_toast_dismiss();
