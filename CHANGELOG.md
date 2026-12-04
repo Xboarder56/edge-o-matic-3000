@@ -130,6 +130,11 @@ Stop button. The stop button on the main screen now always stops the motor, even
 is showing. Before, the first press only closed the message and the motor kept running. Other
 buttons still only close the message.
 
+Plugin runtime (mt-actions). An event raised from inside a running handler runs when that
+handler has finished. A text argument made while the handler ran (by `concat`, `to_string` or a
+host function) was gone by then; it now travels with the event. The firmware's own events carry
+numbers only, so no shipped plugin was affected.
+
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
 the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu
