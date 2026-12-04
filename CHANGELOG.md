@@ -163,7 +163,8 @@ It would save another 2.6 KB for smart-lock, 1.6 KB for the Coyote driver and 0.
 sensitivity-per-denial. A build turns it on with the flag `-DMTA_LOAD_ARENA=1`. A plugin's file is
 now closed before the plugin is parsed, not after it is loaded, which leaves about 130 bytes more
 free at the point where loading needs the most; and a file whose size cannot be read is skipped
-with an error in the log.
+with an error in the log. Passing an event to the plugins no longer takes and frees a block of
+memory each time (it did on every pass of the main loop, for `tick`).
 
 Example plugin. [`examples/plugins/adaptive-limit`](examples/plugins/adaptive-limit) is an example of
 a plugin that lowers the limit a little while edges come quickly and gives it back when they stop,

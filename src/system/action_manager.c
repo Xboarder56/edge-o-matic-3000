@@ -243,10 +243,17 @@ void action_manager_dispatch_event(const char* event, int arg) {
     if (update_mode_active() || strncmp("EVT_", event, 4)) return;
 
     // evt_name will hold the string representation of the event name in snake_case.
+    // This runs for every event, the main loop's tick included, so the name is built on the
+    // stack: the firmware's own names fit (the longest is 14 characters). A longer one gets a
+    // heap block.
     size_t evt_name_len = strlen(event + 4);
-    char* evt_name = (char*)malloc(evt_name_len + 1);
+    char evt_name_buf[32];
+    char* evt_name = evt_name_buf;
 
-    if (evt_name == NULL) return;
+    if (evt_name_len >= sizeof(evt_name_buf)) {
+        evt_name = (char*)malloc(evt_name_len + 1);
+        if (evt_name == NULL) return;
+    }
 
     for (size_t i = 0; i < evt_name_len; i++) {
         evt_name[i] = tolower((unsigned char)(event[4 + i]));
@@ -278,7 +285,7 @@ void action_manager_dispatch_event(const char* event, int arg) {
         );
     }
 
-    free(evt_name);
+    if (evt_name != evt_name_buf) free(evt_name);
 }
 
 void action_manager_event_handler(
