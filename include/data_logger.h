@@ -27,6 +27,17 @@ void data_logger_stop_recording(void);
 bool data_logger_finish_recording(void);
 bool data_logger_is_recording(void);
 
+/**
+ * @brief Write a mark into the open recording: the next row gets "mark<id>" in its events column.
+ *
+ * Safe from any task. Every call with a valid id is also sent to WebSocket clients that
+ * subscribed to events, as a "mark" event.
+ *
+ * @param id 1 to 9.
+ * @return true if a recording is open and took the mark; false otherwise (nothing is written).
+ */
+bool data_logger_mark(uint8_t id);
+
 #ifdef __cplusplus
 }
 #endif

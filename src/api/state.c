@@ -144,6 +144,35 @@ static const websocket_command_t cmd_plugin_list_s = {
     .func = &cmd_plugin_list,
 };
 
+/**
+ * {"mark": N}, {"mark": {"id": N}} or {"mark": true}: write mark N (1 to 9, default 1) into the
+ * running SD-card recording. Replies {"id": N, "recording": bool}; with no recording open nothing
+ * is written and recording is false. Subscribers to streamEvents get a "mark" event either way.
+ */
+static command_err_t cmd_mark(cJSON* command, cJSON* response, websocket_client_t* client) {
+    cJSON* id_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "id") : command;
+    int id = 1;
+
+    if (cJSON_IsNumber(id_item)) {
+        double value = id_item->valuedouble;
+        if (!(value >= 1 && value <= 9) || value != (double)(int)value) return CMD_ARG_ERR;
+        id = (int)value;
+    } else if (cJSON_IsObject(command) ? id_item != NULL
+                                       : !(cJSON_IsTrue(command) || cJSON_IsNull(command))) {
+        // An "id" that is not a number, or a bare value that is neither a number, true nor null.
+        return CMD_ARG_ERR;
+    }
+
+    cJSON_AddNumberToObject(response, "id", id);
+    cJSON_AddBoolToObject(response, "recording", data_logger_mark((uint8_t)id));
+    return CMD_OK;
+}
+
+static const websocket_command_t cmd_mark_s = {
+    .command = "mark",
+    .func = &cmd_mark,
+};
+
 static bool _valid_event_suffix(const char* s) {
     size_t len = strlen(s);
     if (len == 0 || len > REMOTE_EVENT_NAME_MAX) return false;
@@ -224,6 +253,7 @@ static const websocket_command_t cmd_get_devices_s = {
 void api_register_state(void) {
     websocket_register_command(&cmd_get_state_s);
     websocket_register_command(&cmd_reset_denials_s);
+    websocket_register_command(&cmd_mark_s);
     websocket_register_command(&cmd_set_lock_s);
     websocket_register_command(&cmd_plugin_list_s);
     websocket_register_command(&cmd_plugin_event_s);

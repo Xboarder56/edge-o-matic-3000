@@ -115,7 +115,29 @@ Leave it off if a plugin counts orgasm events.
 |---|---|---|
 | `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual and stop it on return to manual (a switch to plugin control in between keeps it running; plugin control alone never starts one). A recording started or stopped by hand from the Edging menu is left alone. |
 
+| `record_knob_marks` | false | While a recording is running, a click of the knob on the main screen writes a mark into it (see below) instead of opening the main menu. Holding the knob for half a second opens the main menu. Without a recording, a click opens the menu as usual. |
+
 A recording holds up to 15 seconds of readings in memory between writes to the card.
+
+A recording has one row per control step (about 35 a second). Its last column, `events`, names
+what happened in that step, joined with `|`: `edge`, `orgasm`, `denial`, `permit`, `mode_manual`,
+`mode_auto`, `mode_plugin`, and the marks `mark1` to `mark9`.
+
+### Marks
+
+A mark is a note in the recording that says "this moment matters". There are two ways to set one:
+
+- **The knob**, with `record_knob_marks` on (Edging menu: "Knob Click Marks"): each click writes
+  `mark1`. The mark lands when the knob is released, in the next control step. The knob LED goes
+  white for a moment (not in plugin control). Clicks are not counted on the device: if you use two
+  or three clicks to mean different things, count them afterwards from the rows. A message on
+  screen takes the click first, as it does for every button, and no mark is written; so does the
+  control lock.
+- **The WebSocket `mark` command** ([WebSocket.md](WebSocket.md)), with a number from 1 to 9.
+
+A recording that `record_auto_sessions` starts shows no "Recording started" message, so the first
+click of a session is a mark and not the dismissal of that message. The record icon in the status
+bar shows that it is running.
 
 ## Updates
 

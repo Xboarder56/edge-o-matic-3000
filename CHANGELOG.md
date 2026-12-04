@@ -20,12 +20,25 @@ with the new contract test against reply shapes recorded from 2.1.0).
   (previously any size was allocated).
 - **`getState`** reports `recording` (true while an SD-card recording runs; feature
   `recordingState`).
-- `tools/ws-stress/ws_contract.py`: API contract and readings-rate test.
+- `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
+  `mark` command.
 
 Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto-Record
 Sessions", config file or `configSet`): starts an SD-card recording each time automatic mode starts
 and stops it on return to manual. Recordings started or stopped by
 hand from the menu are left alone.
+
+- **Marks in recordings.** A mark is a note in the recording's `events` column (`mark1` to
+  `mark9`; the CSV header is unchanged). **New setting `record_knob_marks`, off by default**
+  (Edging menu: "Knob Click Marks"): while a recording is running, a click of the knob on the main
+  screen writes `mark1` instead of opening the main menu, and holding the knob for half a second
+  opens the main menu. Without a recording, a click opens the menu as before. The knob LED goes
+  white for a moment to confirm a mark. New WebSocket command `{"mark": N}` (1-9; feature `mark`)
+  does the same from a client, and every mark is sent to `streamEvents` subscribers as a `mark`
+  event.
+- A recording started by `record_auto_sessions` no longer shows "Recording started": that
+  message stayed until a button was pressed and took the press, and turning the knob did nothing until
+  then. The record icon shows that a recording is running. Starting one by hand still shows it.
 
 Control loop timing. Arousal decay, the motor ramp, the orgasm detector's baseline and the clench
 boost now follow real time instead of the number of control-loop passes, at the speed measured on

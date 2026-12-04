@@ -18,6 +18,8 @@ void api_add_network_status(cJSON* root);
 void api_broadcast_storage_status(void);
 void api_broadcast_network_status(void);
 void api_broadcast_device_event(const char* name, const char* plugin, bool connected);
+/** A mark request (knob or "mark" command) as a "mark" event, for clients that record. */
+void api_broadcast_mark(int id, bool recording);
 
 /**
  * Forward device events (orgasm_denial, orgasm_permit, orgasm_start, mode_set) to clients that

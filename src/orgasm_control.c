@@ -634,6 +634,24 @@ void orgasm_control_set_output_mode(orgasm_output_mode_t mode) {
     event_manager_dispatch(EVT_MODE_SET, NULL, mode);
 }
 
+void orgasm_control_refresh_led(void) {
+    orgasm_output_mode_t mode = output_state.output_mode;
+
+    if (mode == OC_AUTOMAITC_CONTROL) {
+        // The arousal colour, as updateArousal sets it on every change of arousal.
+        float arousal_perc = orgasm_control_get_arousal_percent() * 255.0f;
+        if (arousal_perc > 255.0f) arousal_perc = 255.0f;
+        eom_hal_set_encoder_rgb(arousal_perc, 255 - arousal_perc, 0);
+    } else {
+        // The mode colour, as set_output_mode sets it.
+        eom_hal_set_encoder_rgb(
+            (mode + 1) & 0x04 ? 0xFF : 0x00,
+            (mode + 1) & 0x02 ? 0xFF : 0x00,
+            (mode + 1) & 0x01 ? 0xFF : 0x00
+        );
+    }
+}
+
 void orgasm_control_pause_control() {
     output_state.prev_control_motor = output_state.control_motor;
     output_state.control_motor = OC_MANUAL_CONTROL;

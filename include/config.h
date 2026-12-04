@@ -216,6 +216,9 @@ struct config {
     int denial_count_mode;
     // Start an SD-card recording when a session starts and stop it when the session ends.
     bool record_auto_sessions;
+    // While a recording is open, a click of the knob on the main screen writes a mark into it
+    // instead of opening the main menu; holding the knob opens the main menu.
+    bool record_knob_marks;
 
     //= Internal System Configuration (Update only if you know what you're doing)
 

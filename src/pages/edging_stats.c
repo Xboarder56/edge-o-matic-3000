@@ -1,5 +1,7 @@
 #include "accessory_driver.h"
 #include "assets.h"
+#include "config.h"
+#include "data_logger.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "menus/index.h"
@@ -13,6 +15,11 @@
 
 #define CHANGE_NOTICE_DELAY_MS 1000UL
 
+// record_knob_marks: the knob click writes this mark, and the knob LED goes white for this long
+// to confirm it. How many clicks follow each other is counted afterwards, from the recording.
+#define KNOB_MARK_ID 1
+#define KNOB_MARK_BLINK_MS 150UL
+
 static const char* TAG = "page:edging_stats";
 
 volatile static struct {
@@ -22,6 +29,8 @@ volatile static struct {
     uint64_t arousal_change_notice_ms;
     uint16_t denial_count;
     event_handler_node_t* _h_denial;
+    // Nonzero while the knob LED shows a mark blink: when to give the LED back.
+    uint64_t mark_blink_end_ms;
 } state = { 0 };
 
 static void _evt_orgasm_denial(
@@ -64,6 +73,20 @@ static void on_open(void* arg) {
     }
 }
 
+static void _start_mark_blink(void) {
+    // In plugin control the LED may show a colour the plugin chose, which could not be put back.
+    if (orgasm_control_get_output_mode() == OC_PLUGIN_CONTROL) return;
+    eom_hal_set_encoder_rgb(0xFF, 0xFF, 0xFF);
+    state.mark_blink_end_ms = esp_timer_get_time() / 1000UL + KNOB_MARK_BLINK_MS;
+}
+
+static void _end_mark_blink(bool now) {
+    if (state.mark_blink_end_ms == 0) return;
+    if (!now && (uint64_t)(esp_timer_get_time() / 1000UL) < state.mark_blink_end_ms) return;
+    state.mark_blink_end_ms = 0;
+    orgasm_control_refresh_led();
+}
+
 static ui_render_flag_t on_loop(void* arg) {
     ui_render_flag_t render = NORENDER;
     uint32_t millis = esp_timer_get_time() / 1000UL;
@@ -94,6 +117,8 @@ static ui_render_flag_t on_loop(void* arg) {
         state.arousal_change_notice_ms = 0;
         render = RENDER;
     }
+
+    _end_mark_blink(false);
 
     return render;
 }
@@ -292,10 +317,26 @@ static void on_render(u8g2_t* d, void* arg) {
 }
 
 static void on_close(void* arg) {
+    _end_mark_blink(true);
 }
 
 static ui_render_flag_t
 on_button(eom_hal_button_t button, eom_hal_button_event_t event, void* arg) {
+    // record_knob_marks: a click of the knob (PRESS: released within half a second) marks the
+    // open recording and is used up; with no recording open it passes on and opens the main menu
+    // as always. A hold (HOLD: still down after half a second) opens the main menu. The HAL sends
+    // PRESS or HOLD for one push of the knob, never both, so a hold leaves no mark.
+    if (button == EOM_HAL_BUTTON_MENU && Config.record_knob_marks) {
+        if (event == EOM_HAL_BUTTON_PRESS && data_logger_is_recording()) {
+            if (data_logger_mark(KNOB_MARK_ID)) _start_mark_blink();
+            return NORENDER;
+        }
+        if (event == EOM_HAL_BUTTON_HOLD) {
+            ui_open_menu(&MAIN_MENU, NULL);
+            return RENDER;
+        }
+    }
+
     if (event != EOM_HAL_BUTTON_PRESS) return PASS;
 
     if (button == EOM_HAL_BUTTON_BACK) {
@@ -346,6 +387,7 @@ const struct ui_page PAGE_EDGING_STATS = {
     .on_open = on_open,
     .on_render = on_render,
     .on_loop = on_loop,
+    .on_close = on_close,
     .on_button = on_button,
     .on_encoder = on_encoder,
 };

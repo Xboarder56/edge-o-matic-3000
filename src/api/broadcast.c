@@ -148,3 +148,21 @@ void api_broadcast_device_event(const char* name, const char* plugin, bool conne
     websocket_broadcast(payload, WS_BROADCAST_EVENTS);
     cJSON_Delete(payload);
 }
+
+/**
+ * Marks (data_logger_mark) also go straight to WebSocket clients: they annotate recordings and are
+ * not a device event for plugins to act on. Called from the main task (knob) and the httpd task
+ * ("mark" command).
+ */
+void api_broadcast_mark(int id, bool recording) {
+    cJSON* payload = cJSON_CreateObject();
+    if (payload == NULL) return;
+    cJSON* root = cJSON_AddObjectToObject(payload, "event");
+    cJSON_AddStringToObject(root, "name", "mark");
+    cJSON_AddNumberToObject(root, "value", id);
+    cJSON_AddNumberToObject(root, "millis", esp_timer_get_time() / 1000);
+    cJSON_AddBoolToObject(root, "recording", recording);
+
+    websocket_broadcast(payload, WS_BROADCAST_EVENTS);
+    cJSON_Delete(payload);
+}

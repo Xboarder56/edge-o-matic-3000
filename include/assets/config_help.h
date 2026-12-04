@@ -47,6 +47,7 @@ extern "C" {
 #define SENSOR_SENSITIVITY_HELP _HELPSTR("Analog pressure prescaling. Please see instruction manual.")
 #define USE_AVERAGE_VALUES_HELP _HELPSTR("Use average values when calculating arousal. This smooths noisy data.")
 #define RECORD_AUTO_SESSIONS_HELP _HELPSTR("Start an SD-card recording (CSV) each time automatic mode starts and stop it when you return to manual (plugin control in between keeps it running). A recording you start or stop yourself is left alone. Needs an SD card.")
+#define RECORD_KNOB_MARKS_HELP _HELPSTR("While an SD-card recording is running, a click of the knob on the main screen writes a mark into the recording instead of opening the main menu. Hold the knob for half a second to open the main menu. Without a recording a click opens the menu as usual.")
 #define VIBRATION_MODE_HELP _HELPSTR("Vibration Mode for main vibrator control.")
 
 #define AROUSAL_DECAY_RATE_HELP _HELPSTR("How slowly arousal fades (1-99). Lower values mean faster decay. The default 60 keeps about two thirds per second. Arousal also falls by at least 35 points per second, so high values act much alike. With arousal_decay_mode 1 it is simply the percentage kept per second.")

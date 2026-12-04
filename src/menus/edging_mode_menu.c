@@ -17,6 +17,11 @@ static const ui_input_toggle_t RECORD_AUTO_SESSIONS_INPUT = {
     .input.help = RECORD_AUTO_SESSIONS_HELP,
 };
 
+static const ui_input_toggle_t RECORD_KNOB_MARKS_INPUT = {
+    ToggleInputValues("Knob Click Marks", &Config.record_knob_marks, on_config_save),
+    .input.help = RECORD_KNOB_MARKS_HELP,
+};
+
 static void on_denial_mode_save(const ui_input_select_option_t* option, int final, UI_INPUT_ARG_TYPE arg) {
     if (final) {
         Config.denial_count_mode = option->ival;
@@ -67,6 +72,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
         ui_menu_add_item(m, _("Start Recording"), on_start_recording, NULL);
     }
     ui_menu_add_input(m, (ui_input_t*)&RECORD_AUTO_SESSIONS_INPUT);
+    ui_menu_add_input(m, (ui_input_t*)&RECORD_KNOB_MARKS_INPUT);
 
     ui_menu_add_item(m, _("Reset Denial Count"), on_reset_denial_count, NULL);
     ui_menu_add_input(m, (ui_input_t*)&DENIAL_COUNT_MODE_INPUT);

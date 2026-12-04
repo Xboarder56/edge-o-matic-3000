@@ -79,6 +79,8 @@ void orgasm_control_resume_control(void);
 
 orgasm_output_mode_t orgasm_control_get_output_mode(void);
 void orgasm_control_set_output_mode(orgasm_output_mode_t mode);
+/** Set the knob LED to the colour of the current mode again, after something else has used it. */
+void orgasm_control_refresh_led(void);
 const char* orgasm_control_get_output_mode_str(void);
 orgasm_output_mode_t orgasm_control_str_to_output_mode(const char* str);
 

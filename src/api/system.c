@@ -40,7 +40,7 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     cJSON* features = cJSON_AddArrayToObject(response, "features");
     static const char* const feature_list[] = {
         "readingsHz",  "errorCodes",   "getWiFiStatus", "getSDStatus",
-        "getState",    "streamEvents", "recordingState",
+        "getState",    "streamEvents", "recordingState", "mark",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));

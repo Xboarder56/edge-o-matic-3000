@@ -47,7 +47,7 @@ build supports (since 2.1.1):
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
-                 "recordingState"],
+                 "recordingState", "mark"],
     "readingsMaxHz": 50,
     "maxFrame": 4096
 }
@@ -247,6 +247,30 @@ with `{"denials": 0}`.
 "resetDenials": {}
 ```
 
+### `mark`
+Since 2.1.1 (feature `mark`). Writes a mark into the running SD-card recording: the next row of
+the CSV gets `mark1` to `mark9` in its `events` column. Use it to note moments from a script or
+another device. Nothing else changes: marks do not affect the motor, arousal or plugins.
+
+The value is the mark number, 1 to 9. `true`, or an object without `id`, means 1. The object form
+supports `nonce`. Any other value fails with `"code": "invalid_argument"`.
+
+The reply has the `id` used and `recording`: `true` if a recording is open and took the mark,
+`false` if none is open (then nothing is written). Subscribers to `streamEvents` get a `mark`
+event for every valid request, and for every mark set with the knob (`record_knob_marks`).
+
+**Examples:**
+```json
+"mark": 2
+```
+```json
+"mark": { "id": 2, "nonce": 7 }
+```
+**Reply:**
+```json
+"mark": { "nonce": 7, "id": 2, "recording": true }
+```
+
 ### `setLock`
 Since 2.1.0-rc.5. Locks or unlocks the device buttons and encoder. Holding BACK+OK for 5 seconds
 on the device always unlocks. Responds with the resulting `locked` and `reason`; subscribers to
@@ -414,12 +438,13 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 
 |Parameter|Type|Description|
 |---|---|---|
-|name|String|`edge_start`, `orgasm_denial`, `orgasm_permit`, `orgasm_start`, `mode_set`, `lock_changed`, `config_changed`, `device_connect` or `device_disconnect`|
-|value|Numeric|For `mode_set`, the new mode number (0 manual, 1 automatic, 2 plugin). For `lock_changed` and `device_*`, 1 or 0. For `config_changed`, 0 (send `configList` to read the new settings). For the arousal events, the arousal level when the event fired (before 2.1.0-rc.5 this was always 0).|
+|name|String|`edge_start`, `orgasm_denial`, `orgasm_permit`, `orgasm_start`, `mode_set`, `lock_changed`, `config_changed`, `device_connect`, `device_disconnect` or `mark`|
+|value|Numeric|For `mode_set`, the new mode number (0 manual, 1 automatic, 2 plugin). For `lock_changed` and `device_*`, 1 or 0. For `config_changed`, 0 (send `configList` to read the new settings). For `mark`, the mark number (1-9). For the arousal events, the arousal level when the event fired (before 2.1.0-rc.5 this was always 0).|
 |millis|Numeric|Millisecond timestamp|
 |runMode|String|`mode_set` only: the new run mode (e.g. `MANUAL_CONTROL`)|
 |locked, reason|Boolean, String|`lock_changed` only (2.1.0-rc.5+)|
 |device, plugin|String|`device_connect` / `device_disconnect` only: device name and driver plugin (2.1.0-rc.5+)|
+|recording|Boolean|`mark` only (2.1.1+): the mark was written into an SD-card recording. Sent for marks from the knob and from the `mark` command; a mark is not a plugin event.|
 
 **Example:**
 ```json

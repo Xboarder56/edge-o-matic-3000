@@ -1,4 +1,5 @@
 #include "data_logger.h"
+#include "api/broadcast.h"
 #include "config.h"
 #include "eom-hal.h"
 #include "esp_log.h"
@@ -10,6 +11,7 @@
 #include "ui/toast.h"
 #include "ui/ui.h"
 #include "util/i18n.h"
+#include "util/recording_csv.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,41 +22,14 @@ static const char* TAG = "data_logger";
 
 enum { SAVE_INTERVAL_MS = 15000, SAMPLES_PER_BLOCK = 32 };
 
-// Event markers for the CSV `events` column, written as "|"-separated names.
-enum {
-    MARK_EDGE = 1 << 0,
-    MARK_ORGASM = 1 << 1,
-    MARK_DENIAL = 1 << 2,
-    MARK_PERMIT = 1 << 3,
-    MARK_MODE_MANUAL = 1 << 4,
-    MARK_MODE_AUTO = 1 << 5,
-    MARK_MODE_PLUGIN = 1 << 6,
-};
-
-static const char* const MARKER_NAMES[] = {
-    "edge", "orgasm", "denial", "permit", "mode_manual", "mode_auto", "mode_plugin",
-};
-
-// EVT_MODE_SET can be dispatched from the WebSocket and plugin tasks.
+// Markers for the CSV `events` column of the next row (REC_MARK_* and user marks, see
+// util/recording_csv.h). EVT_MODE_SET can be dispatched from the WebSocket and plugin tasks, and
+// user marks arrive from the WebSocket task.
 static portMUX_TYPE marker_lock = portMUX_INITIALIZER_UNLOCKED;
-static uint8_t pending_markers;
+static uint16_t pending_markers;
 static int last_mode = -1;
-
-typedef struct {
-    unsigned long elapsed_ms;
-    long baseline;
-    long sustained_ms;
-    int sensitivity_threshold;
-    uint16_t pressure;
-    uint16_t avg_pressure;
-    uint16_t arousal;
-    uint16_t last_interval_ms;
-    uint8_t motor_speed;
-    uint8_t detect_state;
-    uint8_t peak_count;
-    uint8_t markers;
-    char detect_mode;
-} recording_sample_t;
+// Under marker_lock: a recording is open and takes user marks.
+static bool marks_open;
 
 typedef struct sample_block {
     struct sample_block* next;
@@ -72,45 +47,24 @@ static struct {
     bool auto_started;
 } logger_state;
 
-// The serial protocol starts at average pressure. SD rows prefix it with time and raw pressure
-// and append the events column. Writes no line terminator.
-static int write_readings(FILE* file, const recording_sample_t* sample) {
-    return fprintf(
-        file, "%d,%d,%d,%d,%d,%c,%ld,%ld,%d,%d",
-        sample->avg_pressure, sample->arousal, sample->motor_speed,
-        sample->sensitivity_threshold, sample->detect_state, sample->detect_mode,
-        sample->baseline, sample->sustained_ms, sample->peak_count, sample->last_interval_ms
-    );
-}
-
-static int write_markers(FILE* file, uint8_t markers) {
-    const char* sep = "";
-    for (size_t i = 0; i < sizeof(MARKER_NAMES) / sizeof(MARKER_NAMES[0]); ++i) {
-        if (!(markers & (1 << i))) continue;
-        if (fprintf(file, "%s%s", sep, MARKER_NAMES[i]) < 0) return -1;
-        sep = "|";
-    }
-    return 0;
-}
-
-static uint8_t mode_marker(int mode) {
+static uint16_t mode_marker(int mode) {
     switch (mode) {
-    case OC_MANUAL_CONTROL: return MARK_MODE_MANUAL;
-    case OC_AUTOMAITC_CONTROL: return MARK_MODE_AUTO;
-    case OC_PLUGIN_CONTROL: return MARK_MODE_PLUGIN;
+    case OC_MANUAL_CONTROL: return REC_MARK_MODE_MANUAL;
+    case OC_AUTOMAITC_CONTROL: return REC_MARK_MODE_AUTO;
+    case OC_PLUGIN_CONTROL: return REC_MARK_MODE_PLUGIN;
     default: return 0;
     }
 }
 
-static void add_markers(uint8_t markers) {
+static void add_markers(uint16_t markers) {
     portENTER_CRITICAL(&marker_lock);
     pending_markers |= markers;
     portEXIT_CRITICAL(&marker_lock);
 }
 
-static uint8_t take_markers(void) {
+static uint16_t take_markers(void) {
     portENTER_CRITICAL(&marker_lock);
-    uint8_t markers = pending_markers;
+    uint16_t markers = pending_markers;
     pending_markers = 0;
     portEXIT_CRITICAL(&marker_lock);
     return markers;
@@ -119,15 +73,15 @@ static uint8_t take_markers(void) {
 static void on_event(
     const char* event, EVENT_HANDLER_ARG_TYPE arg_ptr, int arg, EVENT_HANDLER_ARG_TYPE handler_arg
 ) {
-    uint8_t marker = 0;
+    uint16_t marker = 0;
     if (!strcmp(event, EVT_EDGE_START)) {
-        marker = MARK_EDGE;
+        marker = REC_MARK_EDGE;
     } else if (!strcmp(event, EVT_ORGASM_START)) {
-        marker = MARK_ORGASM;
+        marker = REC_MARK_ORGASM;
     } else if (!strcmp(event, EVT_ORGASM_DENIAL)) {
-        marker = MARK_DENIAL;
+        marker = REC_MARK_DENIAL;
     } else if (!strcmp(event, EVT_ORGASM_PERMIT)) {
-        marker = MARK_PERMIT;
+        marker = REC_MARK_PERMIT;
     } else if (!strcmp(event, EVT_MODE_SET)) {
         // set_output_mode() dispatches even when the mode does not change.
         portENTER_CRITICAL(&marker_lock);
@@ -137,14 +91,6 @@ static void on_event(
         if (changed) marker = mode_marker(arg);
     }
     if (marker) add_markers(marker);
-}
-
-static int write_csv_row(FILE* file, const recording_sample_t* sample) {
-    if (fprintf(file, "%lu,%u,", sample->elapsed_ms, (unsigned)sample->pressure) < 0 ||
-        write_readings(file, sample) < 0 || fputc(',', file) == EOF ||
-        write_markers(file, sample->markers) < 0)
-        return -1;
-    return fputc('\n', file) == EOF ? -1 : 0;
 }
 
 static bool buffer_sample(const recording_sample_t* sample) {
@@ -168,7 +114,7 @@ static bool save_recording(void) {
     while (logger_state.first) {
         sample_block_t* block = logger_state.first;
         for (size_t i = 0; ok && i < block->count; ++i) {
-            ok = write_csv_row(file, &block->samples[i]) >= 0;
+            ok = recording_csv_write_row(file, &block->samples[i]) >= 0;
         }
         logger_state.first = block->next;
         free(block);
@@ -178,6 +124,9 @@ static bool save_recording(void) {
 }
 
 static bool close_recording(bool ok) {
+    portENTER_CRITICAL(&marker_lock);
+    marks_open = false;
+    portEXIT_CRITICAL(&marker_lock);
     if (fclose(logger_state.logfile) != 0) ok = false;
     logger_state.logfile = NULL;
     logger_state.auto_started = false;
@@ -203,13 +152,16 @@ void data_logger_init(void) {
     event_manager_register_handler(EVT_MODE_SET, on_event, NULL);
 }
 
-void data_logger_start_recording(void) {
+// quiet: no messages unless it fails. A message stays on screen until a button is pressed and
+// takes that press, which would be the first knob mark of an automatically recorded session
+// (record_knob_marks). The record icon shows that a recording is running.
+static void start_recording(bool quiet) {
     if (logger_state.logfile) {
         data_logger_stop_recording();
     }
     logger_state.auto_started = false;
 
-    ui_toast_blocking("%s", _("Preapring recording..."));
+    if (!quiet) ui_toast_blocking("%s", _("Preapring recording..."));
 
     time_t now;
     struct tm timeinfo;
@@ -242,22 +194,24 @@ void data_logger_start_recording(void) {
         logger_state.recording_start_ms = (esp_timer_get_time() / 1000UL);
         logger_state.last_save_ms = logger_state.recording_start_ms;
 
-        fprintf(
-            logger_state.logfile,
-            "millis,pressure,avg_pressure,arousal,motor_speed,sensitivity_threshold,"
-            "detect_state,detect_mode_used,baseline,sustained_ms,peak_count,last_interval_ms,"
-            "events\n"
-        );
+        fputs(RECORDING_CSV_HEADER, logger_state.logfile);
         // Drop markers from before this recording; the first row names the current mode.
-        take_markers();
-        add_markers(mode_marker(orgasm_control_get_output_mode()));
+        uint16_t first_marker = mode_marker(orgasm_control_get_output_mode());
+        portENTER_CRITICAL(&marker_lock);
+        pending_markers = first_marker;
+        marks_open = true;
+        portEXIT_CRITICAL(&marker_lock);
 
         ui_set_icon(UI_ICON_RECORD, RECORD_ICON_RECORDING);
         char* fntok = basename(logfile_name);
-        ui_toast(_("Recording started:\n%s"), fntok);
+        if (!quiet) ui_toast(_("Recording started:\n%s"), fntok);
     }
 
     free(logfile_name);
+}
+
+void data_logger_start_recording(void) {
+    start_recording(false);
 }
 
 bool data_logger_finish_recording(void) {
@@ -274,6 +228,21 @@ void data_logger_stop_recording(void) {
 
 bool data_logger_is_recording(void) {
     return logger_state.logfile != NULL;
+}
+
+bool data_logger_mark(uint8_t id) {
+    uint16_t marker = recording_csv_user_mark(id);
+    if (!marker) return false;
+
+    // The check and the store are one step, so a mark is never left over for a later recording.
+    // A mark accepted between the last row of a recording and its close is not written.
+    portENTER_CRITICAL(&marker_lock);
+    bool recording = marks_open;
+    if (recording) pending_markers |= marker;
+    portEXIT_CRITICAL(&marker_lock);
+
+    api_broadcast_mark(id, recording);
+    return recording;
 }
 
 /**
@@ -299,7 +268,7 @@ static void auto_record_tick(void) {
 
     if (prev == OC_MANUAL_CONTROL && mode == OC_AUTOMAITC_CONTROL) {
         if (Config.record_auto_sessions && !logger_state.logfile) {
-            data_logger_start_recording();
+            start_recording(true);
             logger_state.auto_started = (logger_state.logfile != NULL);
         }
     } else if (mode == OC_MANUAL_CONTROL) {
@@ -325,7 +294,7 @@ void data_logger_tick(unsigned long tick_ms) {
     };
 
     if (Config.classic_serial) {
-        write_readings(stdout, &sample);
+        recording_csv_write_readings(stdout, &sample);
         fputc('\n', stdout);
     }
     if (!logger_state.logfile) return;

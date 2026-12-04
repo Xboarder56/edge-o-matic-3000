@@ -83,6 +83,7 @@ CONFIG_DEFS {
 
     // Recording
     CFG_BOOL(record_auto_sessions, false);
+    CFG_BOOL(record_knob_marks, false);
 
     // Internal system things, only edit if you know what you're doing.
     CFG_STRING_PTR(remote_update_url, REMOTE_UPDATE_URL)

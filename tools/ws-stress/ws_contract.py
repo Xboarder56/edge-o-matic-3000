@@ -15,6 +15,9 @@ restarts the device or touches files.
     python ws_contract.py <device-ip> --check golden/v1.json
   Readings-rate check (new firmware with streamReadings {"hz": N}):
     python ws_contract.py <device-ip> --rates
+  Mark command check (firmware with the "mark" feature). The one check here with a side effect:
+  if an SD-card recording is running, it writes mark7, mark8 and mark9 into it.
+    python ws_contract.py <device-ip> --marks
 """
 
 import argparse
@@ -179,6 +182,69 @@ async def rates(url):
     return ok
 
 
+async def marks(url):
+    ok = True
+
+    def check(label, good, got):
+        nonlocal ok
+        ok &= bool(good)
+        print(f"  {label}: {got} {'OK' if good else 'FAIL'}")
+
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        await ws.send(json.dumps({"info": {}}))
+        info = (await recv_until(ws, "info"))["info"]
+        check("info.features has mark", "mark" in info.get("features", []), info.get("features"))
+        await ws.send(json.dumps({"getState": {}}))
+        recording = (await recv_until(ws, "getState"))["getState"].get("recording")
+        print(f"  recording running: {recording}")
+
+        await ws.send(json.dumps({"streamEvents": True}))
+        # (request value, mark number expected in the reply)
+        for value, want in (({"id": 9, "nonce": 21}, 9), (8, 8), ({"nonce": 22}, 1), (True, 1),
+                            (7, 7)):
+            if want == 1 and recording:
+                print(f"  {value!r}: skipped (would write mark1, the knob's mark, into the "
+                      f"running recording)")
+                continue
+            await ws.send(json.dumps({"mark": value}))
+            # The reply, and the same mark as an event to this client too, in either order.
+            reply = event = None
+            deadline = time.monotonic() + 5.0
+            while (reply is None or event is None) and time.monotonic() < deadline:
+                try:
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), deadline - time.monotonic()))
+                except asyncio.TimeoutError:
+                    break
+                if "mark" in msg:
+                    reply = msg["mark"]
+                if msg.get("event", {}).get("name") == "mark":
+                    event = msg["event"]
+            reply, event = reply or {}, event or {}
+            good = (reply.get("id") == want and reply.get("recording") is recording
+                    and "code" not in reply)
+            if isinstance(value, dict) and "nonce" in value:
+                good = good and reply.get("nonce") == value["nonce"]
+            check(f"mark {value!r}", good, reply)
+            good = (event.get("name") == "mark" and event.get("value") == want
+                    and event.get("recording") is recording
+                    and isinstance(event.get("millis"), (int, float)))
+            check("  event", good, event)
+
+        for bad in (0, 10, -1, 1.5, "2", False, [1], {"id": "2"}, {"id": 0}):
+            await ws.send(json.dumps({"mark": bad}))
+            reply = (await recv_until(ws, "mark"))["mark"]
+            check(f"mark {bad!r} refused", reply.get("code") == "invalid_argument"
+                  and "recording" not in reply, reply)
+        # A refused mark sends no event.
+        await ws.send(json.dumps({"info": {"nonce": 98}}))
+        await recv_until(ws, "info")
+        late = [m["event"] for m in await collect(ws, 0.5)
+                if m.get("event", {}).get("name") == "mark"]
+        check("no event for refused marks", not late, late)
+        await ws.send(json.dumps({"streamEvents": False}))
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -187,11 +253,14 @@ def main():
     g.add_argument("--record", metavar="FILE")
     g.add_argument("--check", metavar="FILE")
     g.add_argument("--rates", action="store_true")
+    g.add_argument("--marks", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
     if a.rates:
         sys.exit(0 if asyncio.run(rates(url)) else 1)
+    if a.marks:
+        sys.exit(0 if asyncio.run(marks(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:
