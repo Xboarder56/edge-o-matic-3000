@@ -432,7 +432,9 @@ The clock is set **only until the device has set it from a time server (SNTP)** 
 from then on that time is right, and `timeSet` is `false` with `synced: true`. Until then any
 client on the network can set any time in the range, as with every command (there is no
 password). A wrong time cannot make a recording replace another: a name already on the card gets
-`-1` to `-9`. The time zone is applied and saved whether or not the clock is set.
+`-1` to `-9`. The time zone is applied and saved whether or not the clock is set. Since
+2.1.1-dev.15 it is applied at the control loop's next step (within about 30 ms, longer while the
+Update menu is open), so a `time` sent at once may still show the old `local` offset.
 
 The reply has `timeSet`, `synced`, `time` (the clock now, seconds since 1970 UTC), `timeValid`
 (the clock reads 2025 or later) and `timeZone`. Refused with `code` `invalid_argument` if `time`
