@@ -381,8 +381,36 @@ static void render_screensaver_frame() {
 
         u8g2_SetDrawColor(display, 1);
         u8g2_DrawBitmap(display, pos_x, pos_y, 24 / 8, 24, PLUG_ICON[pressure_icon % 4]);
+        if (ui_icon_is_set(UI_ICON_RECORD)) {
+            ui_draw_record_tag(
+                display, EOM_DISPLAY_WIDTH - UI_RECORD_TAG_WIDTH, 0, ui_record_blink_on()
+            );
+        }
         ui_send_buffer();
     }
+}
+
+/**
+ * The screen has timed out with the screensaver off: it stays black, except for the "REC" tag in
+ * the top right corner while a recording runs, so that a recording is never invisible. Sends a
+ * frame only when the tag changes (2 per second while recording, one when it ends).
+ */
+static int8_t screen_off_shown; // 0 black (as the fade leaves it), 1 tag inverted, 2 tag plain
+
+static void render_screen_off_frame(void) {
+    u8g2_t* display = eom_hal_get_display_ptr();
+    int8_t want = 0;
+
+    if (ui_icon_is_set(UI_ICON_RECORD)) want = ui_record_blink_on() ? 1 : 2;
+    if (want == screen_off_shown) return;
+
+    screen_off_shown = want;
+    u8g2_ClearBuffer(display);
+    if (want != 0) {
+        ui_draw_record_tag(display, EOM_DISPLAY_WIDTH - UI_RECORD_TAG_WIDTH, 0, want == 1);
+    }
+    // Not ui_send_buffer: no toast here, the screen stayed black before this tag existed.
+    send_frame(display);
 }
 
 void ui_fade_to(uint8_t color) {
@@ -419,11 +447,14 @@ void ui_tick(void) {
         UI.idle_state = UI_SCREENSAVER;
         u8g2_SetContrast(display, 0);
         ui_fade_to(0);
+        screen_off_shown = 0;
     }
 
     if (UI.idle_state == UI_SCREENSAVER) {
         if (Config.enable_screensaver == true) {
             render_screensaver_frame();
+        } else {
+            render_screen_off_frame();
         }
         return;
     }

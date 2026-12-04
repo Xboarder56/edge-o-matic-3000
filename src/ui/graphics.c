@@ -3,6 +3,7 @@
 
 #include "assets/icons.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "ui/ui.h"
 #include <math.h>
 
@@ -158,14 +159,56 @@ void ui_draw_icon(u8g2_t* d, uint8_t idx, const unsigned char* bmp) {
     u8g2_DrawBitmap(d, EOM_DISPLAY_WIDTH - (10 * idx) - 8, 0, 1, 8, bmp);
 }
 
+bool ui_record_blink_on(void) {
+    return (esp_timer_get_time() / 1000 / UI_RECORD_BLINK_MS) % 2 == 0;
+}
+
+uint8_t ui_draw_record_tag(u8g2_t* d, uint8_t x, uint8_t y, bool filled) {
+    // Clear a margin first, so that a long title next to it cannot run into the letters.
+    u8g2_SetDrawColor(d, 0);
+    u8g2_DrawBox(d, x > 0 ? x - 1 : 0, y, UI_RECORD_TAG_WIDTH + 1, 8);
+    u8g2_SetDrawColor(d, 1);
+    if (filled) u8g2_DrawBox(d, x, y, UI_RECORD_TAG_WIDTH, 8);
+    u8g2_SetFont(d, UI_FONT_SMALL);
+    u8g2_SetFontPosBaseline(d);
+    u8g2_SetDrawColor(d, filled ? 0 : 1);
+    u8g2_SetFontMode(d, 1);
+    u8g2_DrawStr(d, x + 2, y + 7, "REC");
+    u8g2_SetFontMode(d, 0);
+    u8g2_SetDrawColor(d, 1);
+    u8g2_SetFontPosTop(d);
+    return UI_RECORD_TAG_WIDTH;
+}
+
+/**
+ * The status icons, from the right edge. A running recording is not one of the 8-pixel icons but
+ * a "REC" tag that alternates between inverted and plain text (UI_RECORD_BLINK_MS): the small camera
+ * icon looked like its neighbours and was missed (2026-12-04). Screens that redraw only on input
+ * (menus) show it in whichever form it had when drawn.
+ */
 void ui_draw_icons(u8g2_t* d) {
-    uint8_t idx = 0;
+    int right = EOM_DISPLAY_WIDTH; // right edge of the next icon
 
     for (size_t i = 0; i < _UI_ICON_MAX; i++) {
         struct status_icon* icon = &icon_states[i];
-        if (icon->index > -1 && icon->index < icon->icon->icon_state_cnt)
-            ui_draw_icon(d, idx++, icon->icon->icon_data[icon->index]);
+        if (icon->index <= -1 || icon->index >= icon->icon->icon_state_cnt) continue;
+        if (i == UI_ICON_RECORD) {
+            right -= UI_RECORD_TAG_WIDTH;
+            if (right < 0) break;
+            ui_draw_record_tag(d, (uint8_t)right, 0, ui_record_blink_on());
+            right -= 2;
+        } else {
+            right -= 8;
+            if (right < 0) break;
+            u8g2_SetDrawColor(d, 1);
+            u8g2_DrawBitmap(d, right, 0, 1, 8, icon->icon->icon_data[icon->index]);
+            right -= 2;
+        }
     }
+}
+
+bool ui_icon_is_set(ui_icon_t icon) {
+    return icon < _UI_ICON_MAX && icon_states[icon].index > -1;
 }
 
 void ui_set_icon(ui_icon_t icon, int8_t state) {
