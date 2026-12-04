@@ -160,6 +160,11 @@ blocks instead of one block each: another 2.6 KB less for smart-lock, 1.6 KB for
 0.9 KB for sensitivity-per-denial. With all three changes smart-lock takes 21.2 KB once loaded,
 where it took 27.0 KB (figures from a model of the device's memory, not measured on a device).
 
+HTTPS server (`use_ssl`, off by default). The server's task was started with the plain server's
+4 KB stack instead of the 10 KB the TLS server asks for, because our settings were copied over
+the TLS defaults. It now keeps the larger stack. Not tried on a device; with `use_ssl` off nothing
+changes.
+
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
 the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu

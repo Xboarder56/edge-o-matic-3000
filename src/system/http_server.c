@@ -72,7 +72,15 @@ static httpd_handle_t start_webserver(void) {
         );
 
         httpd_ssl_config_t ssl_config = HTTPD_SSL_CONFIG_DEFAULT();
+
+        // Take our server settings, but keep the task stack the TLS default asks for: a TLS
+        // handshake does not fit the plain server's stack, which this assignment used to set.
+        size_t ssl_stack_size = ssl_config.httpd.stack_size;
         ssl_config.httpd = config;
+
+        if (ssl_config.httpd.stack_size < ssl_stack_size) {
+            ssl_config.httpd.stack_size = ssl_stack_size;
+        }
 
         char path[CONFIG_PATH_MAX];
 
