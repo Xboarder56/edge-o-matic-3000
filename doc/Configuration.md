@@ -228,7 +228,6 @@ of the other rows. `od_auto_rezero_before_orgasm` is not in the menu.
 | Setting | Default | Meaning |
 |---|---|---|
 | `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual, and end it three minutes after the return to manual (see "Automatic recordings" below). A recording started or stopped by hand from the Edging menu is left alone. |
-
 | `record_knob_marks` | false | While a recording is running, a click of the knob on the main screen writes a mark into it (see below) instead of opening the main menu. Holding the knob for half a second opens the main menu. Without a recording, a click opens the menu as usual. |
 
 A recording holds up to 15 seconds of readings in memory between writes to the card.
