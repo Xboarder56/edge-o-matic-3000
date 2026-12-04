@@ -146,7 +146,9 @@ buttons still only close the message.
 Plugin runtime (mt-actions). An event raised from inside a running handler runs when that
 handler has finished. A text argument made while the handler ran (by `concat`, `to_string` or a
 host function) was gone by then; it now travels with the event. The firmware's own events carry
-numbers only, so no shipped plugin was affected.
+numbers only, so no shipped plugin was affected. A plugin for which memory runs out while it
+loads is now not loaded ("Failed to load plugin" in the log); before, it was loaded with parts
+missing and could misbehave or crash when its events ran.
 
 Memory. Each loaded plugin takes 316 bytes less: the queue for events a plugin raises from inside
 its own handler is now made when the first such event comes, not with the plugin. A plugin's
