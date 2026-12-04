@@ -51,9 +51,12 @@ static httpd_handle_t start_webserver(void) {
     // The command handlers run on this task, some down the SD card's path (pluginRemove,
     // pluginInstall, logList, logGet) with log lines on top (a full vfprintf each:
     // NEWLIB_NANO_FORMAT is off). 4096 left 720 bytes after ws_contract --clients (measured,
-    // 2026-12-04); with pluginRemove's buffers moved to the heap, 5120 leaves about 2.5 KB there
-    // and about 1.5 KB for an error logged from inside the card driver. Costs 1 KB of heap.
-    config.stack_size = 5120;
+    // 2026-12-04), most likely in pluginRemove (848-byte frame, now 96: its buffers are on the
+    // heap) over a card stat. By the frame sizes (-fstack-usage), 6144 leaves about 3.5 KB on
+    // that path and about 3.3 KB on logList's; an error logged from inside the card driver (a
+    // further vfprintf, about 1 KB) still leaves about 2.2 KB. Costs 2 KB of heap, only while
+    // Wi-Fi is on.
+    config.stack_size = 6144;
 
     // When every slot is taken, drop the least recently used session instead of refusing new
     // clients. Stale sessions (peer vanished) otherwise lock everyone out.
