@@ -72,10 +72,10 @@ Main Menu > Edging Settings
 
 Main Menu > Edging Settings > **Arousal Limit**
 
-The arousal level at which the motor stops (a denial). Lower stops sooner. The menu and the knob
-go from 10 to 2048. In automatic mode you can also turn the knob on the main screen to change it;
-it stops at 2048. A higher value set in `config.json` (up to 65535) is kept and is not lowered by
-the knob.
+The arousal level at which the motor stops (a denial). Lower stops sooner. The menu goes up to
+2048; a value below 10 works as 10. In automatic mode you can also turn the knob on the main
+screen to change it, from 10 to 2048. A higher value set in `config.json` (up to 65535) is not
+raised further by the knob, and stays as it is until you turn the knob down.
 
 ### Calibrate Limit
 
@@ -220,9 +220,9 @@ suggestion:
 
 | Clicks | Meaning |
 |---|---|
-| 1 | Close (getting near the edge) |
-| 2 | Late (the stop came too late) |
-| 3 | False (a stop that was not needed) |
+| 1 | close |
+| 2 | late |
+| 3 | false |
 
 If a message is on screen, the first click only closes the message and no mark is written.
 
@@ -248,7 +248,8 @@ Each row is one control step (about 35 a second). The columns, in short:
 
 ### Pairing
 
-1. Main Menu > Networking > **Enable Bluetooth**: on.
+1. Main Menu > Networking > **Enable Bluetooth**: on. While Enable WiFi is on, Enable Bluetooth
+   cannot be changed (and the other way round): turn Wi-Fi off first.
 2. Main Menu > Networking > **Scan for Devices** > **Start Scan...**
 3. Choose your accessory from the list. "Connected!" means it is ready.
 
@@ -278,9 +279,10 @@ showing. Other buttons only close the message.
 
 **Controls lock.** A plugin (such as smart-lock) or a WebSocket app can lock the device's
 controls. While locked, **all buttons and the knob are ignored, including STOP**. The screen does
-not show the lock, so if nothing responds, the controls may be locked. To unlock, **hold BACK and
-OK (the left and right buttons) together for 5 seconds**. This always works, whatever locked the
-device. Switching the device off and on also clears the lock.
+not show the lock, so if nothing responds, the controls may be locked. To unlock, **hold the left
+button (MENU on the main screen, BACK in menus) and the right button together for 5 seconds**.
+This always works, whatever locked the device. Switching the device off and on also clears the
+lock.
 
 ## Apps and the WebSocket API
 
