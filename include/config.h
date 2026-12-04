@@ -167,6 +167,10 @@ struct config {
     // Calibrate Limit (Edging Settings): the suggested Arousal Limit as a percentage of the measured
     // squeeze size. 25 to 300, default 100: one firm squeeze from rest reaches the limit.
     int calibrate_limit_percent;
+    // How far a plugin's session offset (set_arousal_threshold_offset) may lower the limit in use:
+    // never below this percentage of the Arousal Limit. 0 to 100, default 0: off, the offset may
+    // lower it to 10 as before. Changes to the Arousal Limit itself are not held back.
+    int arousal_limit_floor_percent;
 
     //= Orgasm Detection
 

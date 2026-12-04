@@ -36,6 +36,7 @@
   "arousal_drift_follow_s": 0,
   "arousal_early_stop": false,
   "calibrate_limit_percent": 100,
+  "arousal_limit_floor_percent": 0,
   "od_mode": 0,
   "od_sustained_threshold": 200,
   "od_sustained_fallback_ms": 5000,

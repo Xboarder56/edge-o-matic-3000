@@ -55,6 +55,7 @@ extern "C" {
 #define AROUSAL_PEAK_MIN_AMPLITUDE_HELP _HELPSTR("Smallest pressure rise (ADC counts) that adds to arousal. 0 uses one tenth of the Arousal Limit, as always.")
 #define AROUSAL_EARLY_STOP_HELP _HELPSTR("Stops as soon as a squeeze would cross the limit, instead of after it peaks. Stops come sooner, and there can be a few more.")
 #define CALIBRATE_LIMIT_PERCENT_HELP _HELPSTR("Calibrate Limit (Edging Settings) suggests an Arousal Limit of this percentage of your measured squeeze. 100: one firm squeeze from rest reaches the limit. Lower stops sooner.")
+#define AROUSAL_LIMIT_FLOOR_PERCENT_HELP _HELPSTR("How far a plugin may lower the Arousal Limit for a session: never below this percentage of it. 50: down to half. 0 is off (down to 10). Does not hold back the knob or this menu.")
 #define AROUSAL_DRIFT_FOLLOW_S_HELP _HELPSTR("Seconds over which the low point that rises are measured from follows the pressure upward, so a slow drift is not counted as arousal. 0 is off; otherwise 5 or more.")
 #define OD_MODE_HELP _HELPSTR("Orgasm detection mode. Auto tries rhythmic detection first, then falls back to sustained duration. Rhythmic only detects orgasmic contractions. Sustained uses duration-gated threshold.")
 #define OD_SUSTAINED_THRESHOLD_HELP _HELPSTR("Pressure above baseline (in ADC counts) required to enter the sustained detection phase.")

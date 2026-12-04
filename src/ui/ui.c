@@ -101,8 +101,7 @@ static void handle_button(eom_hal_button_t button, eom_hal_button_event_t event)
         if (handle_toast_stop_button(button, event)) UI.force_rerender = 1;
 
         if (ui_toast_is_dismissable() && event == EOM_HAL_BUTTON_PRESS) {
-            ui_toast_handle_close();
-            ui_toast_clear();
+            ui_toast_dismiss();
             UI.force_rerender = 1;
         }
 

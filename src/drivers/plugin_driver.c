@@ -38,6 +38,44 @@ static peer_t* _released = NULL; // linked through peer->next_released
 // Peer being connected and claimed on the main task (claim_begin .. claim_end); kept until done.
 static peer_t* _claiming = NULL;
 
+// BLE contexts closed while NimBLE still had a GATT procedure of theirs in flight. NimBLE calls
+// back with the context as its argument, so it must stay allocated until then: the callback of
+// its last procedure frees it (ctx_proc_done), or plugin_driver_bluetooth_stopped() does once the
+// stack is gone and can't call back. _stack_run counts the stops, so a context can tell whether
+// the stack that started its procedures is still the running one. All under _ctx_lock, which also
+// guards the two "in flight" flags (pending_tx_flag, op_running) where they are cleared from the
+// host task.
+static portMUX_TYPE _ctx_lock = portMUX_INITIALIZER_UNLOCKED;
+static ble_conn_ctx_t* _orphans = NULL; // linked through ctx->next_orphan
+static uint32_t _stack_run = 0;
+
+typedef enum { CTX_PROC_TX, CTX_PROC_OP } ctx_proc_t;
+
+// NimBLE host task: the last callback of a GATT procedure. Clears its "in flight" flag and, if the
+// context was closed meanwhile and this was its last procedure, frees it. Don't touch ctx after.
+static void ctx_proc_done(ble_conn_ctx_t* ctx, ctx_proc_t proc) {
+    bool last = false;
+
+    portENTER_CRITICAL(&_ctx_lock);
+    if (proc == CTX_PROC_TX) {
+        ctx->pending_tx_flag = false;
+    } else {
+        ctx->op_running = BLE_OP_NONE;
+    }
+
+    if (ctx->orphaned && !ctx->pending_tx_flag && ctx->op_running == BLE_OP_NONE) {
+        for (ble_conn_ctx_t** link = &_orphans; *link != NULL; link = &(*link)->next_orphan) {
+            if (*link != ctx) continue;
+            *link = ctx->next_orphan;
+            last = true;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&_ctx_lock);
+
+    if (last) free(ctx);
+}
+
 static void _device_bound(const peer_t* peer, const char* plugin) {
     if (_devices_lock == NULL || xSemaphoreTake(_devices_lock, pdMS_TO_TICKS(100)) != pdTRUE) return;
     for (int i = 0; i < DEVICE_TABLE_SIZE; i++) {
@@ -90,8 +128,8 @@ static int on_tx_complete(
         ESP_LOGW(TAG, "TX failed: status=%d", error->status);
     }
 
-    ctx->pending_tx_flag = false;
     ctx->tx_retry_count = 0;
+    ctx_proc_done(ctx, CTX_PROC_TX);
     return 0;
 }
 
@@ -250,12 +288,25 @@ static void ble_io_close(void* device) {
 
     // NimBLE fails every outstanding GATT procedure (calling back with ctx) before it reports the
     // disconnect, so these are clear by now. They stay set only if the plugin task started a
-    // procedure in the instant the link went down; NimBLE then calls back after its timeout
-    // (about 30 s). Keep the context (a few hundred bytes) rather than have that write freed
-    // memory.
-    if (ctx->pending_tx_flag || ctx->op_running != BLE_OP_NONE) {
-        ESP_LOGW(TAG, "GATT operation still pending at close; keeping its context");
+    // procedure in the instant the link went down, or the stack is being stopped. While the stack
+    // that runs the procedure is up it still calls back (after its timeout, about 30 s), so the
+    // context must outlive that: its last callback frees it (ctx_proc_done), or
+    // plugin_driver_bluetooth_stopped() does. If that stack has stopped since, nothing calls
+    // back and the context goes now.
+    bool keep = false;
+
+    portENTER_CRITICAL(&_ctx_lock);
+    if ((ctx->pending_tx_flag || ctx->op_running != BLE_OP_NONE) && ctx->stack_run == _stack_run) {
         ctx->peer = NULL;
+        ctx->orphaned = true;
+        ctx->next_orphan = _orphans;
+        _orphans = ctx;
+        keep = true;
+    }
+    portEXIT_CRITICAL(&_ctx_lock);
+
+    if (keep) {
+        ESP_LOGW(TAG, "GATT operation still pending at close; its callback frees the context");
         return;
     }
 
@@ -380,6 +431,7 @@ static bool try_claim(peer_t* peer) {
         if (!ctx) return false;
 
         ctx->peer = peer;
+        ctx->stack_run = _stack_run; // changes only on this (main) task
         ctx->tx_mutex = xSemaphoreCreateMutex();
         ctx->pending_tx_flag = false;
         ctx->pending_len = 0;
@@ -475,35 +527,21 @@ void plugin_driver_peer_disconnected(peer_t* peer) {
     portEXIT_CRITICAL(&_release_lock);
 }
 
-static void stopped_cb(mta_driver_instance_t* instance, void* arg) {
-    (void)arg;
-    ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
-    if (ctx == NULL) return;
-
-    // Pinned by the walk, so ctx and its peer are not freed meanwhile. A peer whose DISCONNECT
-    // was delivered is already marked and queued; leave it.
-    portENTER_CRITICAL(&_release_lock);
-    peer_t* peer = ctx->peer;
-    if (peer != NULL && peer->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-        queue_released_locked(peer);
-    } else {
-        peer = NULL;
-    }
-    portEXIT_CRITICAL(&_release_lock);
-
-    if (peer != NULL) ESP_LOGW(TAG, "'%s' got no disconnect from the stack; releasing", peer->name);
-}
-
-// Main task, after nimble_port_stop().
+// Main task, after nimble_port_stop(): the stack has stopped and calls back no more.
 void plugin_driver_bluetooth_stopped(void) {
-    mta_driver_instance_foreach(stopped_cb, NULL);
-}
+    // Contexts closed with a procedure in flight that the stack never finished. Those closed from
+    // here on see the new _stack_run and are freed at once.
+    portENTER_CRITICAL(&_ctx_lock);
+    ble_conn_ctx_t* orphan = _orphans;
+    _orphans = NULL;
+    _stack_run++;
+    portEXIT_CRITICAL(&_ctx_lock);
 
-bool plugin_driver_release_pending(void) {
-    portENTER_CRITICAL(&_release_lock);
-    bool pending = _released != NULL;
-    portEXIT_CRITICAL(&_release_lock);
-    return pending;
+    while (orphan != NULL) {
+        ble_conn_ctx_t* next = orphan->next_orphan;
+        free(orphan);
+        orphan = next;
+    }
 }
 
 static peer_t* take_released(void) {
@@ -867,7 +905,7 @@ static int on_read(
         rx_push(conn_handle, RX_READ, ctx->op_handle, nimble_err(error->status), NULL, 0);
     }
 
-    ctx->op_running = BLE_OP_NONE;
+    ctx_proc_done(ctx, CTX_PROC_OP);
     return 0;
 }
 
@@ -883,7 +921,7 @@ static int on_cccd_written(
         rx_push(conn_handle, RX_SUBSCRIBED, ctx->op_handle, nimble_err(error->status), NULL, 0);
     }
 
-    ctx->op_running = BLE_OP_NONE;
+    ctx_proc_done(ctx, CTX_PROC_OP);
     return 0;
 }
 
@@ -916,14 +954,14 @@ static int on_dsc(
 
     ESP_LOGW(TAG, "Subscribe failed: rc=%d", rc);
     rx_push(conn_handle, RX_SUBSCRIBED, ctx->op_handle, nimble_err(rc), NULL, 0);
-    ctx->op_running = BLE_OP_NONE;
+    ctx_proc_done(ctx, CTX_PROC_OP);
     return 0;
 }
 
 static int on_mtu(uint16_t conn_handle, const struct ble_gatt_error* error, uint16_t mtu, void* arg) {
     ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)arg;
     rx_push(conn_handle, RX_MTU, 0, error->status == 0 ? mtu : nimble_err(error->status), NULL, 0);
-    ctx->op_running = BLE_OP_NONE;
+    ctx_proc_done(ctx, CTX_PROC_OP);
     return 0;
 }
 

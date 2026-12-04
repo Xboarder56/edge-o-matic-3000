@@ -41,8 +41,8 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
     // (item->freer). The attempt's peer must outlive the menu: NimBLE stores it as the GAP
     // callback arg, and the driver instance references it via ble_conn_ctx_t. Once handed to
     // bluetooth_manager_connect() it is freed below, or on the plugin task once its link has
-    // ended, or (no result from the stack) never. The item never points at it, so selecting the
-    // item again after any outcome only reads the menu's copy.
+    // ended, or (no result from the stack) by bluetooth_manager. The item never points at it, so
+    // selecting the item again after any outcome only reads the menu's copy.
     peer_t* peer = (peer_t*)calloc(1, sizeof(peer_t));
     if (peer == NULL) {
         ESP_LOGE(TAG, "No memory for a connection attempt");
@@ -83,8 +83,8 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
             ui_toast("%s", _("Still disconnecting. Try again."));
         }
     } else if (rc == BLUETOOTH_CONNECT_NO_RESULT) {
-        // NimBLE never reported the outcome and may still reference peer: leave it allocated
-        // (bluetooth_manager drops a link that still comes up; its release frees peer).
+        // NimBLE never reported the outcome and may still reference peer: bluetooth_manager owns
+        // it now and frees it when the result arrives or Bluetooth stops.
         plugin_driver_claim_end();
         ESP_LOGE(TAG, "Failed to connect: no result from the Bluetooth stack");
         ui_toast("%s", _("Failed to connect."));

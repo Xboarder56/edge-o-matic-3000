@@ -31,6 +31,15 @@ arousal value itself is worked out as before. In simulation a squeeze from rest 
 only just have stayed under the limit, and the arousal value in a denial event can be below the
 limit. See doc/Configuration.md, "Early Stop".
 
+**Limit Floor: new setting `arousal_limit_floor_percent`, off (0) by default** (Edging Settings:
+"Limit Floor", 0-100 in steps of 5). A plugin can lower the limit for a session with an offset
+(`set_arousal_threshold_offset`); until now it could take it down to 10 whatever your Arousal
+Limit. With a floor, the limit in use never goes below that percentage of the Arousal Limit: at
+50, a plugin can halve it and no more. It does not limit an offset that raises the limit, and it
+does not hold back the knob, the menu or a plugin that changes the Arousal Limit itself. With 0
+nothing changes (the control simulation prints the same bytes as before, with and without plugin
+offsets). See doc/Configuration.md, "Limit Floor". Not yet tried on a device.
+
 **Calibrate Limit** (Edging Settings, under "Arousal Limit"): measures your resting pressure,
 noise and squeeze size and suggests an Arousal Limit (squeeze size x the new setting
 `calibrate_limit_percent`, default 100; config file and API only). Manual mode only; eight
@@ -110,10 +119,30 @@ because edging control pauses while it waits. Check for Updates still stops the 
 switches to manual once the update screen opens.
 In 2.1.0, turning Bluetooth off stopped it under the running plugins, which could crash, and the
 Update menu asked you to disconnect them yourself.
+Two rare cases after a pairing that got no answer from the Bluetooth stack are closed as well.
+A connection that came up late, after the device had stopped waiting for it, could stay counted
+as connected, so that Bluetooth would not turn off and Check for Updates refused until a restart;
+connections are now tracked one by one and each ends exactly once. And small amounts of memory
+were never returned: 64 bytes for such an attempt, and about 300 bytes when a connection closed
+while a transfer to the accessory was still unanswered.
+
+Messages on screen. A message can come from the menus, a plugin, the web API or the serial
+console at the same moment. One could replace another before it was read, or be drawn half
+written. Now each waits its turn: a message stays until you dismiss it, and one that arrives
+meanwhile from somewhere else is shown next. The message of an operation in progress
+("Connecting...") still appears at once; a message it covers comes back afterwards. A message
+with a word longer than 40 characters (a long name in a plugin error, for example) wrote past
+the end of its line buffer; long words are now split over lines. A message sent with the TS-code
+display command is shown as it is; a `%` in it used to be read as a format instruction.
 
 Stop button. The stop button on the main screen now always stops the motor, even while a message
 is showing. Before, the first press only closed the message and the motor kept running. Other
 buttons still only close the message.
+
+Plugin runtime (mt-actions). An event raised from inside a running handler runs when that
+handler has finished. A text argument made while the handler ran (by `concat`, `to_string` or a
+host function) was gone by then; it now travels with the event. The firmware's own events carry
+numbers only, so no shipped plugin was affected.
 
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in

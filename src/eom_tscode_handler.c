@@ -44,7 +44,7 @@ eom_tscode_handler(tscode_command_t* cmd, char* response, size_t resp_len) {
 
     case TSCODE_DISPLAY_MESSAGE: {
         if (cmd->str != NULL) {
-            ui_toast(cmd->str);
+            ui_toast("%s", cmd->str); // the text is data, not a format
         }
         break;
     }

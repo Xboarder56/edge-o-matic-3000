@@ -7,9 +7,21 @@ extern "C" {
 
 #include "u8g2.h"
 #include "ui/ui.h"
+#include "util/toast_state.h" // TOAST_MAX
 #include <stdint.h>
 
-#define TOAST_MAX 256
+/**
+ * Toasts can be posted from any task. Each belongs to the task that posted it:
+ *
+ *  - Posting again from the same task replaces that task's toast. ui_toast_append(),
+ *    ui_toast_set_progress(), ui_toast_on_close() and ui_toast_clear() act on the calling task's
+ *    own toast, so call them from the task that posted it.
+ *  - A toast never replaces another task's toast. It waits and is shown when that one has been
+ *    dismissed or cleared (a blocking toast goes ahead of a dismissable one, which comes back
+ *    afterwards). A message is therefore not lost because another task posted one after it.
+ *
+ * The rules are in util/toast_state.h.
+ */
 
 /**
  * @brief Adds a toast to the toasty queue.
@@ -72,13 +84,22 @@ void ui_toast_blocking(const char* fmt, ...);
 void ui_toast_on_close(void (*cb)(void*), void* arg);
 
 /**
- * @brief Clears any active toasts.
+ * @brief Clears the calling task's toast (shown or waiting), without running its on_close.
+ *
+ * Another task's toast stays. To take the toast on screen away for the user, whoever posted it,
+ * use ui_toast_dismiss().
  */
 void ui_toast_clear(void);
 
 /**
- * @brief Call before clearing the toast. This will run the on_close arg.
- *
+ * @brief The user dismisses the toast on screen: runs its on_close, removes it, and shows the
+ * next waiting toast if there is one.
+ */
+void ui_toast_dismiss(void);
+
+/**
+ * @brief Runs the on_close of the toast on screen without removing it. ui_toast_dismiss() does
+ * both; this is kept for callers that close in two steps.
  */
 void ui_toast_handle_close(void);
 

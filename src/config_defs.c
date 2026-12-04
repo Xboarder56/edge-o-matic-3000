@@ -9,6 +9,7 @@
 #include "polyfill.h"
 #include "system/event_manager.h"
 #include "ui/toast.h"
+#include "util/arousal_limit.h"
 #include "util/i18n.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -261,6 +262,7 @@ static void _validate_ranges(config_t* cfg) {
     CLAMP(arousal_decay_mode, 0, 1);
     CLAMP(arousal_peak_min_amplitude, 0, 4095);
     CLAMP(calibrate_limit_percent, 25, 300);
+    CLAMP(arousal_limit_floor_percent, 0, AROUSAL_LIMIT_FLOOR_PERCENT_MAX);
     // 0 is off. Below 5 s the low point would follow a squeeze while it is still rising and the
     // squeeze would be counted short.
     CLAMP(arousal_drift_follow_s, 0, 3600);

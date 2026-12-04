@@ -78,6 +78,48 @@ void test_cal_begin_needs_the_first_screen_and_a_buffer(void);
 void test_cal_remaining_time(void);
 void test_cal_clock_wrap(void);
 
+// test_ble_links.c
+void test_bl_normal_connection_counts_until_released(void);
+void test_bl_failed_attempts_leave_nothing(void);
+void test_bl_given_up_then_late_error_frees_the_peer(void);
+void test_bl_given_up_then_late_link_is_counted_until_released(void);
+void test_bl_given_up_without_any_result_is_freed_at_stop(void);
+void test_bl_result_just_before_giving_up_wins(void);
+void test_bl_late_result_while_another_attempt_is_awaited(void);
+void test_bl_stop_with_a_queued_release_and_a_link_without_disconnect(void);
+void test_bl_late_release_does_not_uncount_a_new_link(void);
+void test_bl_repeated_or_unknown_disconnect_is_not_counted(void);
+void test_bl_link_without_a_peer_just_ends(void);
+void test_bl_only_the_latest_abandoned_peer_is_tracked(void);
+void test_bl_table_holds_the_stack_maximum(void);
+
+// test_arousal_limit.c
+void test_arousal_limit_off_is_unchanged(void);
+void test_arousal_limit_floor_value(void);
+void test_arousal_limit_floor_holds_offset(void);
+void test_arousal_limit_floor_properties(void);
+
+// test_toast_state.c
+void test_toast_same_task_replaces_its_toast(void);
+void test_toast_other_task_does_not_overwrite_a_refusal(void);
+void test_toast_ui_does_not_overwrite_a_plugin_message(void);
+void test_toast_waiting_toasts_show_in_order_of_arrival(void);
+void test_toast_task_replaces_its_waiting_toast_in_place(void);
+void test_toast_blocking_goes_ahead_of_a_dismissable_toast_which_returns(void);
+void test_toast_blocking_does_not_displace_another_blocking_toast(void);
+void test_toast_clear_only_removes_the_callers_toast(void);
+void test_toast_clear_does_not_run_the_close_handler(void);
+void test_toast_append_and_progress_reach_the_callers_toast_only(void);
+void test_toast_append_without_a_toast_starts_one(void);
+void test_toast_text_is_cut_at_the_limit(void);
+void test_toast_multiline_waits_and_returns_like_any_other(void);
+void test_toast_line_is_bounded_and_the_shown_toast_survives_overflow(void);
+void test_toast_empty_waiting_toast_does_not_hold_up_the_line(void);
+void test_toast_dismiss_hands_back_the_close_handler_once(void);
+void test_toast_wrap_long_word_stays_within_the_line_buffer(void);
+void test_toast_wrap_never_exceeds_the_line_and_loses_no_text(void);
+void test_toast_wrap_matches_the_old_layout_where_that_was_sound(void);
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -140,5 +182,41 @@ int main(void) {
     RUN_TEST(test_cal_begin_needs_the_first_screen_and_a_buffer);
     RUN_TEST(test_cal_remaining_time);
     RUN_TEST(test_cal_clock_wrap);
+    RUN_TEST(test_bl_normal_connection_counts_until_released);
+    RUN_TEST(test_bl_failed_attempts_leave_nothing);
+    RUN_TEST(test_bl_given_up_then_late_error_frees_the_peer);
+    RUN_TEST(test_bl_given_up_then_late_link_is_counted_until_released);
+    RUN_TEST(test_bl_given_up_without_any_result_is_freed_at_stop);
+    RUN_TEST(test_bl_result_just_before_giving_up_wins);
+    RUN_TEST(test_bl_late_result_while_another_attempt_is_awaited);
+    RUN_TEST(test_bl_stop_with_a_queued_release_and_a_link_without_disconnect);
+    RUN_TEST(test_bl_late_release_does_not_uncount_a_new_link);
+    RUN_TEST(test_bl_repeated_or_unknown_disconnect_is_not_counted);
+    RUN_TEST(test_bl_link_without_a_peer_just_ends);
+    RUN_TEST(test_bl_only_the_latest_abandoned_peer_is_tracked);
+    RUN_TEST(test_bl_table_holds_the_stack_maximum);
+    RUN_TEST(test_toast_same_task_replaces_its_toast);
+    RUN_TEST(test_toast_other_task_does_not_overwrite_a_refusal);
+    RUN_TEST(test_toast_ui_does_not_overwrite_a_plugin_message);
+    RUN_TEST(test_toast_waiting_toasts_show_in_order_of_arrival);
+    RUN_TEST(test_toast_task_replaces_its_waiting_toast_in_place);
+    RUN_TEST(test_toast_blocking_goes_ahead_of_a_dismissable_toast_which_returns);
+    RUN_TEST(test_toast_blocking_does_not_displace_another_blocking_toast);
+    RUN_TEST(test_toast_clear_only_removes_the_callers_toast);
+    RUN_TEST(test_toast_clear_does_not_run_the_close_handler);
+    RUN_TEST(test_toast_append_and_progress_reach_the_callers_toast_only);
+    RUN_TEST(test_toast_append_without_a_toast_starts_one);
+    RUN_TEST(test_toast_text_is_cut_at_the_limit);
+    RUN_TEST(test_toast_multiline_waits_and_returns_like_any_other);
+    RUN_TEST(test_toast_line_is_bounded_and_the_shown_toast_survives_overflow);
+    RUN_TEST(test_toast_empty_waiting_toast_does_not_hold_up_the_line);
+    RUN_TEST(test_toast_dismiss_hands_back_the_close_handler_once);
+    RUN_TEST(test_toast_wrap_long_word_stays_within_the_line_buffer);
+    RUN_TEST(test_toast_wrap_never_exceeds_the_line_and_loses_no_text);
+    RUN_TEST(test_toast_wrap_matches_the_old_layout_where_that_was_sound);
+    RUN_TEST(test_arousal_limit_off_is_unchanged);
+    RUN_TEST(test_arousal_limit_floor_value);
+    RUN_TEST(test_arousal_limit_floor_holds_offset);
+    RUN_TEST(test_arousal_limit_floor_properties);
     return UNITY_END();
 }
