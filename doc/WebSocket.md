@@ -639,7 +639,10 @@ same; nothing more is renamed.
 Refused with `code`, like `pluginInstall`: `session_active`, `updating`, `no_sd`,
 `invalid_argument` (the name), `not_found` (no `.json` or `.off` file of this name; `removed` is
 `false`), `write_failed` (a rename failed; sending the command again finishes the job), `no_memory`
-(nothing was renamed).
+(nothing was renamed), `path_too_long` (the file the plugin was loaded from has a path longer than
+the device handles here, 127 characters with the mount point; nothing was renamed: rename it on
+the card). The name is compared ignoring case, as the card does: removing `Foo` turns off the
+loaded plugin `foo`, with `restartNeeded`, and ends an upload of `foo`.
 ```json
 "pluginRemove": {"name": "smart-lock"}
 ```

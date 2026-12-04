@@ -19,6 +19,8 @@ mta_plugin_t* action_manager_find_plugin(const char* name);
 /**
  * @brief The file a loaded plugin came from, e.g. "/sdcard/plugins/foo/plugin.json".
  *
+ * The name is compared ignoring case, as FAT compares file names: "Foo" finds plugin "foo".
+ *
  * @return NULL if no plugin of that name is loaded. Valid until restart: plugins are never unloaded.
  */
 const char* action_manager_get_plugin_path(const char* name);

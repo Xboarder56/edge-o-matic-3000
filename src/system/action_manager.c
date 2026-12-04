@@ -17,7 +17,9 @@
 #include <dirent.h>
 #include <esp_log.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 static const char* TAG = "system:action_manager";
@@ -40,11 +42,19 @@ static list_t _plugins = LIST_DEFAULT();
  * was removed (pluginRemove), and a plugin.prev left beside it must not bring it back.
  */
 static void restore_previous(const char* file) {
-    char prev[PLUGIN_FILE_PATH_MAX], off[PLUGIN_FILE_PATH_MAX];
+    // On the heap, as long as the path needs: a long folder name (up to 255 characters on FAT)
+    // must not skip the restore.
+    size_t size = strlen(file) + 1;
+    char* prev = malloc(size);
+    char* off = malloc(size);
     struct stat st;
 
-    if (!plugin_file_swap_ext(prev, sizeof(prev), file, PLUGIN_FILE_JSON, PLUGIN_FILE_PREV) ||
-        !plugin_file_swap_ext(off, sizeof(off), file, PLUGIN_FILE_JSON, PLUGIN_FILE_OFF)) {
+    if (prev == NULL || off == NULL ||
+        !plugin_file_swap_ext(prev, size, file, PLUGIN_FILE_JSON, PLUGIN_FILE_PREV) ||
+        !plugin_file_swap_ext(off, size, file, PLUGIN_FILE_JSON, PLUGIN_FILE_OFF)) {
+        if (prev == NULL || off == NULL) ESP_LOGE(TAG, "Out of memory checking %s", file);
+        free(prev);
+        free(off);
         return;
     }
     bool json_exists = stat(file, &st) == 0;
@@ -60,6 +70,8 @@ static void restore_previous(const char* file) {
             ESP_LOGE(TAG, "Could not restore %s from %s", file, prev);
         }
     }
+    free(prev);
+    free(off);
 }
 
 void action_manager_load_all_plugins(void) {
@@ -428,7 +440,8 @@ const char* action_manager_get_plugin_path(const char* name) {
 
     list_foreach(_plugins, entry) {
         const char* plugin_name = mta_plugin_get_name(entry->plugin);
-        if (plugin_name && strcmp(plugin_name, name) == 0) return entry->path;
+        // Ignoring case, as FAT does: "Foo" and "foo" have the same files.
+        if (plugin_name && strcasecmp(plugin_name, name) == 0) return entry->path;
     }
 
     return NULL;

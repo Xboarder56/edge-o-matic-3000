@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -369,7 +370,7 @@ cmd_plugin_install(cJSON* command, cJSON* response, websocket_client_t* client) 
     }
 
     if (cJSON_IsTrue(cJSON_GetObjectItem(command, "abort"))) {
-        bool mine = install.active && !strcmp(install.name, name);
+        bool mine = install.active && !strcasecmp(install.name, name);
         if (mine) _abandon();
         cJSON_AddBoolToObject(response, "aborted", mine);
         return CMD_OK;
@@ -415,6 +416,16 @@ cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
 
     const char* mount = eom_hal_get_sd_mount_point();
     const char* loaded = action_manager_get_plugin_path(name);
+    // A loaded file whose path is too long for the buffers here would be left on and the reply
+    // would still say removed: refuse instead.
+    char probe[PLUGIN_FILE_PATH_MAX];
+    if (loaded != NULL &&
+        !plugin_file_swap_ext(probe, sizeof(probe), loaded, JSON_EXT, PLUGIN_FILE_PREV)) {
+        return _fail(
+            response, "The plugin's file path is too long to change here; rename it on the card",
+            "path_too_long"
+        );
+    }
     char files[PLUGIN_FILE_CANDIDATES_MAX][PLUGIN_FILE_PATH_MAX];
     size_t count = plugin_file_candidates(files, mount, name, loaded);
     bool rename_it[PLUGIN_FILE_CANDIDATES_MAX] = { false };
@@ -445,8 +456,9 @@ cmd_plugin_remove(cJSON* command, cJSON* response, websocket_client_t* client) {
         return _fail(response, "No plugin file of this name on the SD card", "not_found");
     }
 
-    // An upload of this plugin would bring the file back when it finishes.
-    if (install.active && !strcmp(install.name, name)) _abandon();
+    // An upload of this plugin would bring the file back when it finishes. Ignoring case, as FAT
+    // does: an upload of "foo" writes the file that removing "Foo" turns off.
+    if (install.active && !strcasecmp(install.name, name)) _abandon();
 
     size_t renamed = 0;
     for (size_t i = 0; i < count; i++) {
