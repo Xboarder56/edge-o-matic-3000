@@ -26,7 +26,24 @@ static const websocket_command_t cmd_system_restart_s = {
     .func = &cmd_system_restart,
 };
 
+/**
+ * {"time": {}}: read the clock. Replies {"time": <seconds since 1970, UTC>, "timeValid",
+ * "synced" (set from a time server), "timeZone" (the time_zone setting), "local" (ISO 8601 with
+ * the offset, "" if it cannot be formed)}. Changes nothing; setTime sets the clock.
+ */
 static command_err_t cmd_system_time(cJSON* command, cJSON* response, websocket_client_t* client) {
+    time_t now = time(NULL);
+    struct tm local;
+    char iso[32] = "";
+    if (localtime_r(&now, &local) != NULL) {
+        wall_clock_iso_local(iso, sizeof(iso), (int64_t)now, &local);
+    }
+
+    cJSON_AddNumberToObject(response, "time", (double)now);
+    cJSON_AddBoolToObject(response, "timeValid", wall_clock_epoch_valid((int64_t)now));
+    cJSON_AddBoolToObject(response, "synced", wifi_manager_time_synced());
+    cJSON_AddStringToObject(response, "timeZone", Config.time_zone);
+    cJSON_AddStringToObject(response, "local", iso);
     return CMD_OK;
 }
 
@@ -118,6 +135,7 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
         "pluginInstall", "logGet",       "serialCmd",      "readingsDropped",
         "recordingControl",
         "clientList", "pluginRemove", "setTime",      "configSave",
+        "timeQuery",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));

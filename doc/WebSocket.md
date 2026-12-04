@@ -57,7 +57,8 @@ build supports (since 2.1.1):
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
-                 "clientList", "pluginRemove", "setTime", "configSave"],
+                 "clientList", "pluginRemove", "setTime", "configSave",
+                 "timeQuery"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -428,10 +429,27 @@ any value (`{}`; an object may carry a `nonce`). The reply:
 
 
 ### `time`
-Since 1.0.2. **Does nothing**: takes any value and replies only with the `nonce`, if one was given,
-so it can serve as a ping. To read the clock use `serialCmd` `system time`, or `setTime` with
-only the `timeZone` the device already has (`time_zone` in `configList`), which changes nothing
-and replies with `time`. To set the clock use `setTime`.
+Since 1.0.2; replies with the clock since 2.1.1-dev.15 (`info.features` has `timeQuery`; before
+that it did nothing and replied only with the `nonce`). Reads the device's clock and changes
+nothing; `setTime` is the only command that sets it. Takes any value (`{}`; an object may carry a
+`nonce`).
+
+|Field|Type|Description|
+|---|---|---|
+|time|Numeric|The clock now, seconds since 1970-01-01 UTC|
+|timeValid|Boolean|The clock reads 2025 or later: it has been set (by a time server or `setTime`)|
+|synced|Boolean|The clock was set from a time server (SNTP) in this start|
+|timeZone|String|The `time_zone` setting, a POSIX TZ string|
+|local|String|The local time in that zone as ISO 8601 with its offset from UTC, e.g. `"2026-12-04T10:15:00-08:00"` (`+00:00` for UTC). Before the clock is set it reads 1970|
+
+```json
+"time": {}
+```
+**Reply:**
+```json
+"time": {"time": 1764900000, "timeValid": true, "synced": true,
+         "timeZone": "PST8PDT,M3.2.0,M11.1.0", "local": "2025-12-04T18:00:00-08:00"}
+```
 
 
 ### `restart`
