@@ -6,7 +6,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "orgasm_control.h"
-#include "pages/calibrate.h"
 #include "ui/control_lock.h"
 #include "ui/graphics.h"
 #include "ui/screenshot.h"

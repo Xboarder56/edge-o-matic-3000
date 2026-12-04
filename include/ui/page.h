@@ -7,6 +7,7 @@ extern "C" {
 
 #include "eom-hal.h"
 #include "ui/render.h"
+#include <stdbool.h>
 
 #define UI_PAGE_TITLE_MAX 64
 
@@ -53,6 +54,17 @@ extern const ui_page_t PAGE_SNAKE;
 extern const ui_page_t PAGE_EDGING_STATS;
 extern const ui_page_t EDGING_CHART_PAGE;
 extern const ui_page_t PAGE_CALIBRATE;
+
+/**
+ * If the Calibrate motor check is running, stop the motor and end the check, exactly as a button
+ * going down on that page does; otherwise nothing. A message (toast) on screen takes every press,
+ * so ui.c calls this for every button going down while a message shows: the motor check promises
+ * that any button stops it. The motor runs only while the page is open (closing it ends the
+ * check), so no page check is needed.
+ *
+ * @return true if the motor check was running (and is now stopped).
+ */
+bool calibrate_page_stop_if_running(eom_hal_button_t button);
 extern const ui_page_t PAGE_APP_RUNNER;
 extern const ui_page_t SPLASH_PAGE;
 

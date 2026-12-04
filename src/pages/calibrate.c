@@ -21,7 +21,6 @@
 #include "menus/index.h"
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
-#include "pages/calibrate.h"
 #include "ui/graphics.h"
 #include "ui/page.h"
 #include "ui/toast.h"
