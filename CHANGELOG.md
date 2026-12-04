@@ -133,7 +133,7 @@ now `arousal_peak_min_amplitude`, `arousal_trough_relax_s` is `arousal_drift_fol
 `od_rebaseline_all_states` is `od_auto_rezero_before_orgasm`. The value gets the same range
 checks as under the new name; if a file has both names, the new one is used. The old name
 leaves the file at the next save. Before, an old name was ignored and the setting went back to
-its default (off).
+its default.
 
 Documentation: [`doc/Configuration.md`](doc/Configuration.md) explains every setting, how
 edging and the orgasm detector relate, what the timing settings mean in practice and the stuck

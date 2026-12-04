@@ -312,10 +312,9 @@ on_button(eom_hal_button_t button, eom_hal_button_event_t event, void* arg) {
 
     // From here: PRESS (a click, on release) or HOLD (still down after half a second).
     if (phase == CALIBRATE_MOTOR_RUN) {
-        // Reached when the button went down before the motor started (held through the RUN
-        // click) or while a message was on screen and that message has gone by the release. A
-        // press that goes down while a message shows has already stopped the motor
-        // (calibrate_page_stop_if_running()).
+        // Reached only for a button that went down before the motor started (held through the
+        // RUN click). A button going down while the motor runs has already stopped it, here or,
+        // with a message on screen, through calibrate_page_stop_if_running().
         calibration_stop_motor();
         if (button == EOM_HAL_BUTTON_BACK) leave(false);
         return RENDER;
