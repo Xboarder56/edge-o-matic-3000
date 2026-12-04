@@ -100,6 +100,16 @@ static const ui_input_toggle_t AROUSAL_COUNT_RISING_INPUT = {
     .input.help = AROUSAL_COUNT_RISING_HELP,
 };
 
+static const ui_input_numeric_t CALIBRATE_LIMIT_PERCENT_INPUT = {
+    UnsignedInputValues(
+        "Calibrate Factor", &Config.calibrate_limit_percent, UNIT_PERCENT, on_config_save
+    ),
+    .min = 25,
+    .max = 300,
+    .step = 5,
+    .input.help = CALIBRATE_LIMIT_PERCENT_HELP
+};
+
 static int get_sensor_reading(int sens, int final, UI_INPUT_ARG_TYPE arg) {
     static int last_setting = 0;
 
@@ -129,6 +139,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_HOLDOFF_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_LIMIT_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_COUNT_RISING_INPUT);
+    ui_menu_add_input(m, (ui_input_t*)&CALIBRATE_LIMIT_PERCENT_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&SENSOR_SENSITIVITY_INPUT);
 }
 

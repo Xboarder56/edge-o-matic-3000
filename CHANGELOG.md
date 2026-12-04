@@ -31,6 +31,13 @@ value itself is worked out as before. In simulation a squeeze from rest stopped 
 have stayed under the limit, and the arousal value in a denial event can be below the limit. See
 doc/Configuration.md, "Counting a rising squeeze".
 
+**Calibrate** (Edging menu): measures your resting pressure, noise and squeeze size and suggests
+an Arousal Limit (squeeze size x the new setting `calibrate_limit_percent`, default 100). Manual
+mode only; eight seconds at rest, three squeezes, and an optional three-second motor check that
+runs only if you press RUN and stops at any button, mode change or motor command. Nothing changes
+unless you press APPLY. `getState` reports the last result as `calibration` (feature
+`calibration`). See doc/Configuration.md, "Calibrate". Not yet tried on a device.
+
 Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto-Record
 Sessions", config file or `configSet`): starts an SD-card recording each time automatic mode starts
 and ends it three minutes after the return to manual. Recordings started or stopped by

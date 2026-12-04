@@ -3,6 +3,7 @@
  * reset, control lock, plugin listing and plugin remote events, and bound Bluetooth devices.
  */
 #include "api/index.h"
+#include "calibration.h"
 #include "config.h"
 #include "data_logger.h"
 #include "drivers/plugin_driver.h"
@@ -51,6 +52,18 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON* detect = cJSON_AddObjectToObject(response, "detection");
     cJSON_AddBoolToObject(detect, "armed", Config.od_detection_armed);
     cJSON_AddStringToObject(detect, "state", orgasm_detection_get_state_str());
+
+    // The last completed Calibrate since power-on, if there was one.
+    calibration_summary_t calibration;
+    if (calibration_get_summary(&calibration)) {
+        cJSON* cal = cJSON_AddObjectToObject(response, "calibration");
+        cJSON_AddNumberToObject(cal, "rest", calibration.rest);
+        cJSON_AddNumberToObject(cal, "noise", calibration.noise);
+        cJSON_AddNumberToObject(cal, "squeeze", calibration.squeeze);
+        if (calibration.pickup >= 0) cJSON_AddNumberToObject(cal, "pickup", calibration.pickup);
+        cJSON_AddNumberToObject(cal, "suggested", calibration.suggested);
+        cJSON_AddBoolToObject(cal, "applied", calibration.applied);
+    }
 
     cJSON_AddBoolToObject(response, "wifiOn", Config.wifi_on);
     cJSON_AddBoolToObject(response, "btOn", Config.bt_on);

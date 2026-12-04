@@ -247,6 +247,7 @@ static void _validate_ranges(config_t* cfg) {
     CLAMP(arousal_decay_rate, 0, 100);
     CLAMP(arousal_decay_mode, 0, 1);
     CLAMP(arousal_peak_gate, 0, 4095);
+    CLAMP(calibrate_limit_percent, 25, 300);
     // 0 is off. Below 5 s the low point would follow a squeeze while it is still rising and the
     // squeeze would be counted short.
     CLAMP(arousal_trough_relax_s, 0, 3600);

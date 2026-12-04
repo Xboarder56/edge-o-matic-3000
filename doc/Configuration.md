@@ -61,6 +61,7 @@ time and are unchanged.
 | `arousal_decay_rate`, `arousal_decay_mode` | 60, 0 | See the timing table. |
 | `arousal_peak_gate` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
 | `arousal_count_rising` | false | Optional. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Counting a rising squeeze" below. |
+| `calibrate_limit_percent` | 100 | "Calibrate" (Edging menu) suggests an Arousal Limit of this percentage of your measured squeeze. 25-300. See "Calibrate" below. |
 | `arousal_trough_relax_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
 
 ### Counting a rising squeeze (`arousal_count_rising`)
@@ -90,6 +91,50 @@ motor stops as soon as arousal plus the rise so far is over the limit. Off by de
 - A stop earlier in a session moves the restart and the hold-off after it
   (`arousal_holdoff_ms`, during which arousal is not checked). A later squeeze can therefore
   fall into a hold-off that it would have missed, as it can with the setting off.
+
+### Calibrate (Edging menu)
+
+The Arousal Limit is in sensor counts, and how many counts a squeeze makes depends on the
+person, the plug, how far it is inflated and `sensor_sensitivity`. "Calibrate" measures that and
+suggests a limit. It changes nothing unless you press APPLY at the end.
+
+It runs in manual mode with the motor off (press STOP on the main screen first). Wear the plug
+as you will in a session. BACK leaves at any point and changes nothing.
+
+1. **Rest, 8 seconds.** Stay relaxed. Gives the resting pressure and the noise (the spread of the
+   readings, leaving out the top and bottom 5 %).
+2. **Three squeezes.** Squeeze firmly and let go, three times. Each must come within 15 seconds.
+   A squeeze is a rise of at least four times the noise (and at least 15 counts) that comes back
+   down. The squeeze size is the middle one of the three heights.
+3. **Motor check (optional).** RUN turns the motor on at `motor_max_speed` for 3 seconds to
+   measure the noise it adds to the sensor; SKIP goes on without it. Any button going down stops
+   the motor at once. The motor is never started without that press of RUN.
+4. **Result.** Turn the knob to see all of it:
+   - Suggested limit = squeeze size x `calibrate_limit_percent` / 100, kept within 10 to 2048.
+     With the default 100, one firm squeeze from rest reaches the limit. APPLY makes it the
+     Arousal Limit and saves it; BACK keeps the current one.
+   - "Sensor near its top": three squeezes on top of the resting pressure do not fit in the
+     sensor's range (4095). Let some air out or lower `sensor_sensitivity`.
+   - "Noise high for limit": the noise is more than half of the smallest rise that counts at
+     that limit (`arousal_peak_gate`, or a tenth of the limit), so noise could add arousal.
+   - "Detector not idle": after eight seconds at rest the orgasm detector should be idle. If it
+     is not, its baseline is stuck (see `od_auto_rezero_ms` below).
+   - Squeeze size, resting pressure, noise at rest and with the motor, and headroom (counts
+     between rest and the top of the sensor range).
+
+What to know:
+
+- The factor is a starting point, not a finding. Nobody has yet shown how a deliberate squeeze
+  compares with the squeezes near an edge, and it will differ between people. Use the knob from
+  there, and lower `calibrate_limit_percent` if the motor stops too late for you.
+- The motor check stops by itself after 3 seconds, and at once if the mode is changed, the motor
+  is given another speed, or an update starts (from a WebSocket client or a plugin as well). It
+  always ends with the motor off.
+- If a WebSocket client or a plugin changes the mode or turns the motor on during the other
+  steps, calibration stops and says why. It does not touch a motor speed that it did not set.
+- The squeezes are real squeezes to the rest of the firmware: arousal rises, and the orgasm
+  detector and plugins see them.
+- The numbers are written to the log, and `getState` reports the last result as `calibration`.
 
 ## Orgasm detector
 

@@ -2,6 +2,7 @@
 #include "accessory_driver.h"
 #include "api/broadcast.h"
 #include "bluetooth_manager.h"
+#include "calibration.h"
 #include "config.h"
 #include "config_defs.h"
 #include "console.h"
@@ -254,6 +255,8 @@ static void main_task(void* args) {
         }
         hal_task(NULL);
         ui_task(NULL);
+        // Before the update check: it also ends a motor check when an update starts.
+        calibration_tick();
         // A menu callback can enter update mode during ui_task.
         if (update_mode_active()) {
             if (pending) healthy_since = previous_loop = xTaskGetTickCount();

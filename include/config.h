@@ -164,6 +164,9 @@ struct config {
     // Stop as soon as the squeeze in progress would take arousal over the limit, instead of at
     // its peak. Only the stop decision uses it; arousal itself is unchanged. Default off.
     bool arousal_count_rising;
+    // Calibrate (Edging menu): the suggested Arousal Limit as a percentage of the measured
+    // squeeze size. 25 to 300, default 100: one firm squeeze from rest reaches the limit.
+    int calibrate_limit_percent;
 
     //= Orgasm Detection
 
