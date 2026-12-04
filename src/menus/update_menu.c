@@ -99,6 +99,11 @@ static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_ME
     // the main UI, so no new connection can start inside this menu. One that won't disconnect:
     // refuse (the helper says so), since Bluetooth must stop for the update.
     if (!menu_disconnect_accessories()) return;
+    // update_mode_enter() waits up to 2 s for background work (a WebSocket command, the plugin
+    // task, a restart) and the buttons are not read meanwhile: nothing may be running then. A
+    // refused update ("Device busy") so ends a session too; the user chose the update.
+    orgasm_control_set_motor_speed(0);
+    orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
     if (!update_mode_enter()) {
         ui_toast("%s", _("Device busy. Try again."));
         return;
