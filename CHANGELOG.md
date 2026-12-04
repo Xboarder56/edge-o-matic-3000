@@ -73,6 +73,10 @@ switches to manual once the update screen opens.
 In 2.1.0, turning Bluetooth off stopped it under the running plugins, which could crash, and the
 Update menu asked you to disconnect them yourself.
 
+Stop button. The stop button on the main screen now always stops the motor, even while a message
+is showing. Before, the first press only closed the message and the motor kept running. Other
+buttons still only close the message.
+
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
 the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu

@@ -50,6 +50,25 @@ void ui_reset_idle_timer(void) {
     }
 }
 
+/**
+ * The MID button on the Edging Stats page is the motor stop. A toast eats every button press, so
+ * this lets that one press through while a toast is up: if MID would reach the page (no input and
+ * no menu open), it stops the motor exactly as the page does. Blocking (non-dismissable) toasts
+ * included: stop must always work, and stopping cannot disturb the operation behind the toast.
+ * Matches the page by pointer because it is the only page with a stop button.
+ *
+ * @return 1 if the motor was stopped.
+ */
+static int handle_toast_stop_button(eom_hal_button_t button, eom_hal_button_event_t event) {
+    if (button != EOM_HAL_BUTTON_MID || event != EOM_HAL_BUTTON_PRESS) return 0;
+    if (UI.current_input != NULL || UI.menu_history[UI.menu_history_depth] != NULL) return 0;
+    if (UI.current_page != &PAGE_EDGING_STATS) return 0;
+
+    orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
+    orgasm_control_set_motor_speed(0x00);
+    return 1;
+}
+
 static void handle_button(eom_hal_button_t button, eom_hal_button_event_t event) {
     ui_render_flag_t rf = PASS;
     ui_reset_idle_timer();
@@ -76,8 +95,11 @@ static void handle_button(eom_hal_button_t button, eom_hal_button_event_t event)
         }
     }
 
-    // Handle Toast Clearing
+    // Handle Toast Clearing. Other buttons only dismiss the toast; forwarding them could
+    // trigger menu items unexpectedly.
     if (ui_toast_is_active()) {
+        if (handle_toast_stop_button(button, event)) UI.force_rerender = 1;
+
         if (ui_toast_is_dismissable() && event == EOM_HAL_BUTTON_PRESS) {
             ui_toast_handle_close();
             ui_toast_clear();
