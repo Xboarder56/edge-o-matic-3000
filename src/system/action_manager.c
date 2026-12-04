@@ -24,7 +24,7 @@ static const char* TAG = "system:action_manager";
 typedef struct {
     mta_plugin_t* plugin;
     mta_scope_t* scope; // NULL for ble_driver plugins (scope is per-instance)
-    char* path;         // the file it was loaded from; NULL if there was no memory to keep it
+    char* path;         // the file it was loaded from
 } plugin_entry_t;
 
 static list_t _plugins = LIST_DEFAULT();
@@ -235,6 +235,14 @@ void action_manager_load_plugin(const char* path) {
     entry->plugin = plugin;
     entry->scope = NULL;
     entry->path = strdup(path);
+
+    if (entry->path == NULL) {
+        ESP_LOGE(TAG, "Out of memory for the path of plugin: %s", path);
+        mta_plugin_free(plugin);
+        free(plugin);
+        free(entry);
+        goto cleanup;
+    }
 
     const char* plugin_type = mta_plugin_get_type(plugin);
 
