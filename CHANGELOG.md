@@ -43,8 +43,9 @@ hand from the menu are left alone.
   does the same from a client, and every mark is sent to `streamEvents` subscribers as a `mark`
   event.
 - A recording started by `record_auto_sessions` no longer shows "Recording started": that
-  message stayed until a button was pressed and took the press, and turning the knob did nothing until
-  then. The record icon shows that a recording is running. Starting one by hand still shows it.
+  message stayed until a button was pressed and took the press, and turning the knob did nothing
+  until then. The record icon shows that a recording is running. Starting one by hand still shows
+  it.
 
 Control loop timing. Arousal decay, the motor ramp, the orgasm detector's baseline and the clench
 boost now follow real time instead of the number of control-loop passes, at the speed measured on
