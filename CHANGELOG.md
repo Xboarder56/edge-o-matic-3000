@@ -25,10 +25,12 @@ with the new contract test against reply shapes recorded from 2.1.0).
   but by the size of the parser's stack frames about 25 levels would overflow the server task's
   stack and restart the device (not tried on a device). The connection stays open.
 - A reply the device has no memory left to build now comes back as `"code": "no_memory"`
-  instead of crashing. Messages over 512 bytes are logged to the serial port by size and first
+  instead of crashing, and the command is not run. Replies are built in one block of memory of
+  their own size; a 3 KB reply used to need about 9 KB for a moment. `info` reports the nesting
+  limit as `maxDepth`. Messages over 512 bytes are logged to the serial port by size and first
   characters only, and anything that names `wifi_key` in any spelling is logged by size only.
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
-  `mark` command.
+  `mark` command, `--limits` the frame-size and nesting limits.
 
 Edging. **Early Stop: new setting `arousal_early_stop`, off by default** (Edging Settings:
 "Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the

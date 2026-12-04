@@ -7,6 +7,7 @@
 #include "freertos/semphr.h"
 #include "lwip/sockets.h"
 #include "update_mode.h"
+#include "util/json_print.h"
 #include "util/json_scan.h"
 #include "util/list.h"
 #include "util/redact.h"
@@ -447,15 +448,20 @@ void websocket_run_commands(cJSON* commands, cJSON* response, websocket_client_t
             cJSON* nonce = cJSON_GetObjectItem(el, "nonce");
             cJSON* cmd_rsp = cJSON_CreateObject();
 
-            if (nonce != NULL) {
-                cJSON_AddNumberToObject(cmd_rsp, "nonce", nonce->valueint);
+            // A command that could not report its result, or whose reply the client could not
+            // match to its request, is not run at all.
+            if (cmd_rsp == NULL || (nonce != NULL && cJSON_AddNumberToObject(
+                                                         cmd_rsp, "nonce", nonce->valueint
+                                                     ) == NULL)) {
+                cJSON_Delete(cmd_rsp);
+                websocket_add_error(response, "Out of memory", "no_memory");
+                continue;
             }
 
             websocket_run_command(key, el, cmd_rsp, client);
 
-            if (cJSON_GetArraySize(cmd_rsp) > 0) {
-                cJSON_AddItemToObject(response, key, cmd_rsp);
-            } else {
+            if (cJSON_GetArraySize(cmd_rsp) == 0 ||
+                !cJSON_AddItemToObject(response, key, cmd_rsp)) {
                 cJSON_Delete(cmd_rsp);
             }
         }
@@ -592,7 +598,9 @@ esp_err_t websocket_handler(httpd_req_t* req) {
         cJSON* command = too_deep ? NULL : cJSON_Parse((char*)ws_pkt.payload);
         cJSON* response = cJSON_CreateObject();
 
-        if (too_deep) {
+        if (response == NULL) {
+            // Nowhere to put a result: run nothing, and say so below.
+        } else if (too_deep) {
             websocket_add_error(response, "JSON nested too deeply", "nesting_too_deep");
         } else if (command == NULL) {
             const char* where = cJSON_GetErrorPtr();
@@ -605,11 +613,11 @@ esp_err_t websocket_handler(httpd_req_t* req) {
             }
         }
 
-        if (cJSON_GetArraySize(response) > 0) {
-            // Without the memory to print the reply (the larger ones need a few KB), say so
-            // instead of sending nothing.
+        if (response == NULL || cJSON_GetArraySize(response) > 0) {
+            // Without the memory to build or print the reply (the larger ones need a few KB), say
+            // so instead of sending nothing.
             static const char no_memory[] = "{\"error\":\"Out of memory\",\"code\":\"no_memory\"}";
-            char* text = cJSON_PrintUnformatted(response);
+            char* text = response != NULL ? json_print_compact(response) : NULL;
             if (text == NULL) ESP_LOGE(TAG, "Out of memory printing a reply");
 
             resp_pkt.payload = (uint8_t*)(text != NULL ? text : no_memory);

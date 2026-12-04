@@ -18,6 +18,8 @@ restarts the device or touches files.
   Mark command check (firmware with the "mark" feature). The one check here with a side effect:
   if an SD-card recording is running, it writes mark7, mark8 and mark9 into it.
     python ws_contract.py <device-ip> --marks
+  Limits check (firmware that reports maxDepth in info): nesting, invalid JSON, frame size.
+    python ws_contract.py <device-ip> --limits
 """
 
 import argparse
@@ -245,6 +247,95 @@ async def marks(url):
     return ok
 
 
+class Checks:
+    """Collects pass/fail lines for one of the feature checks."""
+
+    def __init__(self):
+        self.ok = True
+
+    def __call__(self, label, good, got=""):
+        self.ok &= bool(good)
+        text = got if isinstance(got, str) else json.dumps(got)
+        if len(text) > 160:
+            text = text[:160] + "..."
+        print(f"  {label}: {text} {'OK' if good else 'FAIL'}")
+        return bool(good)
+
+
+async def ask(ws, command, args=None, timeout=5.0):
+    """Send one command and return its reply object (the value under the command's name)."""
+    await ws.send(json.dumps({command: {} if args is None else args}))
+    return (await recv_until(ws, command, timeout))[command]
+
+
+async def limits(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        max_frame, max_depth = info.get("maxFrame"), info.get("maxDepth")
+        print(f"fw {info.get('fwVersion')} maxFrame {max_frame} maxDepth {max_depth}")
+        if not isinstance(max_depth, int):
+            # Without the check a deeply nested frame can overflow the server task's stack.
+            print("  no maxDepth in info: this firmware has no nesting limit, not probing it")
+            return False
+
+        def nested(levels):
+            # {"noSuchCommand": [[...1...]]}: the object is the first level.
+            return '{"noSuchCommand":' + "[" * (levels - 1) + "1" + "]" * (levels - 1) + "}"
+
+        await ws.send(nested(max_depth))
+        reply = await recv_until(ws, "noSuchCommand")
+        check(f"{max_depth} levels are parsed",
+              reply["noSuchCommand"].get("code") == "unknown_command", reply)
+
+        for levels in (max_depth + 1, 200):
+            await ws.send(nested(levels))
+            reply = await recv_until(ws, "code")
+            check(f"{levels} levels are refused", reply.get("code") == "nesting_too_deep", reply)
+
+        await ws.send("[" * max_frame)
+        reply = await recv_until(ws, "code")
+        check(f"{max_frame} open brackets are refused",
+              reply.get("code") == "nesting_too_deep", reply)
+
+        await ws.send(json.dumps({"noSuchCommand": {"text": "[{" * 100, "nonce": 5}}))
+        reply = (await recv_until(ws, "noSuchCommand"))["noSuchCommand"]
+        check("brackets inside a string do not count",
+              reply.get("code") == "unknown_command" and reply.get("nonce") == 5, reply)
+
+        for bad in ('{"info":', '{"info":[}}', "not json", '{"info" {}}'):
+            await ws.send(bad)
+            reply = await recv_until(ws, "code")
+            check(f"invalid JSON {bad!r}", reply.get("code") == "parse_error", reply)
+
+        reply = await ask(ws, "info", {"nonce": 77})
+        check("the connection is still usable", reply.get("nonce") == 77, reply.get("nonce"))
+
+        # A frame of exactly maxFrame bytes is accepted; one byte more closes the connection.
+        pad = max_frame - len(json.dumps({"noSuchCommand": {"pad": "", "nonce": 6}}))
+        frame = json.dumps({"noSuchCommand": {"pad": "x" * pad, "nonce": 6}})
+        await ws.send(frame)
+        reply = (await recv_until(ws, "noSuchCommand"))["noSuchCommand"]
+        check(f"a frame of {len(frame)} bytes is accepted",
+              len(frame) == max_frame and reply.get("nonce") == 6, reply)
+
+        await ws.send(json.dumps({"noSuchCommand": {"pad": "x" * (pad + 1), "nonce": 6}}))
+        reply = await recv_until(ws, "code")
+        check(f"a frame of {max_frame + 1} bytes is refused",
+              reply.get("code") == "frame_too_large", reply)
+        try:
+            await asyncio.wait_for(ws.wait_closed(), 5)
+            closed = True
+        except asyncio.TimeoutError:
+            closed = False
+        check("and the connection is closed", closed, str(closed))
+
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        reply = await ask(ws, "info", {"nonce": 78})
+        check("a new connection works", reply.get("nonce") == 78, reply.get("nonce"))
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -254,6 +345,7 @@ def main():
     g.add_argument("--check", metavar="FILE")
     g.add_argument("--rates", action="store_true")
     g.add_argument("--marks", action="store_true")
+    g.add_argument("--limits", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -261,6 +353,8 @@ def main():
         sys.exit(0 if asyncio.run(rates(url)) else 1)
     if a.marks:
         sys.exit(0 if asyncio.run(marks(url)) else 1)
+    if a.limits:
+        sys.exit(0 if asyncio.run(limits(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

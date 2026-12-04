@@ -48,6 +48,7 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     }
     cJSON_AddNumberToObject(response, "readingsMaxHz", WS_READINGS_MAX_HZ);
     cJSON_AddNumberToObject(response, "maxFrame", WS_MAX_INBOUND_FRAME);
+    cJSON_AddNumberToObject(response, "maxDepth", WS_MAX_JSON_DEPTH);
     return CMD_OK;
 }
 

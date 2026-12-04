@@ -49,7 +49,8 @@ build supports (since 2.1.1):
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration"],
     "readingsMaxHz": 50,
-    "maxFrame": 4096
+    "maxFrame": 4096,
+    "maxDepth": 8
 }
 ```
 
@@ -66,9 +67,13 @@ IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update
 `{"error": "Frame too large", "code": "frame_too_large"}` and the connection is closed. A full
 `configSet` is about 1.5 KB.
 
-**Nesting.** A message with more than 8 levels of nested objects and arrays is answered with
-`{"error": "JSON nested too deeply", "code": "nesting_too_deep"}` and is not parsed; the
-connection stays open. Commands use two levels.
+**Nesting.** A message with more than `maxDepth` levels (8) of nested objects and arrays is
+answered with `{"error": "JSON nested too deeply", "code": "nesting_too_deep"}` and is not
+parsed; the connection stays open. Commands use two levels. Firmware that does not report
+`maxDepth` has no such check: do not send it deeply nested messages.
+
+**Memory.** When the device cannot build a reply, the command is not run and the reply is
+`{"error": "Out of memory", "code": "no_memory"}`, at the top level or under the command's name.
 
 A contract test (`tools/ws-stress/ws_contract.py`) checks every build against reply shapes recorded
 from 2.1.0, so a change that would break an existing client fails the test.
