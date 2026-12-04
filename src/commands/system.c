@@ -1,4 +1,5 @@
 #include "commands/index.h"
+#include "config.h"
 #include "console.h"
 #include "eom-hal.h"
 #include "esp_system.h"
@@ -13,6 +14,8 @@ static command_err_t cmd_system_restart(int argc, char** argv, console_t* consol
     }
     fprintf(console->out, "Device going down for restart, like, NOW!\n");
     fflush(stdout);
+    // A settings save still running ends first, and no other starts and is cut short.
+    config_flush_for_restart(2000);
     esp_restart();
 
     return CMD_OK;

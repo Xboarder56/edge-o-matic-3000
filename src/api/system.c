@@ -22,40 +22,72 @@
 
 static const char* TAG = "api:system";
 
-// How long the restart task waits before it starts, so the reply leaves first (and a configSet
-// sent just before, saved by the control task within a millisecond or so, is on the card).
+// How long the restart task waits before it starts, so the reply leaves first.
 #define RESTART_DELAY_MS 500
 // The most a running recording may take to be stopped and saved before the restart goes ahead.
 #define RESTART_RECORDING_WAIT_MS 3000
+// The most closing the WebSocket sessions may take, and the time then given to the close frames
+// and TCP FINs to leave.
+#define RESTART_CLOSE_WAIT_MS 500
+#define RESTART_LINGER_MS 100
+// The most the last settings save may take (a configSet sent just before). In all, a restart
+// happens at most about 6 s after the reply.
+#define RESTART_CONFIG_WAIT_MS 2000
 
 // The restart task's stack: esp_restart() runs the shutdown handlers (esp_wifi_stop) on it, as it
-// did on the httpd task's 4096 before.
+// did on the httpd task's 4096 before. The rest only waits; its margin is logged before the
+// restart.
 #define RESTART_TASK_STACK 4096
 
 static volatile bool _restart_pending = false;
 
+// Whether the restart may still go ahead: in the time it waits, another client, a plugin or the
+// buttons may have started a session, or the Update menu an update (restart_policy_recheck).
+static bool _restart_still_wanted(const char* when) {
+    restart_recheck_t verdict = restart_policy_recheck(
+        orgasm_control_get_output_mode() == OC_MANUAL_CONTROL,
+        eom_hal_get_motor_speed(),
+        update_mode_active()
+    );
+    if (verdict == RESTART_RECHECK_GO) return true;
+    ESP_LOGW(
+        TAG,
+        "Restart dropped %s: %s",
+        when,
+        verdict == RESTART_RECHECK_UPDATE ? "a firmware update began" : "a session started"
+    );
+    return false;
+}
+
+// Called off: let go of what it holds and end; a new restart can be asked for.
+static void _restart_drop(bool holds_work) {
+    config_restart_dropped();
+    if (holds_work) update_mode_end_work();
+    _restart_pending = false;
+    vTaskDelete(NULL);
+}
+
 /**
  * Restarts the device off the WebSocket task: the reply is sent after the command returns, and
- * the waiting for a recording to be saved must not hold up the control loop (which carries the
- * stop out) nor other clients' commands.
+ * the waiting for a recording and for the settings to be saved must not hold up the control loop
+ * (which carries the stop out) nor other clients' commands. Checks again before each step that no
+ * session or update has begun meanwhile, and drops the restart if one has.
  */
 static void _restart_task(void* arg) {
     vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
-
-    // A firmware update that began meanwhile restarts the device itself when it is done.
-    if (!update_mode_try_work()) {
-        ESP_LOGW(TAG, "Restart dropped: a firmware update began");
-        _restart_pending = false;
-        vTaskDelete(NULL);
+    if (!_restart_still_wanted("after its delay")) {
+        _restart_drop(false);
         return;
     }
 
     if (data_logger_file_open()) {
         // Stop the recording and let the writer save it, within a bound; then restart anyway.
+        // An update that starts meanwhile takes over (it stops the recording itself).
         int64_t until_us = esp_timer_get_time() + RESTART_RECORDING_WAIT_MS * 1000LL;
         data_logger_reply_t reply;
         data_logger_result_t result = data_logger_request(false, RESTART_RECORDING_WAIT_MS, &reply);
-        while (data_logger_file_open() && esp_timer_get_time() < until_us) {
+        while (data_logger_file_open() && esp_timer_get_time() < until_us &&
+               !update_mode_active()) {
             vTaskDelay(pdMS_TO_TICKS(50));
         }
         ESP_LOGI(
@@ -64,9 +96,40 @@ static void _restart_task(void* arg) {
             (int)result,
             data_logger_file_open() ? "still saving" : "closed"
         );
+        if (!_restart_still_wanted("after stopping the recording")) {
+            _restart_drop(false);
+            return;
+        }
     }
 
-    ESP_LOGW(TAG, "Restarting (WebSocket restart)");
+    // The clients see the connection end now, not after a TCP timeout. Before the settings are
+    // saved: no configSet comes in after it.
+    if (!websocket_close_all(RESTART_CLOSE_WAIT_MS)) {
+        ESP_LOGW(TAG, "The WebSocket sessions were not all closed in time");
+    }
+    vTaskDelay(pdMS_TO_TICKS(RESTART_LINGER_MS));
+
+    // A configSet sent just before is saved first; the settings file is then held, so no save
+    // is cut short by the restart (a cut-short save leaves only config.json.bak).
+    config_flush_for_restart(RESTART_CONFIG_WAIT_MS);
+
+    // The update-mode work token only now, so the restart never holds up an update while it
+    // waits: update_mode_enter() waits for work in progress.
+    if (!update_mode_try_work()) {
+        ESP_LOGW(TAG, "Restart dropped: a firmware update began");
+        _restart_drop(false);
+        return;
+    }
+    if (!_restart_still_wanted("right before it")) {
+        _restart_drop(true);
+        return;
+    }
+
+    ESP_LOGW(
+        TAG,
+        "Restarting (WebSocket restart); restart task stack: %u bytes never used",
+        (unsigned)uxTaskGetStackHighWaterMark(NULL)
+    );
     fflush(stdout);
     esp_restart();
 }

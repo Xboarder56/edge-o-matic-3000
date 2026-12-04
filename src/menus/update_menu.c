@@ -1,4 +1,5 @@
 #include "accessory_driver.h"
+#include "config.h"
 #include "bluetooth_manager.h"
 #include "data_logger.h"
 #include "menus/common.h"
@@ -56,7 +57,12 @@ static void on_install(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_A
     }
 
     ui_toast_blocking("%s", _("Update successful.\nRestarting..."));
-    vTaskDelay(pdMS_TO_TICKS(3000));
+    // Within the wait that was here already: a settings save still running ends first, and no
+    // other starts and is cut short by the restart.
+    TickType_t begin = xTaskGetTickCount();
+    config_flush_for_restart(3000);
+    TickType_t spent = xTaskGetTickCount() - begin;
+    if (spent < pdMS_TO_TICKS(3000)) vTaskDelay(pdMS_TO_TICKS(3000) - spent);
     esp_restart();
 }
 

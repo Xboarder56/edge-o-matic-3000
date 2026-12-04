@@ -1236,6 +1236,10 @@ async def system_cmds(url, do_restart):
         try:
             await asyncio.wait_for(ws.wait_closed(), 10)
             check("the connection drops", True)
+            # Since the device closes the sessions itself (2.1.1-dev.15), with 1012 "service
+            # restart". Reported, not failed: an older build drops the TCP connection instead.
+            code = getattr(ws, "close_code", None)
+            print(f"  close code: {code} ({'clean close' if code == 1012 else 'no 1012: an older build, or the close frame was lost'})")
         except asyncio.TimeoutError:
             check("the connection drops within 10 s", False)
 

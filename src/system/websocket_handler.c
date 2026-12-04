@@ -6,6 +6,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "update_mode.h"
 #include "util/json_print.h"
@@ -795,4 +796,52 @@ cleanup:
 
 esp_err_t websocket_connect_to_bridge(const char* address, int port) {
     return ESP_FAIL;
+}
+/* ---- Closing every session before a restart (api/system.c) ---- */
+
+// Set on the httpd task once the sessions are closed.
+static volatile bool _close_all_done = false;
+// The server the closing job runs on.
+static httpd_handle_t _server_for_close = NULL;
+
+static void _close_all_done_work(void* arg) {
+    _close_all_done = true;
+}
+
+static void _close_all_work(void* arg) {
+    // A close frame first, if the socket takes it at once (1012: the server restarts), then the
+    // session is closed, which sends the TCP FIN: the client sees the connection end at once,
+    // instead of after a TCP timeout. Never waits for a peer.
+    static const uint8_t close_frame[] = { 0x80 | HTTPD_WS_TYPE_CLOSE, 2, 0x03, 0xF4 };
+    websocket_client_t* client = NULL;
+    list_foreach(_client_list, client) {
+        if (!_is_websocket(client)) continue;
+        httpd_socket_send(
+            client->server, client->fd, (const char*)close_frame, sizeof(close_frame), MSG_DONTWAIT
+        );
+        httpd_sess_trigger_close(client->server, client->fd);
+    }
+    // Queued behind the closes (httpd_sess_trigger_close queues each one as work), so it runs
+    // after them.
+    if (httpd_queue_work(_server_for_close, _close_all_done_work, NULL) != ESP_OK) {
+        _close_all_done = true;
+    }
+}
+
+bool websocket_close_all(uint32_t timeout_ms) {
+    _lock();
+    httpd_handle_t server = _server;
+    _unlock();
+    if (server == NULL) return true;
+
+    _server_for_close = server;
+    _close_all_done = false;
+    if (httpd_queue_work(server, _close_all_work, NULL) != ESP_OK) return false;
+
+    int64_t until_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (!_close_all_done) {
+        if (esp_timer_get_time() >= until_us) return false;
+        vTaskDelay(pdMS_TO_TICKS(10) > 0 ? pdMS_TO_TICKS(10) : 1);
+    }
+    return true;
 }

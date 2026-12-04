@@ -7,3 +7,13 @@ restart_policy_t restart_policy_check(bool pending, bool manual_mode, int motor_
     if (!manual_mode || motor_speed > 0) return RESTART_POLICY_SESSION_ACTIVE;
     return RESTART_POLICY_GO;
 }
+
+restart_recheck_t restart_policy_recheck(bool manual_mode, int motor_speed, bool updating) {
+    // The update first: it stops the motor and ends the session itself.
+    if (updating) return RESTART_RECHECK_UPDATE;
+    // The first check's rule; that this restart is pending is no reason to go ahead.
+    if (restart_policy_check(false, manual_mode, motor_speed) == RESTART_POLICY_SESSION_ACTIVE) {
+        return RESTART_RECHECK_SESSION_ACTIVE;
+    }
+    return RESTART_RECHECK_GO;
+}

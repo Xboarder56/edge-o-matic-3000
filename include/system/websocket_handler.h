@@ -109,6 +109,13 @@ void websocket_add_error(cJSON* response, const char* message, const char* code)
 // Server lifecycle hooks (called by http_server) so broadcasts are only queued on a running server.
 void websocket_server_started(httpd_handle_t server);
 void websocket_server_stopping(void);
+
+/**
+ * Before a restart: send every WebSocket client a close frame (1012, the server restarts) and
+ * close its session, on the httpd task. Not on the httpd task itself. Waits at most timeout_ms for
+ * that to be done; true if it was (or no server runs).
+ */
+bool websocket_close_all(uint32_t timeout_ms);
 esp_err_t websocket_open_fd(httpd_handle_t hd, int sockfd);
 void websocket_close_fd(httpd_handle_t hd, int sockfd);
 
