@@ -24,40 +24,51 @@ void api_broadcast_config(void) {
     cJSON_Delete(payload);
 }
 
+static bool _add_number(cJSON* object, const char* name, double value) {
+    return cJSON_AddNumberToObject(object, name, value) != NULL;
+}
+
+static bool _add_string(cJSON* object, const char* name, const char* value) {
+    return cJSON_AddStringToObject(object, name, value) != NULL;
+}
+
 void api_broadcast_readings(void) {
     cJSON* payload = cJSON_CreateObject();
     cJSON* root = cJSON_AddObjectToObject(payload, "readings");
+    // Every add is checked: a frame missing some fields would read as a device that stopped
+    // reporting them. Short of memory, this reading is skipped; the next one follows shortly.
+    bool ok = root != NULL;
 
-    cJSON_AddNumberToObject(root, "pressure", orgasm_control_get_last_pressure());
-    cJSON_AddNumberToObject(root, "pavg", orgasm_control_get_average_pressure());
-    cJSON_AddNumberToObject(root, "motor", eom_hal_get_motor_speed());
-    cJSON_AddNumberToObject(root, "arousal", orgasm_control_get_arousal());
-    cJSON_AddNumberToObject(root, "denials", edging_stats_page_get_denial_count());
-    cJSON_AddNumberToObject(root, "millis", esp_timer_get_time() / 1000);
+    ok = ok && _add_number(root, "pressure", orgasm_control_get_last_pressure());
+    ok = ok && _add_number(root, "pavg", orgasm_control_get_average_pressure());
+    ok = ok && _add_number(root, "motor", eom_hal_get_motor_speed());
+    ok = ok && _add_number(root, "arousal", orgasm_control_get_arousal());
+    ok = ok && _add_number(root, "denials", edging_stats_page_get_denial_count());
+    ok = ok && _add_number(root, "millis", esp_timer_get_time() / 1000);
 
     // Everything around this is deprecated and should be moved into its own broadcast.
-    cJSON_AddStringToObject(root, "runMode", orgasm_control_get_output_mode_str());
+    ok = ok && _add_string(root, "runMode", orgasm_control_get_output_mode_str());
 
     // Orgasm detection state
-    cJSON_AddStringToObject(root, "detectState", orgasm_detection_get_state_str());
-    cJSON_AddNumberToObject(root, "detectBaseline", orgasm_detection_get_baseline());
-    cJSON_AddNumberToObject(root, "detectPeakCount", orgasm_detection_get_peak_count());
-    cJSON_AddNumberToObject(root, "detectSustainedMs", orgasm_detection_get_sustained_ms());
-    cJSON_AddNumberToObject(root, "detectLastIntervalMs", orgasm_detection_get_last_interval_ms());
+    ok = ok && _add_string(root, "detectState", orgasm_detection_get_state_str());
+    ok = ok && _add_number(root, "detectBaseline", orgasm_detection_get_baseline());
+    ok = ok && _add_number(root, "detectPeakCount", orgasm_detection_get_peak_count());
+    ok = ok && _add_number(root, "detectSustainedMs", orgasm_detection_get_sustained_ms());
+    ok = ok && _add_number(root, "detectLastIntervalMs", orgasm_detection_get_last_interval_ms());
 
     // The rest of what a recording row holds, and which control sample this is (2.1.1). The
     // sample's number, time, limit, low point and control state are one snapshot.
     orgasm_control_sample_info_t sample;
     orgasm_control_get_sample_info(&sample);
-    cJSON_AddNumberToObject(root, "threshold", sample.threshold);
-    cJSON_AddStringToObject(root, "detectMode", orgasm_detection_last_was_rhythmic() ? "R" : "S");
-    cJSON_AddNumberToObject(root, "seq", sample.seq);
-    cJSON_AddNumberToObject(root, "sampleMs", sample.sample_ms);
-    cJSON_AddStringToObject(root, "ctl", sample.ctl);
-    cJSON_AddNumberToObject(root, "ctlLeftMs", sample.ctl_left_ms);
-    cJSON_AddNumberToObject(root, "trough", sample.trough);
+    ok = ok && _add_number(root, "threshold", sample.threshold);
+    ok = ok && _add_string(root, "detectMode", orgasm_detection_last_was_rhythmic() ? "R" : "S");
+    ok = ok && _add_number(root, "seq", sample.seq);
+    ok = ok && _add_number(root, "sampleMs", sample.sample_ms);
+    ok = ok && _add_string(root, "ctl", sample.ctl);
+    ok = ok && _add_number(root, "ctlLeftMs", sample.ctl_left_ms);
+    ok = ok && _add_number(root, "trough", sample.trough);
 
-    websocket_broadcast(payload, WS_BROADCAST_READINGS);
+    if (ok) websocket_broadcast(payload, WS_BROADCAST_READINGS);
     cJSON_Delete(payload);
 }
 
