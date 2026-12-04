@@ -39,7 +39,7 @@ const pageRecordings = {
     const rec = !!s.recording;
     let text;
     if (this.pending) text = this.pending;
-    else if (rec) text = 'Recording ' + (s.recordingName || '(opening the file)') + ', ' + fmtDur(s.recordingElapsedMs) + (s.recordingDropped ? ', ' + s.recordingDropped + ' rows lost (card too slow)' : '');
+    else if (rec) text = 'Recording ' + (s.recordingName || '(opening the file)') + ', ' + fmtDur((s.recordingElapsedMs || 0) + (s.at ? Date.now() - s.at : 0)) + (s.recordingDropped ? ', ' + s.recordingDropped + ' rows lost (card too slow)' : '');
     else if (s.recordingName) text = 'Saving ' + s.recordingName + '...';
     else if (s.sdCard === false) text = 'No SD card. The card is only read at power-on.';
     else text = 'Not recording.';

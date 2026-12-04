@@ -243,6 +243,7 @@ function onVisibility() {
 function tick() {
   if (conn.state === 'waiting') renderConn();
   renderStatusPills();
+  if (onPage('recordings')) pageRecordings.renderStatus();
   if (!conn.open || document.hidden) return;
   const now = Date.now();
   // A connection with no message for 9 s (readings, or this poll's replies) has gone without a
