@@ -5,11 +5,13 @@
 #include "eom-hal.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
 #include "orgasm_detection.h"
 #include "system/event_manager.h"
 #include "system/websocket_handler.h"
 #include "ui/ui.h"
 #include "update_mode.h"
+#include "util/control_report.h"
 #include "util/i18n.h"
 #include "util/running_average.h"
 #include <math.h>
@@ -76,6 +78,14 @@ static struct {
     unsigned long resume_start_ms;
     unsigned long cooldown_jitter_ms;
 } output_state;
+
+// The latest sample as published for readers on other tasks, see orgasm_control_get_sample_info().
+static portMUX_TYPE sample_lock = portMUX_INITIALIZER_UNLOCKED;
+static orgasm_control_sample_info_t sample_info = { .ctl = "resuming" };
+
+// See orgasm_control_get_denial_reason(). Written and read on the control task; a read from
+// another task sees one pointer or the other.
+static const char* volatile denial_reason;
 
 #define update_check(variable, value)                                                              \
     {                                                                                              \
@@ -191,9 +201,14 @@ static bool _rising_squeeze_over_limit(void) {
  * hold-off: several denials for one squeeze, and the motor on at the peak, where the old test
  * has it off.
  */
+static control_over_t _over_limit_reason(void) {
+    if (arousal_state.arousal > orgasm_control_get_effective_threshold()) return CONTROL_OVER_LIMIT;
+    if (Config.arousal_early_stop && _rising_squeeze_over_limit()) return CONTROL_OVER_EARLY_STOP;
+    return CONTROL_OVER_NONE;
+}
+
 static bool _over_limit(void) {
-    if (arousal_state.arousal > orgasm_control_get_effective_threshold()) return true;
-    return Config.arousal_early_stop && _rising_squeeze_over_limit();
+    return _over_limit_reason() != CONTROL_OVER_NONE;
 }
 
 /**
@@ -331,8 +346,10 @@ static void orgasm_control_updateMotorSpeed() {
             output_state.motor_speed = Config.motor_max_speed;
         }
 
-        // Detect arousal threshold breach (guard: hold-off must have elapsed)
-        if (_over_limit() &&
+        // Detect arousal threshold breach (guard: hold-off must have elapsed). The reason is
+        // kept for the denial event; the test is _over_limit().
+        control_over_t over = _over_limit_reason();
+        if (over != CONTROL_OVER_NONE &&
             output_state.motor_speed > 0 &&
             (now_ms - output_state.resume_start_ms) >= (unsigned long)Config.arousal_holdoff_ms) {
             float edge_response = controller->on_edge();
@@ -348,7 +365,10 @@ static void orgasm_control_updateMotorSpeed() {
                 controller->stop();
                 output_state.motor_speed = 0;
                 arousal_state.update_flag = ocTRUE;
+                // Handlers get the arguments they always got; one that wants the reason asks.
+                denial_reason = control_over_name(over);
                 event_manager_dispatch(EVT_ORGASM_DENIAL, NULL, arousal_state.arousal);
+                denial_reason = NULL;
                 ESP_LOGD(
                     TAG, "RUNNING -> COOLDOWN (jitter: %lu ms)", output_state.cooldown_jitter_ms
                 );
@@ -460,6 +480,46 @@ oc_bool_t orgasm_control_is_recording() {
 
 #pragma GCC diagnostic pop
 
+/**
+ * End of a control sample: set its time and publish what readers on other tasks may ask for,
+ * as one step.
+ */
+static void _publish_sample(unsigned long sample_ms) {
+    // Read once each: the WebSocket and plugin tasks can change the mode at any moment.
+    oc_control_state_t state = output_state.control_state;
+    bool automatic = output_state.output_mode == OC_AUTOMAITC_CONTROL;
+    int threshold = orgasm_control_get_effective_threshold();
+    const char* ctl = control_state_name((int)state);
+    uint32_t left_ms = 0;
+
+    if (automatic && state == OC_STATE_COOLDOWN) {
+        left_ms = control_cooldown_left_ms(
+            output_state.cooldown_start_ms, Config.cooldown_delay_ms,
+            output_state.cooldown_jitter_ms, sample_ms
+        );
+    }
+
+    portENTER_CRITICAL(&sample_lock);
+    arousal_state.last_update_ms = sample_ms;
+    sample_info.seq++;
+    sample_info.sample_ms = sample_ms;
+    sample_info.threshold = threshold;
+    sample_info.trough = arousal_state.peak_start;
+    sample_info.ctl = ctl;
+    sample_info.ctl_left_ms = left_ms;
+    portEXIT_CRITICAL(&sample_lock);
+}
+
+void orgasm_control_get_sample_info(orgasm_control_sample_info_t* info) {
+    portENTER_CRITICAL(&sample_lock);
+    *info = sample_info;
+    portEXIT_CRITICAL(&sample_lock);
+}
+
+const char* orgasm_control_get_denial_reason(void) {
+    return denial_reason;
+}
+
 void orgasm_control_tick() {
     // Read the setting once. Another task can change it at any moment (configSet stores a value
     // before it is range-checked), and a 0 arriving between a check and the division below
@@ -506,7 +566,7 @@ void orgasm_control_tick() {
             }
         }
 
-        arousal_state.last_update_ms = millis;
+        _publish_sample(millis);
 
         // Data logging (CSV + serial) handled by data_logger module
         data_logger_tick(arousal_state.last_update_ms);

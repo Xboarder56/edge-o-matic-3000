@@ -53,6 +53,43 @@ uint16_t orgasm_control_get_average_pressure(void);
 oc_bool_t orgasm_control_updated(void);
 // esp_timer ms of the last control-loop sample; changes once per tick.
 unsigned long orgasm_control_get_last_update_ms(void);
+
+/**
+ * What the control loop published at the end of its latest sample, for the WebSocket readings
+ * frame. All fields belong to the same sample: the control loop stores them together and this
+ * copies them together (a short critical section on both sides), so it can be called from any
+ * task.
+ */
+typedef struct {
+    // Control samples taken since power-on; 0 before the first. Goes up by one per sample, so a
+    // reader that sees it jump by more has missed samples.
+    uint32_t seq;
+    // Time of that sample: orgasm_control_get_last_update_ms(). Recording rows are timed by it.
+    unsigned long sample_ms;
+    // The limit arousal was compared with (sensitivity_threshold plus a plugin's offset): the
+    // sensitivity_threshold column of a recording.
+    int threshold;
+    // The low point squeezes are measured from: the lowest pressure since the last squeeze that
+    // counted. A squeeze adds its height above this to arousal.
+    uint16_t trough;
+    // "running" (motor on, watching the limit), "cooldown" (motor stopped after a denial) or
+    // "resuming" (motor restarted, hold-off running). Only automatic mode moves it; in manual
+    // and plugin mode it keeps its last value.
+    const char* ctl;
+    // Milliseconds of cooldown left at that sample, the random extra time included. 0 unless
+    // in automatic mode and in cooldown. A squeeze during the cooldown starts it again.
+    uint32_t ctl_left_ms;
+} orgasm_control_sample_info_t;
+
+void orgasm_control_get_sample_info(orgasm_control_sample_info_t* info);
+
+/**
+ * Why the control loop is denying, for handlers of EVT_ORGASM_DENIAL: "limit" (arousal went over
+ * the limit) or "earlyStop" (arousal_early_stop: only the squeeze still rising would take it
+ * over). NULL except while the control loop is dispatching that event.
+ */
+const char* orgasm_control_get_denial_reason(void);
+
 void orgasm_control_clear_update_flag(void);
 // Highest Arousal Limit the settings menu, the main-screen knob and the plugin "adjust" action
 // reach. A higher value can still be set in the config file, over the API or by a plugin "set".

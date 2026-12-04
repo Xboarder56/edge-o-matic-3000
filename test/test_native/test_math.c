@@ -55,6 +55,16 @@ void test_schema_json_reports_a_buffer_that_is_too_small(void);
 void test_schema_every_setting_fits_one_page_with_its_help(void);
 // end of test_config_schema.c
 
+// test_control_report.c
+void test_report_denial_reason_names(void);
+void test_report_control_state_names(void);
+void test_report_cooldown_left_counts_down(void);
+void test_report_cooldown_left_without_any_cooldown(void);
+void test_report_cooldown_started_just_after_the_sample_time(void);
+void test_report_cooldown_left_across_the_clock_wrap(void);
+void test_report_cooldown_left_of_a_very_long_cooldown(void);
+// end of test_control_report.c
+
 // test_recording_csv.c
 void test_header_is_unchanged(void);
 void test_row_without_events(void);
@@ -123,6 +133,15 @@ void test_cal_clock_wrap(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_control_report.c
+    RUN_TEST(test_report_denial_reason_names);
+    RUN_TEST(test_report_control_state_names);
+    RUN_TEST(test_report_cooldown_left_counts_down);
+    RUN_TEST(test_report_cooldown_left_without_any_cooldown);
+    RUN_TEST(test_report_cooldown_started_just_after_the_sample_time);
+    RUN_TEST(test_report_cooldown_left_across_the_clock_wrap);
+    RUN_TEST(test_report_cooldown_left_of_a_very_long_cooldown);
+    // end of test_control_report.c
     // test_config_schema.c
     RUN_TEST(test_schema_lists_every_setting_once);
     RUN_TEST(test_schema_types_and_defaults_come_from_the_list);

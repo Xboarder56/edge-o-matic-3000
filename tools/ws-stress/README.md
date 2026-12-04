@@ -19,6 +19,8 @@ python3 ws_contract.py <device-ip> --marks                        # "mark" comma
                                          #   (writes mark7-9 into a recording if one is running)
 python3 ws_contract.py <device-ip> --limits                       # nesting and frame-size limits
                                          #   (2.1.1-dev.13 or later; refuses to probe older builds)
+python3 ws_contract.py <device-ip> --readings                     # seq, sampleMs, threshold, ctl...
+                                         #   (read-only; during a session it checks denials too)
 python3 ws_contract.py <device-ip> --schema                       # configSchema against configList
                                          #   (read-only)
 ```

@@ -47,7 +47,7 @@ build supports (since 2.1.1):
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
-                 "recordingState", "mark", "calibration", "configSchema"],
+                 "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -307,7 +307,7 @@ connecting without waiting for `readings`. Supports `nonce`.
 |motor|Numeric|Current motor speed (0-255)|
 |motorMax|Numeric|Configured maximum motor speed|
 |arousal|Numeric|Current arousal value|
-|threshold|Numeric|Arousal threshold (`sensitivity_threshold`)|
+|threshold|Numeric|Arousal threshold (`sensitivity_threshold`) as configured. The limit in effect, with a plugin's offset, is `threshold` in `readings`|
 |pressure|Numeric|Last pressure reading|
 |denials|Numeric|Denials since boot or the last reset|
 |pluginControl|Boolean|A plugin holds motor control|
@@ -486,8 +486,9 @@ Current SD card status.
  
 
 ### `readings`
-A collection of current readings and device status. This is streamed at the global update frequency, unless disabled, 
-and is used for providing real-time updates to your application.
+A collection of current readings and device status, for clients subscribed with `streamReadings`.
+One frame is built for each sample of the control loop (about 35 a second) and each client gets
+as many of them as the rate it asked for allows (15 a second unless it asked for more).
 
 **Parameters:**
 
@@ -498,16 +499,51 @@ and is used for providing real-time updates to your application.
 |motor|Numeric|Current vibrator speed|
 |arousal|Numeric|Current arousal value|
 |denials|Numeric|Denials since boot or "Reset Denial Count", as on the device screen (2.1.0-rc.3+)|
-|millis|Numeric|Millisecond timestamp|
+|millis|Numeric|Millisecond timestamp of the moment the frame was built (send time)|
+|runMode|String|`MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (spelled so) or `PLUGIN_CONTROL`|
+|detectState|String|State of the orgasm detector|
+|detectBaseline|Numeric|The detector's resting pressure|
+|detectPeakCount, detectSustainedMs, detectLastIntervalMs|Numeric|The detector's count of rhythmic peaks, time in a sustained clench, and time between the last two peaks|
+
+Since 2.1.1 (check `info.features` for `readingsFull`), every frame also says which control
+sample it is and carries the rest of what a row of an SD-card recording holds:
+
+|Parameter|Type|Description|
+|---|---|---|
+|seq|Numeric|Number of the control sample this frame describes, counted from 1 at power-on; one more for every sample the control loop takes. A step of more than 1 between two frames means that many samples minus one were not sent to you (your rate is lower than the sample rate, or the device or network was busy). The same number twice is the same sample sent again.|
+|sampleMs|Numeric|Time of that sample, on the same clock as `millis`. `millis` is when the frame was built, a moment later. Rows of a recording are timed by this clock: the recording's `millis` column is `sampleMs` minus the time the recording started.|
+|threshold|Numeric|The limit arousal was compared with in that sample: `sensitivity_threshold` plus the offset a plugin has set, never less than 10. This is the recording's `sensitivity_threshold` column. `getState` reports the configured `sensitivity_threshold` without the offset.|
+|detectMode|String|`"R"` if the orgasm detector's last detection was by rhythm, `"S"` if by sustained clench (and before any detection): the recording's `detect_mode_used` column.|
+|ctl|String|What automatic mode is doing: `"running"` (motor on, watching the limit), `"cooldown"` (motor stopped after a denial) or `"resuming"` (motor restarted, `arousal_holdoff_ms` not over yet). Only automatic mode changes it; in manual and plugin mode it keeps its last value, so read it together with `runMode`.|
+|ctlLeftMs|Numeric|Milliseconds of cooldown left at that sample: `cooldown_delay_ms` plus the random extra time drawn for this cooldown (up to `cooldown_random_ms`), minus the time spent. A squeeze that takes arousal over the limit during the cooldown starts it again. 0 when not in an automatic-mode cooldown.|
+|trough|Numeric|The low point squeezes are measured from, in pressure units (0-65535): the lowest pressure since the last squeeze that counted (the averaged pressure with `use_average_values`), following the pressure slowly upward if `arousal_drift_follow_s` is set. When the pressure turns down after rising at least `arousal_peak_min_amplitude` above it (a tenth of the limit if that is 0), the height above `trough` is added to arousal. It is not the orgasm detector's `detectBaseline`. Recordings have no column for it.|
+
+`seq`, `sampleMs`, `threshold`, `ctl`, `ctlLeftMs` and `trough` are stored together at the end
+of a control sample and read together, so they always describe the same sample. The other values
+are read when the frame is built, before the next sample is taken.
 
 **Example:**
 ```json
 "readings": {
     "pressure": 1029,
     "pavg": 1028,
-    "motor": 255,
-    "arousal": 10,
-    "millis": 198452
+    "motor": 0,
+    "arousal": 612,
+    "denials": 12,
+    "millis": 198455,
+    "runMode": "AUTOMAITC_CONTROL",
+    "detectState": "IDLE",
+    "detectBaseline": 1028,
+    "detectPeakCount": 0,
+    "detectSustainedMs": 0,
+    "detectLastIntervalMs": 0,
+    "threshold": 600,
+    "detectMode": "S",
+    "seq": 7012,
+    "sampleMs": 198452,
+    "ctl": "cooldown",
+    "ctlLeftMs": 1240,
+    "trough": 1020
 }
 ```
 
@@ -528,6 +564,7 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 |millis|Numeric|Millisecond timestamp|
 |runMode|String|`mode_set` only: the new run mode (e.g. `MANUAL_CONTROL`)|
 |locked, reason|Boolean, String|`lock_changed` only (2.1.0-rc.5+)|
+|reason|String|`orgasm_denial` (2.1.1+, `info.features` has `denialReason`): `"limit"` when arousal was over the limit (`threshold` in `readings`), `"earlyStop"` when it was not yet, and the motor was stopped because the squeeze still rising would take it over (`arousal_early_stop`). Plugins receive the event unchanged.|
 |device, plugin|String|`device_connect` / `device_disconnect` only: device name and driver plugin (2.1.0-rc.5+)|
 |recording|Boolean|`mark` only (2.1.1+): the mark was written into an SD-card recording. Sent for marks from the knob and from the `mark` command; a mark is not a plugin event.|
 
@@ -536,6 +573,7 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 "event": {
     "name": "orgasm_denial",
     "value": 612,
-    "millis": 198452
+    "millis": 198452,
+    "reason": "limit"
 }
 ```

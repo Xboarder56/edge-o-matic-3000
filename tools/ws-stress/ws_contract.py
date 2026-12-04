@@ -20,6 +20,10 @@ restarts the device or touches files.
     python ws_contract.py <device-ip> --marks
   Limits check (firmware that reports maxDepth in info): nesting, invalid JSON, frame size.
     python ws_contract.py <device-ip> --limits
+  Readings check (firmware with the "readingsFull" feature): the fields that tell which control
+  sample a frame is and what a recording row holds. Read-only; run it during a session to have
+  denials checked too.
+    python ws_contract.py <device-ip> --readings
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
@@ -339,6 +343,109 @@ async def limits(url):
     return check.ok
 
 
+async def readings(url, seconds=5.0):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        features = info.get("features", [])
+        if not check("info.features has readingsFull and denialReason",
+                     "readingsFull" in features and "denialReason" in features, features):
+            return False
+        config = await ask(ws, "configList")
+
+        await ws.send(json.dumps({"streamEvents": True}))
+        await ws.send(json.dumps({"streamReadings": {"hz": 50}}))
+        await recv_until(ws, "streamReadings")
+        frames, events, sizes = [], [], []
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                text = await asyncio.wait_for(ws.recv(), deadline - time.monotonic())
+            except asyncio.TimeoutError:
+                break
+            msg = json.loads(text)
+            if "readings" in msg:
+                frames.append(msg["readings"])
+                sizes.append(len(text.encode()))
+            elif "event" in msg:
+                events.append(msg["event"])
+        await ws.send(json.dumps({"streamReadings": False}))
+        await ws.send(json.dumps({"streamEvents": False}))
+
+    if not check("readings arrive", len(frames) >= 10, len(frames)):
+        return False
+
+    def whole(v, lo, hi):
+        return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+    old = ("pressure", "pavg", "motor", "arousal", "denials", "millis", "runMode", "detectState",
+           "detectBaseline", "detectPeakCount", "detectSustainedMs", "detectLastIntervalMs")
+    bad = []
+    for n, r in enumerate(frames):
+        problems = [k for k in old if k not in r]
+        if not whole(r.get("threshold"), 10, 2**31):
+            problems.append("threshold")
+        if r.get("detectMode") not in ("R", "S"):
+            problems.append("detectMode")
+        if not whole(r.get("seq"), 1, 2**32 - 1):
+            problems.append("seq")
+        if not whole(r.get("sampleMs"), 0, 2**32 - 1):
+            problems.append("sampleMs")
+        if r.get("ctl") not in ("running", "cooldown", "resuming"):
+            problems.append("ctl")
+        if not whole(r.get("ctlLeftMs"), 0, 2**32 - 1):
+            problems.append("ctlLeftMs")
+        if not whole(r.get("trough"), 0, 65535):
+            problems.append("trough")
+        if problems:
+            bad.append((n, problems, r))
+    if not check("every frame has the old fields and threshold, detectMode, seq, sampleMs, ctl, "
+                 "ctlLeftMs, trough", not bad, bad[:2] or f"{len(frames)} frames"):
+        return False
+
+    # seq and sampleMs name the same sample: both move forward together, or neither does.
+    pairs = [(r["seq"], r["sampleMs"]) for r in frames]
+    steps = list(zip(pairs, pairs[1:]))
+    wrong = [(a, b) for a, b in steps if (b[0] > a[0]) != (b[1] > a[1]) or b[0] < a[0]]
+    check("seq and sampleMs advance together and never go back", not wrong, wrong[:3] or "ok")
+    repeats = sum(1 for a, b in steps if a == b)
+    skipped = sum(b[0] - a[0] - 1 for a, b in steps if b[0] > a[0])
+    late = [r for r in frames if not 0 <= r["millis"] - r["sampleMs"] < 2000]
+    check("millis (send time) is at or just after sampleMs", not late,
+          late[:2] or f"at most {max(r['millis'] - r['sampleMs'] for r in frames)} ms after")
+    gaps = sorted(b[1] - a[1] for a, b in steps if b[0] == a[0] + 1)
+    print(f"  {len(frames)} frames in {seconds:.0f} s, {skipped} samples not received, {repeats} "
+          f"frames repeating a sample, median sample spacing "
+          f"{gaps[len(gaps) // 2] if gaps else '?'} ms, {sum(sizes) // len(sizes)} bytes a frame")
+
+    wrong = [r for r in frames if r["ctlLeftMs"] and
+             (r["ctl"] != "cooldown" or r["runMode"] != "AUTOMAITC_CONTROL")]
+    check("ctlLeftMs is 0 outside an automatic-mode cooldown", not wrong, wrong[:2] or "ok")
+    cooldown = [r["ctlLeftMs"] for r in frames if r["ctl"] == "cooldown"
+                and r["runMode"] == "AUTOMAITC_CONTROL"]
+    if cooldown:
+        longest = config.get("cooldown_delay_ms", 0) + max(0, config.get("cooldown_random_ms", 0))
+        check("ctlLeftMs in a cooldown is at most the cooldown and its random extra",
+              max(cooldown) <= longest, f"{max(cooldown)} of at most {longest}")
+    else:
+        print("  no cooldown during the check: ctlLeftMs seen only as 0")
+    manual = [r for r in frames if r["runMode"] == "MANUAL_CONTROL"]
+    if manual:
+        # No plugin offset applies in manual mode. The knob can change the limit meanwhile.
+        want = config.get("sensitivity_threshold")
+        same = sum(1 for r in manual if r["threshold"] == want)
+        check("threshold is sensitivity_threshold in manual mode", same >= len(manual) * 0.8,
+              f"{same} of {len(manual)} frames equal {want}")
+    denials = [e for e in events if e.get("name") == "orgasm_denial"]
+    if denials:
+        wrong = [e for e in denials if e.get("reason") not in ("limit", "earlyStop")]
+        check(f"{len(denials)} denial event(s) carry a reason", not wrong,
+              wrong[:2] or sorted({e["reason"] for e in denials}))
+    else:
+        print("  no denial during the check: the event's reason was not checked")
+    return check.ok
+
+
 async def read_schema(ws, help_texts=True):
     """All of configSchema: (items, replies, bytes of the largest reply)."""
     items, replies, largest, offset = [], 0, 0, 0
@@ -493,6 +600,7 @@ def main():
     g.add_argument("--marks", action="store_true")
     g.add_argument("--limits", action="store_true")
     g.add_argument("--schema", action="store_true")
+    g.add_argument("--readings", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -504,6 +612,8 @@ def main():
         sys.exit(0 if asyncio.run(limits(url)) else 1)
     if a.schema:
         sys.exit(0 if asyncio.run(schema(url)) else 1)
+    if a.readings:
+        sys.exit(0 if asyncio.run(readings(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:
