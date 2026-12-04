@@ -1,4 +1,5 @@
 #include "util/wall_clock.h"
+#include <errno.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -186,4 +187,9 @@ bool wall_clock_iso_local(char* out, size_t size, int64_t epoch, const struct tm
         return false;
     }
     return true;
+}
+
+wall_clock_name_state_t wall_clock_name_state(int stat_result, int stat_errno) {
+    if (stat_result == 0) return WALL_CLOCK_NAME_TAKEN;
+    return stat_errno == ENOENT ? WALL_CLOCK_NAME_FREE : WALL_CLOCK_NAME_ERROR;
 }

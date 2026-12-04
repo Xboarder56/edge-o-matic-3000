@@ -21,6 +21,7 @@
 #include "util/sample_ring.h"
 #include "util/transfer.h"
 #include "util/wall_clock.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -232,6 +233,7 @@ static FILE* writer_open(void) {
     char* logfile_name = NULL;
     char name_buf[TRANSFER_LOG_NAME_MAX + 1];
     struct stat st;
+    wall_clock_name_state_t state = WALL_CLOCK_NAME_TAKEN;
 
     for (unsigned attempt = 0; attempt <= 9; attempt++) {
         free(logfile_name);
@@ -242,10 +244,18 @@ static FILE* writer_open(void) {
             break;
         }
         asiprintf(&logfile_name, "%s/%s", eom_hal_get_sd_mount_point(), name_buf);
-        if (logfile_name == NULL || stat(logfile_name, &st) != 0) break;
+        if (logfile_name == NULL) break;
+        // errno read at once: nothing in between may set it.
+        int result = stat(logfile_name, &st);
+        state = wall_clock_name_state(result, result != 0 ? errno : 0);
+        if (state != WALL_CLOCK_NAME_TAKEN) break;
     }
-    if (logfile_name != NULL && stat(logfile_name, &st) == 0) {
-        ESP_LOGE(TAG, "Every name for this recording is taken: %s", logfile_name);
+    if (logfile_name != NULL && state != WALL_CLOCK_NAME_FREE) {
+        if (state == WALL_CLOCK_NAME_TAKEN) {
+            ESP_LOGE(TAG, "Every name for this recording is taken: %s", logfile_name);
+        } else {
+            ESP_LOGE(TAG, "Cannot tell whether %s is free: the card failed", logfile_name);
+        }
         free(logfile_name);
         logfile_name = NULL;
     }

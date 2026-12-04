@@ -53,6 +53,19 @@ bool wall_clock_recording_name(
 );
 
 /**
+ * Whether a recording name is free on the card, from stat() on its path: `stat_result` its return
+ * value, `stat_errno` errno right after it. Only "no such file" (ENOENT) is free; any other error
+ * (a card error, a name the card refuses) is not known to be free, and "w+" on a file that is
+ * there would empty it.
+ */
+typedef enum {
+    WALL_CLOCK_NAME_FREE,
+    WALL_CLOCK_NAME_TAKEN,
+    WALL_CLOCK_NAME_ERROR,
+} wall_clock_name_state_t;
+wall_clock_name_state_t wall_clock_name_state(int stat_result, int stat_errno);
+
+/**
  * `local`, the local time of `epoch` (seconds since 1970, UTC), as ISO 8601 with its offset from
  * UTC, into `out` (`size` bytes): "2026-12-04T10:15:00-08:00", "...Z" never (UTC is "+00:00").
  * The offset is worked out from the two times, so it needs no tm_gmtoff (newlib has none). An
