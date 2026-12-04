@@ -171,6 +171,9 @@ bool bluetooth_manager_deinit(void) {
     }
     free(abandoned);
 
+    // GATT procedures the stack never finished will not call back any more.
+    plugin_driver_bluetooth_stopped();
+
     nimble_port_deinit();
     esp_nimble_hci_and_controller_deinit();
     vSemaphoreDelete(_ble_connect_sem);

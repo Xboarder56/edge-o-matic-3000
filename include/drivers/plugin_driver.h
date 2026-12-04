@@ -75,6 +75,11 @@ typedef struct ble_conn_ctx {
 
     bool rx_enabled;       // route notifications/indications to the plugin
     bool secure_requested; // deliver ble_secured on the next encryption change
+
+    // Closed while a GATT procedure was in flight: kept until its callback (plugin_driver.c).
+    bool orphaned;
+    uint32_t stack_run; // which run of the Bluetooth stack the context belongs to
+    struct ble_conn_ctx* next_orphan;
 } ble_conn_ctx_t;
 
 /**
@@ -126,6 +131,12 @@ void plugin_driver_claim_end(void);
  * @param peer The connection's peer (takes ownership)
  */
 void plugin_driver_peer_disconnected(peer_t* peer);
+
+/**
+ * @brief After nimble_port_stop() (main task): the stack calls back no more. Frees the BLE
+ * contexts that were kept for a GATT procedure the stack never finished.
+ */
+void plugin_driver_bluetooth_stopped(void);
 
 /**
  * @brief Request disconnection of a peer obtained from plugin_driver_enumerate().

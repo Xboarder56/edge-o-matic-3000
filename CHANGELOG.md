@@ -113,8 +113,9 @@ Update menu asked you to disconnect them yourself.
 Two rare cases after a pairing that got no answer from the Bluetooth stack are closed as well.
 A connection that came up late, after the device had stopped waiting for it, could stay counted
 as connected, so that Bluetooth would not turn off and Check for Updates refused until a restart;
-connections are now tracked one by one and each ends exactly once. And the 64 bytes kept for
-such an attempt were never returned.
+connections are now tracked one by one and each ends exactly once. And small amounts of memory
+were never returned: 64 bytes for such an attempt, and about 300 bytes when a connection closed
+while a transfer to the accessory was still unanswered.
 
 Stop button. The stop button on the main screen now always stops the motor, even while a message
 is showing. Before, the first press only closed the message and the motor kept running. Other
