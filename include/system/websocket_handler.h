@@ -24,6 +24,14 @@ struct websocket_client {
     // Readings frames that were due to this client but not sent: its send queue was backed up or
     // full, or free heap was below WS_READINGS_MIN_FREE_HEAP (getState readingsDropped).
     uint32_t readings_dropped;
+    // For clientList (2.1.1): a number no other connection since power-on has had, the peer's
+    // address ("" if unknown) and port, and when it connected and last sent a text frame
+    // (esp_timer ms, 0 for never).
+    uint32_t id;
+    char peer[46];
+    uint16_t port;
+    int64_t connected_ms;
+    int64_t last_command_ms;
 };
 
 typedef struct websocket_client websocket_client_t;
@@ -82,6 +90,18 @@ bool websocket_readings_wanted(void);
 // Control samples for which no readings frame was built or queued although a client was
 // subscribed (heap below the floor, or the previous frame still waiting), since power-on.
 uint32_t websocket_readings_skipped(void);
+
+// WebSocket connections open now (plain HTTP sessions are not counted), and how many of them are
+// subscribed to readings. Call on the httpd task.
+int websocket_client_count(void);
+int websocket_readings_subscriber_count(void);
+
+/**
+ * Append one object per WebSocket connection to `array`, `self` marked "you": true. Call on the
+ * httpd task (command handlers run there): the client list is only ever touched on it.
+ * @return false if memory ran out; `array` may then hold some of the entries.
+ */
+bool websocket_add_client_list(cJSON* array, const websocket_client_t* self);
 
 // Add an error message and a stable machine-readable code to a command response.
 void websocket_add_error(cJSON* response, const char* message, const char* code);

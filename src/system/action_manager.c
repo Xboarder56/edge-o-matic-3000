@@ -10,6 +10,7 @@
 #include "ui/toast.h"
 #include "util/json_scan.h"
 #include "util/list.h"
+#include "util/plugin_files.h"
 #include "util/strcase.h"
 #include "util/transfer.h"
 #include <ctype.h>
@@ -35,28 +36,30 @@ static list_t _plugins = LIST_DEFAULT();
 /**
  * An install sets the old plugin.json aside as plugin.prev while the new one takes its place
  * (src/api/plugins.c). A power cut between the two renames leaves only plugin.prev: put it back,
- * so the plugin that was installed before still loads.
+ * so the plugin that was installed before still loads. Not if there is a plugin.off: the plugin
+ * was removed (pluginRemove), and a plugin.prev left beside it must not bring it back.
  */
 static void restore_previous(const char* file) {
+    char prev[PLUGIN_FILE_PATH_MAX], off[PLUGIN_FILE_PATH_MAX];
     struct stat st;
-    if (stat(file, &st) == 0) return;
 
-    size_t len = strlen(file);
-    char* prev = malloc(len + 1);
-    if (prev == NULL) return;
+    if (!plugin_file_swap_ext(prev, sizeof(prev), file, PLUGIN_FILE_JSON, PLUGIN_FILE_PREV) ||
+        !plugin_file_swap_ext(off, sizeof(off), file, PLUGIN_FILE_JSON, PLUGIN_FILE_OFF)) {
+        return;
+    }
+    bool json_exists = stat(file, &st) == 0;
+    bool prev_exists = !json_exists && stat(prev, &st) == 0;
+    bool off_exists = prev_exists && stat(off, &st) == 0;
 
-    memcpy(prev, file, len + 1);
-    strcpy(prev + len - strlen(".json"), ".prev"); // file ends in "plugin.json"
-
-    if (stat(prev, &st) == 0) {
+    if (off_exists) {
+        ESP_LOGW(TAG, "Not restoring %s: the plugin was removed (%s)", prev, off);
+    } else if (plugin_file_restore_prev(json_exists, prev_exists, off_exists)) {
         if (rename(prev, file) == 0) {
             ESP_LOGW(TAG, "Restored %s from an install that did not finish", file);
         } else {
             ESP_LOGE(TAG, "Could not restore %s from %s", file, prev);
         }
     }
-
-    free(prev);
 }
 
 void action_manager_load_all_plugins(void) {
