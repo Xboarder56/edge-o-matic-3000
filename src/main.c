@@ -15,6 +15,7 @@
 #include "polyfill.h"
 #include "actions/http.h"
 #include "system/action_manager.h"
+#include "system/diagnostics.h"
 #include "data_logger.h"
 #include "system/event_manager.h"
 #include "system/http_server.h"
@@ -263,6 +264,8 @@ static void main_task(void* args) {
             continue;
         }
         orgasm_task(NULL);
+        // The longest pause between control steps, for getState (controlGapMaxMs).
+        diagnostics_control_step((uint32_t)orgasm_control_get_last_update_ms());
 
         if (pending) {
             TickType_t now = xTaskGetTickCount();
@@ -395,7 +398,7 @@ void app_main() {
 
     print_boot_banner();
 
-    xTaskCreateStatic(
+    TaskHandle_t plugin_handle = xTaskCreateStatic(
         plugin_task,
         "PLUGIN",
         PLUGIN_TASK_STACK_SIZE / sizeof(StackType_t),
@@ -405,7 +408,7 @@ void app_main() {
         &plugin_task_tcb
     );
 
-    xTaskCreateStatic(
+    TaskHandle_t main_handle = xTaskCreateStatic(
         main_task,
         "MAIN",
         MAIN_TASK_STACK_SIZE / sizeof(StackType_t),
@@ -414,6 +417,8 @@ void app_main() {
         main_task_stack,
         &main_task_tcb
     );
+
+    diagnostics_set_tasks(main_handle, plugin_handle);
 
     // Initial memory diagnostics
     print_memory_diagnostics(heap_at_start);

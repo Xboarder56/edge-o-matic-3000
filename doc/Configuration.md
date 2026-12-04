@@ -335,6 +335,26 @@ A mark is a note in the recording that says "this moment matters". There are two
 A recording that `record_auto_sessions` starts shows no "Recording started" message, so the first
 click of a session is a mark and not the dismissal of that message.
 
+## Settings that need a restart
+
+Every setting above applies at once. The settings below are read only when the device starts (the
+network ones also when Wi-Fi connects). A change from `configSet`, the console's `config set` or a
+plugin is stored and saved, but does nothing until the device restarts. `configSchema` marks them
+`"restart": true`, `configSet` replies with `restartNeeded` and `restartKeys`, `config set` prints
+"A restart will be required", and a plugin's `set_system_config` returns 1.
+
+| Setting | Needs restart | Also applied by |
+|---|---|---|
+| `wifi_on` | yes | the Networking menu's Wi-Fi switch |
+| `wifi_ssid`, `wifi_key`, `hostname`, `mdns_enabled`, `websocket_port`, `use_ssl`, `ssl_cacert_path`, `ssl_prvtkey_path` | yes | a Wi-Fi reconnect from the Networking menu |
+| `bt_on` | yes | the Networking menu's Bluetooth switch |
+| `bt_display_name` | yes | (the mDNS instance name also on a Wi-Fi reconnect) |
+| `language_file_name` | yes | the language menu. Clearing it back to English applies at once |
+
+`bt_on` turned on while Wi-Fi is on is put back to off unless `force_bt_coex` is set; that is no
+change, so no restart is asked for. `store_command_history` and `console_basic_mode` are read when
+the serial console starts, which this firmware does not do, so they have no effect either way.
+
 ## Remote Console
 
 | Setting | Default | Meaning |

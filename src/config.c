@@ -7,15 +7,17 @@ static const char* TAG = "config";
 
 config_t Config = { ._filename = "", ._version = 0 };
 
+// CFG_RESTART marks a setting read only at start-up (or when Wi-Fi connects, which configSet
+// does not do): a new value from configSet, `config set` or a plugin waits for a restart.
 CONFIG_DEFS {
     // WiFi Settings
-    CFG_STRING(wifi_ssid, "");
-    CFG_STRING(wifi_key, "");
-    CFG_BOOL(wifi_on, false);
+    CFG_RESTART(CFG_STRING(wifi_ssid, ""));
+    CFG_RESTART(CFG_STRING(wifi_key, ""));
+    CFG_RESTART(CFG_BOOL(wifi_on, false));
 
     // Bluetooth Settings
-    CFG_STRING(bt_display_name, "Edge-o-Matic 3000");
-    CFG_BOOL(bt_on, false);
+    CFG_RESTART(CFG_STRING(bt_display_name, "Edge-o-Matic 3000"));
+    CFG_RESTART(CFG_BOOL(bt_on, false));
     CFG_BOOL(force_bt_coex, false);
 
     // Console Settings
@@ -23,13 +25,13 @@ CONFIG_DEFS {
     CFG_BOOL(console_basic_mode, false);
 
     // Network Settings
-    CFG_NUMBER(websocket_port, 80);
+    CFG_RESTART(CFG_NUMBER(websocket_port, 80));
     CFG_BOOL(classic_serial, false);
-    CFG_BOOL(use_ssl, false);
-    CFG_STRING_PTR(ssl_cacert_path, NULL);
-    CFG_STRING_PTR(ssl_prvtkey_path, NULL);
-    CFG_STRING(hostname, "eom3k");
-    CFG_BOOL(mdns_enabled, true);
+    CFG_RESTART(CFG_BOOL(use_ssl, false));
+    CFG_RESTART(CFG_STRING_PTR(ssl_cacert_path, NULL));
+    CFG_RESTART(CFG_STRING_PTR(ssl_prvtkey_path, NULL));
+    CFG_RESTART(CFG_STRING(hostname, "eom3k"));
+    CFG_RESTART(CFG_BOOL(mdns_enabled, true));
     CFG_STRING(time_zone, "UTC0");
     CFG_BOOL(remote_console_enabled, false);
 
@@ -38,7 +40,7 @@ CONFIG_DEFS {
     CFG_NUMBER(screen_dim_seconds, 0);
     CFG_NUMBER(screen_timeout_seconds, 0);
     CFG_BOOL(enable_screensaver, false);
-    CFG_STRING(language_file_name, "");
+    CFG_RESTART(CFG_STRING(language_file_name, ""));
     CFG_BOOL(reverse_menu_scroll, false);
 
     // Orgasm Settings

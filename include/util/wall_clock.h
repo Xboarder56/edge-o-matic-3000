@@ -52,6 +52,15 @@ bool wall_clock_recording_name(
     unsigned attempt
 );
 
+/**
+ * `local`, the local time of `epoch` (seconds since 1970, UTC), as ISO 8601 with its offset from
+ * UTC, into `out` (`size` bytes): "2026-12-04T10:15:00-08:00", "...Z" never (UTC is "+00:00").
+ * The offset is worked out from the two times, so it needs no tm_gmtoff (newlib has none). An
+ * offset beyond +-25 h, or not whole minutes, means `local` is not of `epoch`.
+ * @return false if `local` is NULL, the offset is not one, or it does not fit; `out` is then empty.
+ */
+bool wall_clock_iso_local(char* out, size_t size, int64_t epoch, const struct tm* local);
+
 #ifdef __cplusplus
 }
 #endif

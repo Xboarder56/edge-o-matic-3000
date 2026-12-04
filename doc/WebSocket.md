@@ -26,7 +26,9 @@ arguments to that command. Responses streamed from the device should be handled 
 {
     "configList": {
         "nonce": 1234,
-        "config": {…}
+        "_filename": "/config.json",
+        "motor_max_speed": 255,
+        …
     }
 }
 ```
@@ -36,10 +38,19 @@ that you send only one command per request. To track responses to commands, you 
 some commands support. This is a numeric identifier that is returned with the associated response and can be used to 
 filter duplicate responses.
 
+**Replies.** Every command's reply comes back under the command's name. A `nonce` is returned
+only when the command's value is an object that has one (`"getState": {"nonce": 7}`; a bare value
+such as `"setMotor": 128` cannot carry one). A command whose reply would be empty (for example a
+`configSet` that worked, sent without a `nonce`) sends no reply at all. A failed command's reply
+has `error` and/or `errno` and `code` (below).
+
 ### Compatibility, errors and limits
 
 The API only grows: commands, fields and events are never removed or renamed, and a field never
-changes type. New behavior is opt-in, so existing clients keep working. `info` reports what a
+changes type. New behavior is opt-in, so existing clients keep working. The exceptions, in
+2.1.1-dev.15: `configLoad`, which never did anything, was removed (now `unknown_command`), and
+`restart` now replies and is refused during a session (see each); the `sdStatus` message, never
+sent, is no longer documented. `info` reports what a
 build supports (since 2.1.1):
 
 ```json
@@ -49,7 +60,8 @@ build supports (since 2.1.1):
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
-                 "clientList", "pluginRemove", "setTime"],
+                 "clientList", "pluginRemove", "setTime", "configSave",
+                 "timeQuery", "restartReply", "configRestart"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -64,6 +76,8 @@ IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update
 `invalid_argument` (`errno` 1), `failed` (`errno` -1), `not_found` (`errno` 255),
 `subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`,
 `nesting_too_deep`, `no_memory` (the device ran short of memory; see **Memory** below).
+Commands add codes of their own, listed with each command. The control lock (`setLock`) locks
+only the device's buttons and knob: no command is refused because of it.
 
 **Frame size.** Inbound frames larger than `maxFrame` bytes (4096) are answered with
 `{"error": "Frame too large", "code": "frame_too_large"}` and the connection is closed. A full
@@ -115,16 +129,67 @@ accepted, so a client that sends back everything `configList` gave it keeps work
 `configSchema` marks such a setting with `"localOnly": true`.
 
 A `time_zone` that is not a POSIX TZ string is refused the same way, with `"code":
-"invalid_argument"` (since 2.1.1; see `setTime`).
+"invalid_argument"` (since 2.1.1; see `setTime`). A value that is not an object is refused with
+`invalid_argument`. Out-of-range numbers are corrected, not refused (see `configSchema`). A
+`configSet` that worked replies only with its `nonce` (nothing without one); the settings are
+saved to the card shortly after, and then every client subscribed with `streamReadings` gets a
+`configList` message and every `streamEvents` subscriber a `config_changed` event.
+
+**Settings that need a restart** (since 2.1.1-dev.15; `info.features` has `configRestart`). Most settings apply at once. The ones `configSchema`
+marks `"restart": true` are read only when the device starts (Wi-Fi, Bluetooth, the server's port
+and TLS, host name, mDNS, language file): they are stored and saved, but do nothing
+until the device restarts. When such a setting now holds another value, the reply adds two members;
+they are absent otherwise (sending the value it already has, or a value that is refused or put back,
+adds nothing):
+
+```json
+"configSet": { "nonce": 7, "restartNeeded": true, "restartKeys": ["wifi_ssid", "hostname"] }
+```
+
+`restartKeys` lists the settings that changed, also one the device changed itself while checking
+the values; it is left out if the device ran out of memory building it, `restartNeeded` is not.
+Without a `nonce` a reply is sent only when it has these members. To apply them, send
+[`restart`](#restart), which is refused while a session is running. The device menus apply the
+Wi-Fi and Bluetooth switches and the language at once; a Wi-Fi reconnect from
+the Networking menu also applies the network settings.
  
 
 ### `configList`
-Requests all config values to be sent.
+Requests all config values to be sent. The reply has `_filename` (the settings file on the card)
+and every setting by its key, side by side (see `configList` under Server Responses).
 
 **Example:**
 ```json
 "configList": null
 ```
+
+
+### `configSave`
+Since 1.0.2; does something since 2.1.1-dev.15 (`info.features` has `configSave`; before that it
+did nothing and replied only with the `nonce`). Writes the settings to their file on the SD card
+now: the file they were loaded from (`_filename` in `configList`, normally `/config.json`). The
+old file is kept as `config.json.bak`. `configSet` saves by itself a moment later, so this is only
+needed by a client that wants to know the file is written. Takes any value (`{}`; an object may
+carry a `nonce`); there is no path argument. Not refused during a session (`configSet` is not
+either). No `configList` message or `config_changed` event follows: the settings did not change.
+
+The reply has `saved: true` and `path`, the file on the card. Refused with `code` `no_sd` (no SD
+card) or `save_failed` (the file could not be written; `error` says why).
+
+```json
+"configSave": {}
+```
+**Reply:**
+```json
+"configSave": {"saved": true, "path": "/config.json"}
+```
+
+`configLoad` (since 1.0.2, never did anything) was removed in 2.1.1-dev.15 and is now an unknown
+command (`unknown_command`). The file cannot change while the device runs: the card is mounted
+once at power-on (a card taken out and put back is not used again until a restart), and only the
+device's own saves write `config.json`. Re-reading it would at best undo a `configSet` not yet
+saved.
+Settings from a card edited on a computer are read at power-on.
  
 
 ### `configSchema`
@@ -175,7 +240,8 @@ Each item:
 |unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
 |secret|Boolean|`true` for the Wi-Fi password: do not display its value|
 |localOnly|Boolean|`true` for a setting `configSet` refuses to change (`remote_console_enabled`): show it read-only|
-|help|String|Help text, as shown on the device. Nine settings have none|
+|restart|Boolean|`true` for a setting that takes effect only after a restart (see `configSet`)|
+|help|String|Help text, as shown on the device. Six settings have none|
 
 `min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few
 depend on another setting (`motor_min_speed` cannot exceed `motor_max_speed`,
@@ -199,7 +265,7 @@ again after changing those. `configSet` corrects an out-of-range value instead o
 
 Errors: `invalid_argument` (an `offset` that is not a whole number from 0 to `total`, a `key` that
 is not a string, a `help` that is not a boolean), `not_found` (no setting with that `key`),
-`no_memory`. A reply with an error has no `items`.
+`failed` (one setting's description does not fit a page; should not happen), `no_memory`. A reply with an error has no `items`.
 
 
 ### `serialCmd`
@@ -312,13 +378,22 @@ Supports `nonce`.
 ```
 **Reply:**
 ```json
-"getWiFiStatus": { "ssid": "MyNetwork", "ip": "192.168.1.50", "rssi": -61, "connected": true }
+"getWiFiStatus": { "ssid": "MyNetwork", "ip": "192.0.2.50", "rssi": -61, "connected": true }
 ```
  
 
 ### `getSDStatus`
-Since 2.1.1. Returns the SD card status (same fields as the `sdStatus` message) in the reply.
-Supports `nonce`.
+Since 2.1.1. Returns the SD card's size. Supports `nonce`.
+
+|Field|Type|Description|
+|---|---|---|
+|size|Numeric|Size of the card in MB (1,000,000 bytes); 0 without a card|
+|sizeBytes|Numeric|Size of the card in bytes; 0 without a card|
+|type|String|Type of card (always empty)|
+
+The card is mounted once, at power-on, and these are its values then: a card taken out later still
+shows its size, and a card put in later shows 0 until a restart. `getState` has the same as
+`sdCard`.
 
 **Example:**
 ```json
@@ -361,6 +436,79 @@ is not a whole number in the range or `timeZone` is not a TZ string; nothing is 
 "setTime": {"timeSet": true, "synced": false, "time": 1764900000, "timeValid": true,
             "timeZone": "PST8PDT,M3.2.0,M11.1.0"}
 ```
+
+
+### `info`
+Since 1.0.2; `apiLevel`, `features`, `readingsMaxHz`, `maxFrame` and `maxDepth` since 2.1.1. Takes
+any value (`{}`; an object may carry a `nonce`). The reply:
+
+|Field|Type|Description|
+|---|---|---|
+|device|String|Always `"Edge-o-Matic 3000"`|
+|serial|String|The device's serial number|
+|hwVersion|String|Hardware version|
+|fwVersion|String|Firmware version, as in `getState`|
+|apiLevel|Numeric|1. Goes up by one with each set of additions|
+|features|Array|What this build supports; the list is under "Compatibility, errors and limits" above|
+|readingsMaxHz|Numeric|Highest `hz` for `streamReadings` (50)|
+|maxFrame|Numeric|Largest message the device takes, bytes (4096)|
+|maxDepth|Numeric|Deepest nesting of objects and arrays the device takes (8)|
+
+```json
+"info": {"nonce": 1}
+```
+
+
+### `time`
+Since 1.0.2; replies with the clock since 2.1.1-dev.15 (`info.features` has `timeQuery`; before
+that it did nothing and replied only with the `nonce`). Reads the device's clock and changes
+nothing; `setTime` is the only command that sets it. Takes any value (`{}`; an object may carry a
+`nonce`).
+
+|Field|Type|Description|
+|---|---|---|
+|time|Numeric|The clock now, seconds since 1970-01-01 UTC|
+|timeValid|Boolean|The clock reads 2025 or later: it has been set (by a time server or `setTime`)|
+|synced|Boolean|The clock was set from a time server (SNTP) in this start|
+|timeZone|String|The `time_zone` setting, a POSIX TZ string|
+|local|String|The local time in that zone as ISO 8601 with its offset from UTC, e.g. `"2026-12-04T10:15:00-08:00"` (`+00:00` for UTC). Before the clock is set it reads 1970|
+
+```json
+"time": {}
+```
+**Reply:**
+```json
+"time": {"time": 1764900000, "timeValid": true, "synced": true,
+         "timeZone": "PST8PDT,M3.2.0,M11.1.0", "local": "2025-12-04T18:00:00-08:00"}
+```
+
+
+### `restart`
+Since 1.0.2. Restarts the device, like switching it off and on. Takes any value (`{}`; an object
+may carry a `nonce`).
+
+Since 2.1.1-dev.15 (`info.features` has `restartReply`) it replies first and restarts about half
+a second later, so the reply arrives; then the connection drops. The reply has `restarting: true`
+and `recording`: `true` if an SD-card recording is open. That recording is stopped and saved
+before the restart, like `recordingStop` (waiting at most 3 s for the card; the device restarts
+after that whatever the card does). A `configSet` sent before is saved first. A second `restart`
+before the device goes down gets the same reply and changes nothing.
+
+Refused with `code` `session_active` while automatic or plugin mode runs or the motor is on: set
+manual mode and motor speed 0 first. Also refused during a firmware update (`busy`), and with
+`no_memory` if the device cannot start the restart. A restart already accepted is dropped if a
+firmware update begins in that half second (the update restarts the device itself).
+
+Before 2.1.1-dev.15 it restarted at once in any state, without a reply and without closing a
+recording.
+
+```json
+"restart": {}
+```
+**Reply:**
+```json
+"restart": {"restarting": true, "recording": false}
+```
  
 
 ### `setMode`
@@ -370,11 +518,18 @@ Sets the current run mode.
 
 |Argument|Type|Description|
 |---|---|---|
-|mode|String|`automatic`, `manual`|
+|mode|String|`automatic` or `manual`, or a run-mode name: `MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (spelled so) or `PLUGIN_CONTROL` (any letter case)|
+
+The value is the bare string. The reply has `mode`: the run mode now, as a run-mode name. Any other
+value fails with `invalid_argument`.
 
 **Example:**
 ```json
 "setMode": "automatic"
+```
+**Reply:**
+```json
+"setMode": {"mode": "AUTOMAITC_CONTROL"}
 ```
  
 
@@ -385,17 +540,25 @@ Sets vibration speed. Will enter manual mode.
 
 |Argument|Type|Description|
 |---|---|---|
-|speed|Byte|0-255 motor speed|
+|speed|Byte|0-255 motor speed (a bare number; values outside are clamped)|
+
+The reply has `speed` (the speed set) and, if the device was not in manual mode, `mode`
+(`MANUAL_CONTROL`). A value that is not a number fails with `invalid_argument`.
 
 **Example:**
 ```json
 "setMotor": 128
 ```
+**Reply:**
+```json
+"setMotor": {"mode": "MANUAL_CONTROL", "speed": 128}
+```
  
 
 ### `streamReadings`
 Subscribes to (`true`) or stops (`false`) the `readings` broadcast. Subscribing also subscribes
-to system status (Wi-Fi, SD). Before 2.1.0-rc.3, any value subscribed.
+to system status (`wifiStatus` every 10 seconds, `configList` after settings are saved); `false`
+keeps that subscription. Before 2.1.0-rc.3, any value subscribed.
 
 `true` streams at about 15 Hz, as in every earlier version. Since 2.1.1 a client can choose its
 own rate with `{"hz": N}` (1 to 50, per connection; check `info.features` for `readingsHz`). The
@@ -432,6 +595,11 @@ messages as they happen. Clients that do not subscribe receive nothing new.
 Since 2.1.0-rc.5. Returns a snapshot of the device state, so a client can resync right after
 connecting without waiting for `readings`. Supports `nonce`.
 
+Since 2.1.1-dev.15, `{"getState": {"resetControlGap": true}}` replies the same and then starts
+`controlGapMaxMs` afresh, to measure one session on its own: the reply still has the values from
+before the reset. Any other value changes nothing. There is one figure for the device: a reset
+by one client also resets it for every other.
+
 |Field|Type|Description|
 |---|---|---|
 |runMode|String|`MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (sic) or `PLUGIN_CONTROL`|
@@ -446,11 +614,23 @@ connecting without waiting for `readings`. Supports `nonce`.
 |recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
 |recordingDropped|Numeric|Since 2.1.1 (feature `recordingControl`): rows the running recording has lost, or else the last one since power-on, because the SD card fell more than about 1.3 s (at 100 Hz; 3.8 s at the usual 34 Hz) behind. Normally 0. A lost row's events and marks go into the next row, so the file shows a gap in `millis` but no lost event.|
 |recordingWriterStackMin|Numeric|Since 2.1.1 (feature `recordingControl`): the least free stack, in bytes, any recording's writer task has had since power-on, the card's error paths included; 0 before the first recording. A diagnostic: the stack is 6144 bytes, and a figure under about 512 is worth reporting.|
+|sdCard|Boolean|Since 2.1.1-dev.15: an SD card was mounted at power-on. The card is mounted only then, so a card taken out later is not noticed (and one put in later is not used) until a restart. `getSDStatus` has its size|
+|recordingName|String or null|Since 2.1.1-dev.15: the file name of the open recording (`"log-20261204-101500.csv"`, as `logList` names it), also while a stopped one is still being saved; `null` if none is open|
+|recordingElapsedMs|Numeric or null|Since 2.1.1-dev.15: ms since the running recording started; `null` when none is running|
+|timeValid|Boolean|Since 2.1.1-dev.15: the clock is set (reads 2025 or later), by a time server or `setTime`. Recordings are named by date only then|
+|timeSynced|Boolean|Since 2.1.1-dev.15: the clock was set from a time server (SNTP) in this start|
 |calibration|Object|Only present after "Calibrate Limit" (Edging Settings) has reached its result since power-on (since 2.1.1, feature `calibration`): `{"rest", "noise", "squeeze", "suggested"}` in sensor counts, `"pickup"` (noise with the motor running; absent if the motor check was skipped or stopped) and `"applied"` (the suggested limit was made the Arousal Limit). See doc/Configuration.md, "Calibrating your limit".|
 |lock|Object|`{"locked": bool, "reason": string}`: the button/encoder lock|
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|
 |wifiOn, btOn|Boolean|Configured radio state|
 |freeHeap|Numeric|Free internal heap, bytes|
+|minFreeHeap|Numeric|Since 2.1.1-dev.15: the least free internal heap there has been since power-on, bytes|
+|largestFreeBlock|Numeric|Since 2.1.1-dev.15: the largest block of internal (8-bit capable) heap one allocation can get now, bytes. Much less than `freeHeap` means the heap is fragmented|
+|wifiRssi|Numeric or null|Since 2.1.1-dev.15: the Wi-Fi signal, dBm; `null` when the device is not connected to a network|
+|resetReason|String|Since 2.1.1-dev.15: why the device last started: `poweron`, `sw` (a restart: menu, `restart`, an update), `panic` (a crash), `task_wdt`, `int_wdt`, `wdt` (watchdogs), `brownout` (supply voltage too low), `deepsleep`, `ext`, `sdio` or `unknown`|
+|controlGapMaxMs|Numeric|Since 2.1.1-dev.15: the longest time between two steps of the control loop (arousal, motor and detection; normally 1000 / `update_frequency_hz` + 1 ms, about 30 ms), ms, since its first step after power-on or since the last `resetControlGap`. 0 until there have been two steps. A long one means the loop stalled (the card, the display, a plugin)|
+|controlGapMaxAt|Numeric|Since 2.1.1-dev.15: `millis` of the step that ended that longest gap; 0 if none yet|
+|stacks|Object|Since 2.1.1-dev.15: the least free stack there has been since power-on, in bytes, of each task: `main` (the control loop, which also runs the display and the hardware ticks), `plugin` (plugin drivers) and `httpd` (the web server task that runs WebSocket commands). `null` for a task not started yet. Close to 0 means that task nearly overflowed its stack|
 |readingsDropped|Numeric|Since 2.1.1 (feature `readingsDropped`): `readings` frames that were due to this connection at its rate but not sent, because the network had not yet taken the earlier ones or free heap was below 20480 bytes. Counted from when the connection opened. See `readings`, "Memory and dropped readings"|
 |readingsSkipped|Numeric|Since 2.1.1 (feature `readingsDropped`): control samples since power-on for which no `readings` frame was built at all while a client was subscribed (free heap below 20480 bytes, or the device still busy sending the previous one). These are lost for every subscriber|
 |clients|Numeric|Since 2.1.1 (feature `clientList`): WebSocket connections open now, this one included. Plain HTTP requests are not counted. `clientList` says who they are|
@@ -632,9 +812,11 @@ triggered by naming handlers `remote_*` (see `doc/PluginHostAPI.md`).
 |event|String|Handler name without the `remote_` prefix: lowercase letters, digits, `_`, up to 24 characters|
 |value|Numeric|Optional argument passed to the handler (default 0)|
 
-The response has `handled: true` and the handler's `status`, or `errno: 1` with an `error`:
-`plugin not loaded`, `plugin has no handler for this event`, or `driver plugins cannot take
-remote events`.
+The response has `plugin`, `event` (the handler's full name, `remote_<event>`), `handled: true`
+and the handler's `status`; a `status` other than 0 also gives `errno: -1` and `code` `failed`.
+Otherwise it has `errno: 1`, `code` `invalid_argument` and an `error`: `plugin not loaded`,
+`plugin has no handler for this event`, or `driver plugins cannot take remote events` (a missing
+`plugin` or a bad `event` name gives the same code without an `error` text).
 ```json
 "pluginEvent": {"plugin": "smart-lock", "event": "release", "value": 0}
 ```
@@ -656,7 +838,8 @@ all of the following.
    must be the reply's last `next`. Each reply has the new `next`.
 3. The reply to the piece that completes the file has `installed: true`, the plugin's
    `version`, the `path` on the card, `replaced` and `restartNeeded: true`. The device shows a
-   message and sends a `plugin_installed` event. Send `restart` when it suits.
+   message and sends a `plugin_installed` event. Send `restart` when it suits (it is refused while
+   a session runs; see `restart`).
 
 `{"name", "abort": true}` gives up an upload (`aborted` says whether there was one).
 
@@ -680,6 +863,8 @@ Refused with `code`:
 |`invalid_json`|Not a JSON object, not well-formed, or nested too deep. The upload has ended.|
 |`crc_mismatch`, `name_mismatch`|At the end: the checksum differs; the file's `"name"` (in the reply as `pluginName`) is not `name`. The upload has ended.|
 |`write_failed`|The card could not be written, or did not hold what was sent. The upload has ended.|
+|`failed`|At the begin: the plugin is loaded from a file whose name does not end in `.json`, which cannot be replaced this way.|
+|`no_memory`|The device ran short of memory. An upload being begun has ended.|
 
 Installing over a plugin that was removed (`pluginRemove`) and then installed again deletes the old
 `plugin.off`. After an error that ends the upload the plugin that was installed before is still in place.
@@ -739,6 +924,9 @@ firmware update.
 The reply has `logs`, an array of `{"name", "size"}` (bytes) in the order the card lists them,
 with `"recording": true` on the one being written now (or, after a stop, still being saved); `offset` and `count`; and `next` if there
 are more (a reply carries about 60). Names sort by date when the device's clock was set.
+
+Refused with `code`: `invalid_argument` (an `offset` that is not a whole number), `updating`,
+`no_sd`, `read_failed` (the card's folder could not be read), `no_memory`.
 ```json
 "logList": {"offset": 0, "count": 2, "logs": [
     {"name": "log-20261203-220000.csv", "size": 133826},
@@ -763,9 +951,10 @@ about 490 requests.
 
 Refused with `code`: `session_active` (automatic or plugin mode is running or the motor is on),
 `recording_active` (a recording is being written, this one or another, or a stopped one is still
-being saved; wait until it has ended), `updating`, `no_sd`, `invalid_argument` (the name is not a plain `.csv` name, or a bad
-offset or length), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
-`read_failed`.
+being saved; wait until it has ended), `updating`, `no_sd`, `invalid_argument` (the name is not a
+plain `.csv` name, or a bad offset or length; for a bad offset or length the reply has `chunk`,
+2048), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
+`read_failed`, `no_memory`.
 ```json
 "logGet": {"name": "log-20261203-220000.csv", "offset": 0}
 ```
@@ -787,7 +976,9 @@ this is a printed document and not live documentation. See GitHub for more up-to
 
 
 ### `configList`
-A listing of the current configuration.
+A listing of the current configuration: the reply to `configList`, and, without a `nonce` or
+`_filename`, a message to clients subscribed with `streamReadings` each time changed settings
+have been saved to the card.
 
 **Parameters:**
 
@@ -827,7 +1018,8 @@ error codes).
  
 
 ### `wifiStatus`
-The current Wi-Fi connection status.
+The current Wi-Fi connection status, sent every 10 seconds to clients subscribed with
+`streamReadings`.
 
 **Parameters:**
 
@@ -842,28 +1034,9 @@ The current Wi-Fi connection status.
 ```json
 "wifiStatus": {
     "rssi": -56,
-    "ssid": "FBI Spy-Fi",
-    "ip": "10.0.102.192"
-}
-```
- 
-
-### `sdStatus`
-Current SD card status.
-
-**Parameters:**
-
-|Parameter|Type|Description|
-|---|---|---|
-|size|Numeric|Size of card in MB|
-|sizeBytes|Numeric|Since 2.1.1. Size of card in bytes|
-|type|String|Type of card inserted (currently always empty)|
-
-**Example:**
-```json
-"sdStatus": {
-    "size": 127,
-    "type": "MMC"
+    "ssid": "MyNetwork",
+    "ip": "192.0.2.50",
+    "connected": true
 }
 ```
  

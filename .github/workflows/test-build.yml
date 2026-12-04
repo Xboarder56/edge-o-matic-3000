@@ -56,6 +56,9 @@ jobs:
       - name: Run native tests
         run: pio test -e native -v
 
+      - name: WebSocket.md matches the code (commands, features, getState, readings, events, codes)
+        run: python3 tools/ws-stress/doc_check.py
+
   test-build:
     needs: test
     runs-on: ubuntu-latest

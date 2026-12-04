@@ -1,9 +1,17 @@
 #include "api/broadcast.h"
 #include "api/index.h"
 #include "config.h"
+#include "data_logger.h"
 #include "eom-hal.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "orgasm_control.h"
 #include "system/websocket_handler.h"
+#include "update_mode.h"
+#include "util/restart_policy.h"
 #include "util/wall_clock.h"
 #include "version.h"
 #include "wifi_manager.h"
@@ -14,11 +22,91 @@
 
 static const char* TAG = "api:system";
 
-static command_err_t
-cmd_system_restart(cJSON* command, cJSON* response, websocket_client_t* client) {
+// How long the restart task waits before it starts, so the reply leaves first (and a configSet
+// sent just before, saved by the control task within a millisecond or so, is on the card).
+#define RESTART_DELAY_MS 500
+// The most a running recording may take to be stopped and saved before the restart goes ahead.
+#define RESTART_RECORDING_WAIT_MS 3000
+
+// The restart task's stack: esp_restart() runs the shutdown handlers (esp_wifi_stop) on it, as it
+// did on the httpd task's 4096 before.
+#define RESTART_TASK_STACK 4096
+
+static volatile bool _restart_pending = false;
+
+/**
+ * Restarts the device off the WebSocket task: the reply is sent after the command returns, and
+ * the waiting for a recording to be saved must not hold up the control loop (which carries the
+ * stop out) nor other clients' commands.
+ */
+static void _restart_task(void* arg) {
+    vTaskDelay(pdMS_TO_TICKS(RESTART_DELAY_MS));
+
+    // A firmware update that began meanwhile restarts the device itself when it is done.
+    if (!update_mode_try_work()) {
+        ESP_LOGW(TAG, "Restart dropped: a firmware update began");
+        _restart_pending = false;
+        vTaskDelete(NULL);
+        return;
+    }
+
+    if (data_logger_file_open()) {
+        // Stop the recording and let the writer save it, within a bound; then restart anyway.
+        int64_t until_us = esp_timer_get_time() + RESTART_RECORDING_WAIT_MS * 1000LL;
+        data_logger_reply_t reply;
+        data_logger_result_t result = data_logger_request(false, RESTART_RECORDING_WAIT_MS, &reply);
+        while (data_logger_file_open() && esp_timer_get_time() < until_us) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        ESP_LOGI(
+            TAG,
+            "Recording stopped for restart: result %d, %s",
+            (int)result,
+            data_logger_file_open() ? "still saving" : "closed"
+        );
+    }
+
+    ESP_LOGW(TAG, "Restarting (WebSocket restart)");
     fflush(stdout);
     esp_restart();
-    return CMD_NOT_FOUND;
+}
+
+/**
+ * {"restart": {}}: replies {"restarting": true, "recording": <a recording is open and is stopped
+ * first>}, then restarts. Refused with session_active while automatic or plugin mode runs or the
+ * motor is on. A restart already accepted answers the same reply again and nothing more.
+ */
+static command_err_t
+cmd_system_restart(cJSON* command, cJSON* response, websocket_client_t* client) {
+    restart_policy_t verdict = restart_policy_check(
+        _restart_pending,
+        orgasm_control_get_output_mode() == OC_MANUAL_CONTROL,
+        eom_hal_get_motor_speed()
+    );
+
+    if (verdict == RESTART_POLICY_SESSION_ACTIVE) {
+        websocket_add_error(
+            response,
+            "Not while automatic or plugin mode is running or the motor is on: set manual mode "
+            "and motor speed 0 first",
+            "session_active"
+        );
+        return CMD_FAIL;
+    }
+
+    if (verdict == RESTART_POLICY_GO) {
+        _restart_pending = true;
+        if (xTaskCreate(&_restart_task, "ws_restart", RESTART_TASK_STACK, NULL, 2, NULL) != pdPASS) {
+            _restart_pending = false;
+            websocket_add_error(response, "Out of memory", "no_memory");
+            return CMD_FAIL;
+        }
+        ESP_LOGI(TAG, "Restart requested by a WebSocket client");
+    }
+
+    cJSON_AddBoolToObject(response, "restarting", true);
+    cJSON_AddBoolToObject(response, "recording", data_logger_file_open());
+    return CMD_OK;
 }
 
 static const websocket_command_t cmd_system_restart_s = {
@@ -26,7 +114,24 @@ static const websocket_command_t cmd_system_restart_s = {
     .func = &cmd_system_restart,
 };
 
+/**
+ * {"time": {}}: read the clock. Replies {"time": <seconds since 1970, UTC>, "timeValid",
+ * "synced" (set from a time server), "timeZone" (the time_zone setting), "local" (ISO 8601 with
+ * the offset, "" if it cannot be formed)}. Changes nothing; setTime sets the clock.
+ */
 static command_err_t cmd_system_time(cJSON* command, cJSON* response, websocket_client_t* client) {
+    time_t now = time(NULL);
+    struct tm local;
+    char iso[32] = "";
+    if (localtime_r(&now, &local) != NULL) {
+        wall_clock_iso_local(iso, sizeof(iso), (int64_t)now, &local);
+    }
+
+    cJSON_AddNumberToObject(response, "time", (double)now);
+    cJSON_AddBoolToObject(response, "timeValid", wall_clock_epoch_valid((int64_t)now));
+    cJSON_AddBoolToObject(response, "synced", wifi_manager_time_synced());
+    cJSON_AddStringToObject(response, "timeZone", Config.time_zone);
+    cJSON_AddStringToObject(response, "local", iso);
     return CMD_OK;
 }
 
@@ -108,7 +213,8 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     cJSON_AddStringToObject(response, "fwVersion", EOM_VERSION);
 
     // Additive API capabilities, so a client can tell what this firmware supports. apiLevel goes up
-    // by one with each set of additions; nothing is ever removed or renamed.
+    // by one with each set of additions; nothing is removed or renamed (the one exception:
+    // configLoad, which never did anything, went in 2.1.1-dev.15).
     cJSON_AddNumberToObject(response, "apiLevel", 1);
     cJSON* features = cJSON_AddArrayToObject(response, "features");
     static const char* const feature_list[] = {
@@ -117,7 +223,8 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
         "calibration", "configSchema", "readingsFull",   "denialReason",
         "pluginInstall", "logGet",       "serialCmd",      "readingsDropped",
         "recordingControl",
-        "clientList", "pluginRemove", "setTime",
+        "clientList", "pluginRemove", "setTime",      "configSave",
+        "timeQuery",   "restartReply", "configRestart",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));

@@ -12,11 +12,10 @@ void api_broadcast_config(void);
 void api_broadcast_readings(void);
 #include "cJSON.h"
 
-// Fill a status object (shared by the broadcasts and getSDStatus/getWiFiStatus).
+// Fill a status object (for getSDStatus, and getWiFiStatus and the wifiStatus broadcast).
 void api_add_storage_status(cJSON* root);
 void api_add_network_status(cJSON* root);
 
-void api_broadcast_storage_status(void);
 void api_broadcast_network_status(void);
 void api_broadcast_device_event(const char* name, const char* plugin, bool connected);
 /** A plugin file put on the card by "pluginInstall", as a "plugin_installed" event. */

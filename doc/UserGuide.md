@@ -195,14 +195,16 @@ anything or not.
 | Auto Re-zero | `od_auto_rezero_ms` | Off | Take a new, steady resting pressure as rest, so the detector cannot get stuck. | 2 min if the resting pressure drifts up during a session; see below. |
 | Clench Arousal Boost | `od_clench_arousal_boost` | Off | Add to arousal while a clench is seen. | On if clenching should bring the stop sooner. |
 | Boost Amount | `od_clench_arousal_boost_amount` | 5 | How much is added each control step (about 35 a second). | With Boost on, to taste. |
-| Arousal Decay Rate | `arousal_decay_rate` | 60 | Not a detector setting: how slowly arousal fades (see [Configuration.md](Configuration.md)). | See the Edging Settings. |
+| Arousal Decay Rate | `arousal_decay_rate` | 60 | Not a detector setting: how slowly arousal fades (see [Configuration.md](Configuration.md)). | It changes edging, not detection: rarely. |
 
 Every key, with its range, is also in [Configuration.md](Configuration.md), "Orgasm detector".
 
 > **An example tuned from one real recording**
 >
-> - Rhythm Interval Max **2000 ms**: the contractions in that recording were up to 1.6 s apart.
-> - Rhythm Variance **350 ms**: their spacing varied by about 240 ms, more than the default allows.
+> - Rhythm Interval Max **2000 ms**: the contractions that were reported came 1.0 to 1.6 s apart;
+>   the default stops counting at 1.2 s.
+> - Rhythm Variance **350 ms**: their spacing varied by about 240 ms (standard deviation), more than
+>   the default allows; a held clench in the same recording varied by about 440 ms.
 > - Sustained Fallback **8000 ms**: a deliberate hold of a few seconds in that recording no
 >   longer counted as an orgasm; the real one was reported by its rhythm.
 > - Clench Arousal Boost **on**, Boost Amount **5**: a clench brings the stop a little sooner.

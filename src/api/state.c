@@ -14,11 +14,15 @@
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
 #include "system/action_manager.h"
+#include "system/diagnostics.h"
 #include "system/websocket_handler.h"
 #include "ui/control_lock.h"
+#include "util/wall_clock.h"
 #include "version.h"
+#include "wifi_manager.h"
 #include <ctype.h>
 #include <string.h>
+#include <time.h>
 
 static const char* TAG = "api/state";
 
@@ -32,6 +36,8 @@ extern void edging_stats_page_reset_denial_count(void);
 
 /**
  * {"getState": {}}: one snapshot of everything a client needs to resync after connecting.
+ * {"getState": {"resetControlGap": true}}: the same, then controlGapMaxMs starts afresh (the
+ * reply has the values from before), so that one session can be measured on its own.
  */
 static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_client_t* client) {
     cJSON_AddStringToObject(response, "runMode", orgasm_control_get_output_mode_str());
@@ -50,6 +56,25 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(
         response, "recordingWriterStackMin", data_logger_get_writer_stack_min()
     );
+    // An SD card was mounted at power-on (a card taken out later is not noticed) (2.1.1-dev.15).
+    cJSON_AddBoolToObject(response, "sdCard", eom_hal_get_sd_size_bytes() > 0);
+    // The open recording file (also while a stopped one is still being saved) and how long the
+    // running one has been recording; null when there is none (2.1.1-dev.15).
+    char recording_name[48];
+    uint32_t elapsed_ms;
+    if (data_logger_get_recording_name(recording_name, sizeof(recording_name))) {
+        cJSON_AddStringToObject(response, "recordingName", recording_name);
+    } else {
+        cJSON_AddNullToObject(response, "recordingName");
+    }
+    if (data_logger_get_recording_elapsed_ms(&elapsed_ms)) {
+        cJSON_AddNumberToObject(response, "recordingElapsedMs", elapsed_ms);
+    } else {
+        cJSON_AddNullToObject(response, "recordingElapsedMs");
+    }
+    // The clock: set at all (by a time server or setTime), and by a time server (SNTP).
+    cJSON_AddBoolToObject(response, "timeValid", wall_clock_epoch_valid((int64_t)time(NULL)));
+    cJSON_AddBoolToObject(response, "timeSynced", wifi_manager_time_synced());
 
     cJSON* lock = cJSON_AddObjectToObject(response, "lock");
     cJSON_AddBoolToObject(lock, "locked", control_lock_is_locked());
@@ -76,6 +101,54 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(
         response, "freeHeap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
     );
+    // Health (2.1.1-dev.15): the least free heap since power-on, the largest block one allocation
+    // can get (the heap walks its free list for it, under its lock, for some microseconds), the
+    // Wi-Fi signal (null unless connected) and why the device last started.
+    cJSON_AddNumberToObject(
+        response,
+        "minFreeHeap",
+        heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+    );
+    cJSON_AddNumberToObject(
+        response,
+        "largestFreeBlock",
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+    );
+    if (wifi_manager_get_status() == WIFI_MANAGER_CONNECTED) {
+        int8_t rssi = wifi_manager_get_rssi();
+        // -1 is wifi_manager_get_rssi()'s answer when the link has just dropped.
+        if (rssi < 0 && rssi != -1) {
+            cJSON_AddNumberToObject(response, "wifiRssi", rssi);
+        } else {
+            cJSON_AddNullToObject(response, "wifiRssi");
+        }
+    } else {
+        cJSON_AddNullToObject(response, "wifiRssi");
+    }
+    cJSON_AddStringToObject(response, "resetReason", diagnostics_reset_reason());
+    // The longest pause of the control loop since its first step (2.1.1-dev.15).
+    uint32_t gap_ms, gap_at_ms;
+    diagnostics_control_gap(&gap_ms, &gap_at_ms);
+    cJSON_AddNumberToObject(response, "controlGapMaxMs", gap_ms);
+    cJSON_AddNumberToObject(response, "controlGapMaxAt", gap_at_ms);
+    // The least free stack since power-on, bytes, per task; null for one not started.
+    int32_t main_free, plugin_free, httpd_free;
+    diagnostics_stacks(&main_free, &plugin_free, &httpd_free);
+    cJSON* stacks = cJSON_AddObjectToObject(response, "stacks");
+    if (stacks != NULL) {
+        const int32_t values[] = { main_free, plugin_free, httpd_free };
+        static const char* const names[] = { "main", "plugin", "httpd" };
+        for (size_t i = 0; i < 3; i++) {
+            if (values[i] < 0) {
+                cJSON_AddNullToObject(stacks, names[i]);
+            } else {
+                cJSON_AddNumberToObject(stacks, names[i], values[i]);
+            }
+        }
+    }
+    if (cJSON_IsObject(command) && cJSON_IsTrue(cJSON_GetObjectItem(command, "resetControlGap"))) {
+        diagnostics_control_gap_reset();
+    }
     // Readings this connection missed because it or the device could not keep up (2.1.1).
     if (client != NULL) cJSON_AddNumberToObject(response, "readingsDropped", client->readings_dropped);
     cJSON_AddNumberToObject(response, "readingsSkipped", websocket_readings_skipped());

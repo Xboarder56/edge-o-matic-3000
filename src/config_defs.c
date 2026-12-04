@@ -321,24 +321,64 @@ static void _validate_ranges(config_t* cfg, bool quiet) {
 }
 
 // The setting schema (WebSocket configSchema). CFG_SCHEMA walks the CFG_* list in config.c and
-// calls cfg_schema_visit() for every entry; the visitor counts them and keeps the one asked for.
+// calls cfg_schema_visit() for every entry, which hands it to the visitor's own function: one
+// counts the entries and keeps the one asked for, the other compares restart settings.
+typedef struct cfg_visitor cfg_visitor_t;
+struct cfg_visitor {
+    void (*visit)(cfg_visitor_t* self, const config_schema_item_t* item);
+};
+
+void cfg_schema_visit(void* visitor, const config_schema_item_t* item) {
+    cfg_visitor_t* v = (cfg_visitor_t*)visitor;
+    v->visit(v, item);
+}
+
 typedef struct {
+    cfg_visitor_t base;
     size_t wanted;
     size_t count;
     config_schema_item_t* item;
     bool found;
 } schema_visitor_t;
 
-void cfg_schema_visit(void* visitor, const config_schema_item_t* item) {
-    schema_visitor_t* v = (schema_visitor_t*)visitor;
+static void schema_visit(cfg_visitor_t* self, const config_schema_item_t* item) {
+    schema_visitor_t* v = (schema_visitor_t*)self;
     if (v->count++ == v->wanted && v->item != NULL) {
         *v->item = *item;
         v->found = true;
     }
 }
 
+// Settings that need a restart: their values are fingerprinted before a change and compared
+// after it (config_restart_pass_item), so no copy of a string is held on the stack.
+typedef struct {
+    cfg_visitor_t base;
+    config_restart_pass_t pass;
+} restart_visitor_t;
+
+static void restart_visit(cfg_visitor_t* self, const config_schema_item_t* item) {
+    config_restart_pass_item(&((restart_visitor_t*)self)->pass, item);
+}
+
+void config_restart_snapshot(const config_t* cfg, config_restart_snapshot_t* snap) {
+    restart_visitor_t visitor = { .base = { restart_visit }, .pass = { .cfg = cfg, .snap = snap } };
+    _config_defs(CFG_SCHEMA, NULL, NULL, NULL, NULL, (char*)&visitor, 0, NULL);
+}
+
+size_t config_restart_changes(
+    const config_t* cfg, const config_restart_snapshot_t* snap,
+    void (*on_change)(const char* key, void* arg), void* arg
+) {
+    restart_visitor_t visitor = {
+        .base = { restart_visit },
+        .pass = { .cfg = cfg, .was = snap, .on_change = on_change, .arg = arg },
+    };
+    _config_defs(CFG_SCHEMA, NULL, NULL, NULL, NULL, (char*)&visitor, 0, NULL);
+    return visitor.pass.changed;
+}
+
 size_t config_schema_count(void) {
-    schema_visitor_t visitor = { .wanted = SIZE_MAX };
+    schema_visitor_t visitor = { .base = { schema_visit }, .wanted = SIZE_MAX };
     _config_defs(CFG_SCHEMA, NULL, NULL, NULL, NULL, (char*)&visitor, 0, NULL);
     return visitor.count;
 }
@@ -365,7 +405,7 @@ static int _probe_range(
 }
 
 bool config_schema_get(size_t index, const config_t* cfg, config_schema_item_t* item) {
-    schema_visitor_t visitor = { .wanted = index, .item = item };
+    schema_visitor_t visitor = { .base = { schema_visit }, .wanted = index, .item = item };
     _config_defs(CFG_SCHEMA, NULL, NULL, NULL, NULL, (char*)&visitor, 0, NULL);
     if (!visitor.found) return false;
 
@@ -468,18 +508,51 @@ void json_to_config(cJSON* root, config_t* cfg) {
     if (root_version != NULL) cfg->_version = root_version->valueint;
 }
 
+// The knob LED's brightness applied when configSet, `config set` or a plugin changes it. Boot
+// applies the loaded value once in app_main; the UI Settings menu applies its own and writes
+// Config directly, not through here, so nothing is applied twice. The LEDC duty update is short
+// and takes the driver's own lock, so it is safe from the HTTP or plugin task.
+static void _apply_led_brightness(const config_t* cfg, uint8_t before) {
+    if (cfg == &Config && cfg->led_brightness != before) {
+        eom_hal_set_encoder_brightness(cfg->led_brightness);
+    }
+}
+
+static void add_restart_key(const char* key, void* arg) {
+    cJSON_AddItemToArray((cJSON*)arg, cJSON_CreateString(key));
+}
+
 // merge_config_from_json
-void json_to_config_merge(cJSON* root, config_t* cfg) {
+size_t json_to_config_merge(cJSON* root, config_t* cfg, cJSON* restart_keys) {
+    // Compared after the range check: a value it refuses or puts back (bt_on while Wi-Fi is on)
+    // is no change.
+    config_restart_snapshot_t before;
+    config_restart_snapshot(cfg, &before);
+    uint8_t led_before = cfg->led_brightness;
+
     // A merge applies a partial update (WebSocket configSet), not a config file, so file
     // migrations do not apply. Running them here queued a save and showed "Your config file has
     // updated" on every configSet.
     _config_defs(CFG_MERGE, root, cfg, NULL, NULL, NULL, 0, NULL);
     _validate_config(cfg);
+    _apply_led_brightness(cfg, led_before);
+
+    return config_restart_changes(
+        cfg, &before, restart_keys != NULL ? add_restart_key : NULL, restart_keys
+    );
 }
 
 bool set_config_value(const char* option, const char* value, bool* require_reboot) {
-    if (_config_defs(CFG_SET, NULL, &Config, option, value, NULL, 0, require_reboot)) {
+    config_restart_snapshot_t before;
+    config_restart_snapshot(&Config, &before);
+    uint8_t led_before = Config.led_brightness;
+
+    if (_config_defs(CFG_SET, NULL, &Config, option, value, NULL, 0, NULL)) {
         _validate_config(&Config);
+        _apply_led_brightness(&Config, led_before);
+        if (require_reboot != NULL) {
+            *require_reboot = config_restart_changes(&Config, &before, NULL, NULL) > 0;
+        }
         return true;
     }
 

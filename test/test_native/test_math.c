@@ -61,6 +61,9 @@ void test_schema_json_names_enum_values_only_when_they_fit_the_range(void);
 void test_schema_json_help_is_included_and_escaped(void);
 void test_schema_json_reports_a_buffer_that_is_too_small(void);
 void test_schema_every_setting_fits_one_page_with_its_help(void);
+void test_schema_restart_flag_only_on_settings_read_at_start_up(void);
+void test_restart_changes_list_only_changed_restart_settings(void);
+void test_restart_fingerprint_reads_the_value_not_the_storage(void);
 // end of test_config_schema.c
 
 // test_control_report.c
@@ -260,6 +263,10 @@ void test_plugin_guard_next_count(void);
 
 // test_wall_clock.c
 void test_wall_clock_tz_valid(void);
+void test_wall_clock_iso_local(void);
+void test_restart_policy_check(void);
+void test_reset_reason_name(void);
+void test_control_gap(void);
 void test_wall_clock_epoch_valid(void);
 void test_wall_clock_recording_name(void);
 
@@ -328,6 +335,9 @@ int main(void) {
     RUN_TEST(test_schema_json_help_is_included_and_escaped);
     RUN_TEST(test_schema_json_reports_a_buffer_that_is_too_small);
     RUN_TEST(test_schema_every_setting_fits_one_page_with_its_help);
+    RUN_TEST(test_schema_restart_flag_only_on_settings_read_at_start_up);
+    RUN_TEST(test_restart_changes_list_only_changed_restart_settings);
+    RUN_TEST(test_restart_fingerprint_reads_the_value_not_the_storage);
     // end of test_config_schema.c
     // test_config_rename.c
     RUN_TEST(test_rename_every_old_key_keeps_its_value_and_type);
@@ -495,6 +505,10 @@ int main(void) {
     RUN_TEST(test_wall_clock_tz_valid);
     RUN_TEST(test_wall_clock_epoch_valid);
     RUN_TEST(test_wall_clock_recording_name);
+    RUN_TEST(test_wall_clock_iso_local);
+    RUN_TEST(test_restart_policy_check);
+    RUN_TEST(test_reset_reason_name);
+    RUN_TEST(test_control_gap);
     RUN_TEST(test_relax_gate_off_never_skips);
     RUN_TEST(test_relax_gate_counts_only_after_relaxing);
     RUN_TEST(test_ws_peer_ipv4_mapped_is_shown_as_ipv4);

@@ -7,7 +7,7 @@ The golden file stores only the *shape* of each reply (keys and JSON types, neve
 holds no device data. Additions are allowed; a key that disappears or changes type is a failure.
 
 Only side-effect-free commands are sent: nothing here moves the motor, changes settings or mode,
-restarts the device or touches files.
+restarts the device or touches files (the feature checks below say where they do).
 
   Record a baseline (run against the firmware you want to stay compatible with):
     python ws_contract.py <device-ip> --record golden/v1.json
@@ -47,12 +47,24 @@ restarts the device or touches files.
   that the start is refused with no_sd.
     python ws_contract.py <device-ip> --recording
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
-  described, and its current value fits the description.
+  described, and its current value fits the description. With "configRestart": the settings read
+  only at start-up are marked restart, and resending the current hostname asks for no restart.
     python ws_contract.py <device-ip> --schema
   Connections and plugin removal check (firmware with "clientList" and "pluginRemove"): opens a
   second connection and finds it in clientList and the getState counts; then checks what
   pluginRemove refuses. No plugin is removed (it asks for one that is not on the card).
     python ws_contract.py <device-ip> --clients
+  Settings file, clock and restart check (firmware with "configSave", "timeQuery" and
+  "restartReply"): time and getState.sdCard; configLoad is gone; configSave writes the settings
+  file (side effect: config.json is rewritten with the same settings, the old one becomes
+  config.json.bak). restart: during a session (automatic or plugin mode, or the motor on) it checks
+  that restart is refused; otherwise it restarts the device only with --restart, and then waits for
+  it to come back.
+    python ws_contract.py <device-ip> --system [--restart]
+  getState diagnostics check (2.1.1-dev.15): the health fields have the documented types and sane
+  values, also asked from three connections at once. Read-only, unless --reset-gap: then it
+  also checks resetControlGap, which starts the longest-control-gap figure afresh.
+    python ws_contract.py <device-ip> --diag [--reset-gap]
 """
 
 import argparse
@@ -91,6 +103,13 @@ def shape(value):
     return "string"
 
 
+# Fields documented as "<type> or null": null in one snapshot and a value in another is no change.
+NULLABLE = {
+    "getState.wifiRssi", "getState.recordingName", "getState.recordingElapsedMs",
+    "getState.stacks.main", "getState.stacks.plugin", "getState.stacks.httpd",
+}
+
+
 def compare(golden, actual, path, problems, additions):
     if isinstance(golden, dict):
         if not isinstance(actual, dict):
@@ -109,7 +128,7 @@ def compare(golden, actual, path, problems, additions):
             problems.append(f"{path}: was array, now {actual!r}")
         elif golden and actual:
             compare(golden[0], actual[0], f"{path}[0]", problems, additions)
-    elif golden != actual:
+    elif golden != actual and not (path in NULLABLE and "null" in (golden, actual)):
         problems.append(f"{path}: was {golden}, now {actual}")
 
 
@@ -962,6 +981,13 @@ async def schema(url):
         check("od_auto_rezero_ms minNonZero is at least 30000",
               rezero.get("minNonZero", 0) >= 30000 and rezero.get("unit") == "ms",
               {k: v for k, v in rezero.items() if k != "help"})
+        restart_feature = "configRestart" in info.get("features", [])
+        if restart_feature:
+            restart = sorted(i["key"] for i in items if i.get("restart"))
+            check("settings read only at start-up are marked restart",
+                  {"wifi_on", "wifi_ssid", "hostname", "websocket_port", "bt_on"} <= set(restart)
+                  and not {"time_zone", "motor_max_speed", "remote_update_url"} & set(restart)
+                  and all(i.get("restart") in (None, True) for i in items), restart)
         check("only wifi_key is secret", [i["key"] for i in items if i.get("secret")] == ["wifi_key"],
               [i["key"] for i in items if i.get("secret")])
         with_help = [i["key"] for i in items if i.get("help")]
@@ -1002,6 +1028,13 @@ async def schema(url):
             reply = (await recv_until(ws, "configSchema"))["configSchema"]
             check(f"argument {args!r} means the first page",
                   reply.get("offset") == 0 and reply.get("count", 0) > 0, reply.get("count"))
+
+        # Sending a restart setting's current value is no change: no restart is asked for.
+        if restart_feature and isinstance(settings.get("hostname"), str):
+            reply = await ask(ws, "configSet", {"hostname": settings["hostname"], "nonce": 32})
+            check("configSet with the current hostname needs no restart",
+                  reply.get("nonce") == 32 and "restartNeeded" not in reply
+                  and "restartKeys" not in reply and "error" not in reply, reply)
 
         after = await ask(ws, "configList")
         check("asking changed no setting", after == config, "same" if after == config else "differs")
@@ -1138,6 +1171,159 @@ async def clients(url):
     return check.ok
 
 
+async def system_cmds(url, do_restart):
+    import datetime
+    import re
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        features = (await ask(ws, "info")).get("features", [])
+        wanted = {"configSave", "timeQuery", "restartReply"}
+        if not check("info.features has " + ", ".join(sorted(wanted)), wanted <= set(features),
+                     features):
+            return False
+
+        t = await ask(ws, "time", {"nonce": 41})
+        types = {"time": (int, float), "timeValid": bool, "synced": bool, "timeZone": str,
+                 "local": str}
+        check("time has time, timeValid, synced, timeZone, local",
+              all(isinstance(t.get(k), v) for k, v in types.items()) and t.get("nonce") == 41,
+              sorted(t))
+        config = await ask(ws, "configList")
+        tz = config.get("time_zone")
+        check("time.timeZone is the time_zone setting", t.get("timeZone") == tz, t.get("timeZone"))
+        iso = t.get("local", "")
+        if check("time.local is ISO 8601 with an offset",
+                 re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", iso), iso):
+            at = datetime.datetime.fromisoformat(iso).timestamp()
+            check("time.local is the same instant as time", abs(at - t.get("time", 0)) < 1,
+                  f"{at} vs {t.get('time')}")
+        print(f"  clock valid: {t.get('timeValid')}, synced: {t.get('synced')}")
+
+        reply = await ask(ws, "configLoad", {"nonce": 42})
+        check("configLoad is gone: unknown_command", reply.get("code") == "unknown_command", reply)
+
+        state = await ask(ws, "getState")
+        sd = (await ask(ws, "getSDStatus")).get("sizeBytes", 0)
+        check("getState.sdCard is a boolean matching getSDStatus",
+              isinstance(state.get("sdCard"), bool) and state.get("sdCard") == (sd > 0),
+              f"sdCard {state.get('sdCard')}, sizeBytes {sd}")
+        reply = await ask(ws, "configSave", {"nonce": 43})
+        if state.get("sdCard"):
+            check("configSave writes the settings file",
+                  reply.get("saved") is True and isinstance(reply.get("path"), str) and
+                  reply.get("path", "").startswith("/") and
+                  config.get("_filename", "").endswith(reply.get("path", "?")) and
+                  reply.get("nonce") == 43, reply)
+        else:
+            check("configSave without a card: no_sd", reply.get("code") == "no_sd", reply)
+
+        session = state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0
+        if session:
+            reply = await ask(ws, "restart", {"nonce": 44})
+            check(f"restart refused in {state.get('runMode')} with the motor at "
+                  f"{state.get('motor')}", reply.get("code") == "session_active", reply)
+            return check.ok
+        if not do_restart:
+            print("  restart: not sent (pass --restart to restart the device)")
+            return check.ok
+
+        reply = await ask(ws, "restart", {"nonce": 45})
+        check("restart replies first",
+              reply.get("restarting") is True and isinstance(reply.get("recording"), bool) and
+              reply.get("nonce") == 45, reply)
+        again = await ask(ws, "restart", {"nonce": 46})
+        check("a second restart gets the same reply", again.get("restarting") is True, again)
+        try:
+            await asyncio.wait_for(ws.wait_closed(), 10)
+            check("the connection drops", True)
+        except asyncio.TimeoutError:
+            check("the connection drops within 10 s", False)
+
+    start = time.monotonic()
+    while time.monotonic() - start < 60:
+        await asyncio.sleep(2)
+        try:
+            async with websockets.connect(url, open_timeout=3, max_size=2**20) as ws:
+                fw = (await ask(ws, "info")).get("fwVersion")
+            check("the device is back", True, f"{fw} after {time.monotonic() - start:.0f} s")
+            return check.ok
+        except (OSError, asyncio.TimeoutError, websockets.exceptions.WebSocketException):
+            pass
+    check("the device is back within 60 s", False)
+    return check.ok
+
+
+RESET_REASONS = {"unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt", "wdt",
+                 "deepsleep", "brownout", "sdio"}
+
+
+def check_diag_state(check, st, label=""):
+    """The getState diagnostics fields of one reply."""
+    num = (int, float)
+    free, low, big = st.get("freeHeap"), st.get("minFreeHeap"), st.get("largestFreeBlock")
+    # freeHeap and largestFreeBlock are read at different moments, so only the minimum is
+    # compared: it never rises, so it is never above a free figure read before it.
+    check(f"{label}minFreeHeap <= freeHeap, largestFreeBlock under 320 KB",
+          all(isinstance(v, num) for v in (free, low, big)) and 0 < low <= free and
+          0 < big < 327680, {"freeHeap": free, "minFreeHeap": low, "largestFreeBlock": big})
+    rssi = st.get("wifiRssi", "missing")
+    check(f"{label}wifiRssi is null or dBm", rssi is None or
+          (isinstance(rssi, int) and -127 <= rssi < 0), rssi)
+    check(f"{label}resetReason is a known name", st.get("resetReason") in RESET_REASONS,
+          st.get("resetReason"))
+    name, elapsed = st.get("recordingName", "missing"), st.get("recordingElapsedMs", "missing")
+    check(f"{label}recordingName and recordingElapsedMs follow recording",
+          (name is None or (isinstance(name, str) and name.startswith("log-") and
+                            name.endswith(".csv"))) and
+          (elapsed is None or (isinstance(elapsed, int) and elapsed >= 0)) and
+          (elapsed is not None) == (st.get("recording") is True) and
+          (not st.get("recording") or name is not None),
+          {"recording": st.get("recording"), "recordingName": name, "recordingElapsedMs": elapsed})
+    tv, ts = st.get("timeValid"), st.get("timeSynced")
+    check(f"{label}timeValid and timeSynced are booleans, synced only if valid",
+          isinstance(tv, bool) and isinstance(ts, bool) and (tv or not ts), [tv, ts])
+    stacks = st.get("stacks")
+    check(f"{label}stacks: main, plugin, httpd in bytes (or null)",
+          isinstance(stacks, dict) and {"main", "plugin", "httpd"} <= set(stacks) and
+          all(v is None or (isinstance(v, int) and 0 < v < 65536) for v in stacks.values()) and
+          stacks.get("httpd") is not None, stacks)
+    gap, at, now = st.get("controlGapMaxMs"), st.get("controlGapMaxAt"), st.get("millis")
+    check(f"{label}controlGapMaxMs and controlGapMaxAt", isinstance(gap, int) and
+          isinstance(at, int) and gap >= 0 and 0 <= at <= now and (gap == 0) == (at == 0),
+          {"controlGapMaxMs": gap, "controlGapMaxAt": at, "millis": now})
+
+
+async def diag(url, reset_gap):
+    check = Checks()
+    connect = dict(open_timeout=5, max_size=2**20)
+    async with websockets.connect(url, **connect) as ws:
+        st = await ask(ws, "getState")
+        check_diag_state(check, st)
+        print(f"  getState reply: {len(json.dumps({'getState': st}, separators=(',', ':')))} bytes")
+        print(f"  longest control gap: {st.get('controlGapMaxMs')} ms at {st.get('controlGapMaxAt')}")
+        if reset_gap:
+            before = await ask(ws, "getState", {"resetControlGap": True})
+            await asyncio.sleep(1)
+            after = await ask(ws, "getState")
+            after_at = after.get("controlGapMaxAt", -1)
+            # The reply's millis is read just after the reset: allow a step in between.
+            fresh = after_at == 0 or after_at >= before.get("millis", 0) - 100
+            check("resetControlGap: the reply has the old value, the next one starts afresh",
+                  before.get("controlGapMaxMs", 0) >= st.get("controlGapMaxMs", 0) and fresh,
+                  {"before": before.get("controlGapMaxMs"), "after": after.get("controlGapMaxMs"),
+                   "afterAt": after.get("controlGapMaxAt"), "resetAt": before.get("millis")})
+
+    # Several clients asking at once.
+    async with websockets.connect(url, **connect) as a, websockets.connect(url, **connect) as b, \
+            websockets.connect(url, **connect) as c:
+        async def three(w):
+            return [await ask(w, "getState") for _ in range(3)]
+        replies = await asyncio.gather(three(a), three(b), three(c))
+        for i, st in enumerate(r for per in replies for r in per):
+            check_diag_state(check, st, f"[{i}] ")
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -1155,6 +1341,11 @@ def main():
     g.add_argument("--serial", action="store_true")
     g.add_argument("--recording", action="store_true")
     g.add_argument("--clients", action="store_true")
+    g.add_argument("--system", action="store_true")
+    g.add_argument("--diag", action="store_true")
+    ap.add_argument("--restart", action="store_true", help="with --system: restart the device")
+    ap.add_argument("--reset-gap", action="store_true",
+                    help="with --diag: also check getState resetControlGap (clears the figure)")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -1178,6 +1369,10 @@ def main():
         sys.exit(0 if asyncio.run(recording(url)) else 1)
     if a.clients:
         sys.exit(0 if asyncio.run(clients(url)) else 1)
+    if a.diag:
+        sys.exit(0 if asyncio.run(diag(url, a.reset_gap)) else 1)
+    if a.system:
+        sys.exit(0 if asyncio.run(system_cmds(url, a.restart)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

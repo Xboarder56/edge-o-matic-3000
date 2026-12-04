@@ -138,3 +138,52 @@ bool wall_clock_recording_name(
     }
     return true;
 }
+
+// Days from 1970-01-01 to year-month-day of the proleptic Gregorian calendar (H. Hinnant's
+// days_from_civil), so the offset needs neither timegm() nor the C library's time zone.
+static int64_t _days_from_civil(int64_t y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+bool wall_clock_iso_local(char* out, size_t size, int64_t epoch, const struct tm* local) {
+    if (size > 0) out[0] = '\0';
+    if (local == NULL || local->tm_mon < 0 || local->tm_mon > 11 || local->tm_mday < 1 ||
+        local->tm_mday > 31) {
+        return false;
+    }
+
+    int64_t local_s = _days_from_civil(
+                          (int64_t)local->tm_year + 1900, (unsigned)local->tm_mon + 1,
+                          (unsigned)local->tm_mday
+                      ) * 86400 +
+                      (int64_t)local->tm_hour * 3600 + local->tm_min * 60 + local->tm_sec;
+    int64_t offset = local_s - epoch;
+    if (offset < -25 * 3600 || offset > 25 * 3600 || offset % 60 != 0) return false;
+
+    char sign = offset < 0 ? '-' : '+';
+    if (offset < 0) offset = -offset;
+    int n = snprintf(
+        out,
+        size,
+        "%04d-%02d-%02dT%02d:%02d:%02d%c%02d:%02d",
+        local->tm_year + 1900,
+        local->tm_mon + 1,
+        local->tm_mday,
+        local->tm_hour,
+        local->tm_min,
+        local->tm_sec,
+        sign,
+        (int)(offset / 3600),
+        (int)(offset / 60 % 60)
+    );
+    if (n < 0 || (size_t)n >= size) {
+        if (size > 0) out[0] = '\0';
+        return false;
+    }
+    return true;
+}

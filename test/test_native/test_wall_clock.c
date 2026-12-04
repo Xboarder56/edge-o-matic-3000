@@ -93,3 +93,69 @@ void test_wall_clock_recording_name(void) {
     TEST_ASSERT_FALSE(wall_clock_recording_name(small, sizeof(small), NULL, 123, 345, 0));
     TEST_ASSERT_EQUAL_STRING("", small);
 }
+
+static struct tm _tm(int year, int mon, int mday, int hour, int min, int sec) {
+    struct tm t = { 0 };
+    t.tm_year = year - 1900;
+    t.tm_mon = mon - 1;
+    t.tm_mday = mday;
+    t.tm_hour = hour;
+    t.tm_min = min;
+    t.tm_sec = sec;
+    return t;
+}
+
+void test_wall_clock_iso_local(void) {
+    char out[32];
+    struct tm t;
+
+    // 1764900000 is 2025-12-05 02:00:00 UTC.
+    t = _tm(2025, 12, 5, 2, 0, 0);
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), 1764900000, &t));
+    TEST_ASSERT_EQUAL_STRING("2025-12-05T02:00:00+00:00", out);
+
+    // Pacific standard time, the day before.
+    t = _tm(2025, 12, 4, 18, 0, 0);
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), 1764900000, &t));
+    TEST_ASSERT_EQUAL_STRING("2025-12-04T18:00:00-08:00", out);
+
+    // India, half an hour; Chatham, three quarters; across a month and a year.
+    t = _tm(2025, 12, 5, 7, 30, 0);
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), 1764900000, &t));
+    TEST_ASSERT_EQUAL_STRING("2025-12-05T07:30:00+05:30", out);
+    t = _tm(2026, 1, 1, 13, 45, 59); // 2026-01-01 00:00:59 UTC = 1767225659
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), 1767225659, &t));
+    TEST_ASSERT_EQUAL_STRING("2026-01-01T13:45:59+13:45", out);
+    t = _tm(2024, 2, 29, 23, 59, 59); // a leap day, 2024-03-01 00:59:59 UTC = 1709254799
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), 1709254799, &t));
+    TEST_ASSERT_EQUAL_STRING("2024-02-29T23:59:59-01:00", out);
+
+    // The last second of a 32-bit time_t, and the clock not set yet (1970).
+    t = _tm(2038, 1, 19, 3, 14, 7);
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), WALL_CLOCK_VALID_UNTIL, &t));
+    TEST_ASSERT_EQUAL_STRING("2038-01-19T03:14:07+00:00", out);
+    t = _tm(1970, 1, 1, 0, 0, 42);
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), 42, &t));
+    TEST_ASSERT_EQUAL_STRING("1970-01-01T00:00:42+00:00", out);
+
+    // Agrees with the host's gmtime() over a spread of times.
+    for (int64_t e = 0; e <= WALL_CLOCK_VALID_UNTIL; e += 86400LL * 97 + 3607) {
+        time_t tt = (time_t)e;
+        struct tm g;
+        TEST_ASSERT_NOT_NULL(gmtime_r(&tt, &g));
+        TEST_ASSERT_TRUE(wall_clock_iso_local(out, sizeof(out), e, &g));
+        TEST_ASSERT_EQUAL_STRING("+00:00", out + 19);
+    }
+
+    // Not the local time of that epoch, no time, or too small: nothing.
+    t = _tm(2025, 12, 6, 4, 0, 0); // 26 h ahead
+    TEST_ASSERT_FALSE(wall_clock_iso_local(out, sizeof(out), 1764900000, &t));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    t = _tm(2025, 12, 5, 2, 0, 30); // 30 s off
+    TEST_ASSERT_FALSE(wall_clock_iso_local(out, sizeof(out), 1764900000, &t));
+    TEST_ASSERT_FALSE(wall_clock_iso_local(out, sizeof(out), 1764900000, NULL));
+    t = _tm(2025, 12, 5, 2, 0, 0);
+    TEST_ASSERT_FALSE(wall_clock_iso_local(out, 25, 1764900000, &t)); // needs 26
+    TEST_ASSERT_EQUAL_STRING("", out);
+    TEST_ASSERT_TRUE(wall_clock_iso_local(out, 26, 1764900000, &t));
+}
