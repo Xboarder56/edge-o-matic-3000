@@ -260,6 +260,9 @@ static void main_task(void* args) {
         calibration_tick();
         // A menu callback can enter update mode during ui_task.
         if (update_mode_active()) {
+            // The control step does not run, but a recording stopped by the Update menu is still
+            // being saved: "Recording stopped." replaces its "Saving recording" message.
+            data_logger_closing_poll();
             if (pending) healthy_since = previous_loop = xTaskGetTickCount();
             continue;
         }

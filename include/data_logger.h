@@ -24,6 +24,12 @@ void data_logger_init(void);
 void data_logger_tick(unsigned long millis_offset);
 
 /**
+ * @brief The control task, while data_logger_tick does not run (update mode): once the writer of
+ *        a stopped recording has ended, show and log how it went ("Recording stopped.").
+ */
+void data_logger_closing_poll(void);
+
+/**
  * @brief Start a recording. Refused, with a message, while the last one is still being saved
  *        (data_logger_file_open()); never waits for the card. The writer task opens the file in
  *        the background: "Recording started" shows when it has, or "Error opening logfile!" and

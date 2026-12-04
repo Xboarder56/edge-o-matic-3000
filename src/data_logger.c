@@ -479,6 +479,10 @@ static void closing_tick(void) {
     }
 }
 
+void data_logger_closing_poll(void) {
+    closing_tick();
+}
+
 // On the control task, every step: once the writer of the running recording has tried to open its
 // file, show that it started, or close it and show that it could not.
 static void opening_tick(void) {
