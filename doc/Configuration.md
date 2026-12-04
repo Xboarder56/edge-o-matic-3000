@@ -113,11 +113,28 @@ Leave it off if a plugin counts orgasm events.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual and stop it on return to manual (a switch to plugin control in between keeps it running; plugin control alone never starts one). A recording started or stopped by hand from the Edging menu is left alone. |
+| `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual, and end it three minutes after the return to manual (see "Automatic recordings" below). A recording started or stopped by hand from the Edging menu is left alone. |
 
 | `record_knob_marks` | false | While a recording is running, a click of the knob on the main screen writes a mark into it (see below) instead of opening the main menu. Holding the knob for half a second opens the main menu. Without a recording, a click opens the menu as usual. |
 
 A recording holds up to 15 seconds of readings in memory between writes to the card.
+
+### Automatic recordings
+
+With `record_auto_sessions` on:
+
+- A recording starts when you switch from manual to automatic, if none is running. A switch to
+  plugin control in between keeps it running; plugin control alone never starts one.
+- When you return to manual it **keeps running for three minutes** and then ends by itself, so
+  that what follows the stop is in the file too (an orgasm can last about two minutes). If you
+  switch back to automatic within those three minutes, the same recording continues, and the
+  next return to manual gets three minutes again. Plugin control during the three minutes
+  neither ends nor extends it.
+- "Stop Recording" in the Edging menu ends it at once, at any time.
+- It starts and ends without a message; the record icon in the status bar shows it. A message
+  appears only if something fails (no card, write error).
+- Before switching the device off, wait for the record icon to go out or use "Stop Recording":
+  up to 15 seconds of readings are still in memory.
 
 A recording has one row per control step (about 35 a second). Its last column, `events`, names
 what happened in that step, joined with `|`: `edge`, `orgasm`, `denial`, `permit`, `mode_manual`,
@@ -136,8 +153,7 @@ A mark is a note in the recording that says "this moment matters". There are two
 - **The WebSocket `mark` command** ([WebSocket.md](WebSocket.md)), with a number from 1 to 9.
 
 A recording that `record_auto_sessions` starts shows no "Recording started" message, so the first
-click of a session is a mark and not the dismissal of that message. The record icon in the status
-bar shows that it is running.
+click of a session is a mark and not the dismissal of that message.
 
 ## Updates
 

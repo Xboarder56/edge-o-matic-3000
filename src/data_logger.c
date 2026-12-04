@@ -10,6 +10,7 @@
 #include "system/event_manager.h"
 #include "ui/toast.h"
 #include "ui/ui.h"
+#include "util/auto_record.h"
 #include "util/i18n.h"
 #include "util/recording_csv.h"
 #include <stdio.h>
@@ -43,9 +44,10 @@ static struct {
     sample_block_t* last;
     unsigned long recording_start_ms;
     FILE* logfile;
-    // The current recording was started by record_auto_sessions, so the session end stops it.
-    bool auto_started;
 } logger_state;
+
+// record_auto_sessions: whether the current recording was started by it, and its post-roll.
+static auto_record_t auto_record = AUTO_RECORD_INIT;
 
 static uint16_t mode_marker(int mode) {
     switch (mode) {
@@ -123,16 +125,17 @@ static bool save_recording(void) {
     return ok && fflush(file) == 0 && fsync(fileno(file)) == 0;
 }
 
-static bool close_recording(bool ok) {
+// quiet: no message unless the recording could not be saved completely.
+static bool close_recording(bool ok, bool quiet) {
     portENTER_CRITICAL(&marker_lock);
     marks_open = false;
     portEXIT_CRITICAL(&marker_lock);
     if (fclose(logger_state.logfile) != 0) ok = false;
     logger_state.logfile = NULL;
-    logger_state.auto_started = false;
+    auto_record_closed(&auto_record);
     ui_set_icon(UI_ICON_RECORD, -1);
     if (ok) {
-        ui_toast("%s", _("Recording stopped."));
+        if (!quiet) ui_toast("%s", _("Recording stopped."));
     } else {
         ESP_LOGE(TAG, "Failed to save complete recording");
         ui_toast("%s", _("Recording save error!"));
@@ -159,7 +162,7 @@ static void start_recording(bool quiet) {
     if (logger_state.logfile) {
         data_logger_stop_recording();
     }
-    logger_state.auto_started = false;
+    auto_record_closed(&auto_record);
 
     if (!quiet) ui_toast_blocking("%s", _("Preapring recording..."));
 
@@ -214,12 +217,19 @@ void data_logger_start_recording(void) {
     start_recording(false);
 }
 
-bool data_logger_finish_recording(void) {
-    logger_state.auto_started = false;
+// quiet: the end of a post-roll. It comes minutes after the session, when nobody expects a
+// message, and a message takes the next button press (which may be the stop button) and holds
+// the knob until then. The record icon going out shows it.
+static bool finish_recording(bool quiet) {
+    auto_record_closed(&auto_record);
     if (!logger_state.logfile) return true;
-    ui_toast_blocking("%s", _("Stopping..."));
+    if (!quiet) ui_toast_blocking("%s", _("Stopping..."));
     ESP_LOGI(TAG, "Closing logfile.");
-    return close_recording(save_recording());
+    return close_recording(save_recording(), quiet);
+}
+
+bool data_logger_finish_recording(void) {
+    return finish_recording(false);
 }
 
 void data_logger_stop_recording(void) {
@@ -246,38 +256,26 @@ bool data_logger_mark(uint8_t id) {
 }
 
 /**
- * record_auto_sessions: start a recording when automatic mode starts from manual, and stop it on
- * the return to manual, but only a recording started this way. Plugin control alone never starts
- * one (a plugin may take control briefly, for a pulse), but a session that moves between
- * automatic and plugin control keeps its recording. This runs on the control task, from
+ * record_auto_sessions (rules in util/auto_record.h). This runs on the control task, from
  * data_logger_tick, because the logger has no lock: mode changes also come from the WebSocket and
- * plugin tasks. Acts only on a change of mode, so a missing SD card gives one error toast per
- * session, not one per tick.
+ * plugin tasks.
  */
-static void auto_record_tick(void) {
-    static int session_mode = -1;
-    int mode = orgasm_control_get_output_mode();
-    if (session_mode < 0) {
-        // First tick after boot: a session already running is not a session start.
-        session_mode = mode;
-        return;
-    }
-    int prev = session_mode;
-    session_mode = mode;
-    if (mode == prev) return;
+static void auto_record_tick(unsigned long tick_ms) {
+    auto_record_action_t action = auto_record_step(
+        &auto_record, orgasm_control_get_output_mode(), tick_ms, Config.record_auto_sessions,
+        logger_state.logfile != NULL
+    );
 
-    if (prev == OC_MANUAL_CONTROL && mode == OC_AUTOMAITC_CONTROL) {
-        if (Config.record_auto_sessions && !logger_state.logfile) {
-            start_recording(true);
-            logger_state.auto_started = (logger_state.logfile != NULL);
-        }
-    } else if (mode == OC_MANUAL_CONTROL) {
-        if (logger_state.auto_started) data_logger_finish_recording();
+    if (action == AUTO_RECORD_START) {
+        start_recording(true);
+        auto_record_started(&auto_record, logger_state.logfile != NULL);
+    } else if (action == AUTO_RECORD_FINISH) {
+        finish_recording(true);
     }
 }
 
 void data_logger_tick(unsigned long tick_ms) {
-    auto_record_tick();
+    auto_record_tick(tick_ms);
     if (!logger_state.logfile && !Config.classic_serial) return;
 
     recording_sample_t sample = {
@@ -305,12 +303,12 @@ void data_logger_tick(unsigned long tick_ms) {
     if (!buffer_sample(&sample)) {
         ESP_LOGE(TAG, "Out of memory buffering recording");
         save_recording();
-        close_recording(false);
+        close_recording(false, false);
         return;
     }
 
     if (tick_ms - logger_state.last_save_ms >= SAVE_INTERVAL_MS) {
         logger_state.last_save_ms = tick_ms;
-        if (!save_recording()) close_recording(false);
+        if (!save_recording()) close_recording(false, false);
     }
 }

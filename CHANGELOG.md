@@ -25,8 +25,14 @@ with the new contract test against reply shapes recorded from 2.1.0).
 
 Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto-Record
 Sessions", config file or `configSet`): starts an SD-card recording each time automatic mode starts
-and stops it on return to manual. Recordings started or stopped by
+and ends it three minutes after the return to manual. Recordings started or stopped by
 hand from the menu are left alone.
+
+- **Post-roll.** An automatic recording keeps running for three minutes after you return to
+  manual, then ends by itself, so that what follows the stop is recorded (an orgasm can last
+  about two minutes). Switching back to automatic in that time continues the same recording.
+  "Stop Recording" still ends it at once. It ends without a message (the record icon goes out),
+  because a message would appear minutes later and take the next button press.
 
 - **Marks in recordings.** A mark is a note in the recording's `events` column (`mark1` to
   `mark9`; the CSV header is unchanged). **New setting `record_knob_marks`, off by default**

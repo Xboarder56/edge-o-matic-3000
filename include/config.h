@@ -214,7 +214,8 @@ struct config {
     int vibration_mode;
     // How the denial count is displayed on the edging stats screen.
     int denial_count_mode;
-    // Start an SD-card recording when a session starts and stop it when the session ends.
+    // Start an SD-card recording when a session starts and stop it three minutes after the
+    // session ends (see util/auto_record.h).
     bool record_auto_sessions;
     // While a recording is open, a click of the knob on the main screen writes a mark into it
     // instead of opening the main menu; holding the knob opens the main menu.
