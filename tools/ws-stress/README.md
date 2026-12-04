@@ -13,6 +13,8 @@ python3 ws_rc3.py <device-ip>            # rc.3 API: ping/pong, close, streamRea
                                          #   streamEvents, denials, setMode validation
 python3 ws_rc5.py <device-ip>            # rc.5 API: getState, resetDenials, setLock/lock_changed,
                                          #   pluginList/pluginEvent, getDevices, config_changed
+python3 doc_check.py                     # no device: doc/WebSocket.md against the code
+                                         #   (commands, features, getState, readings, events, codes)
 python3 ws_contract.py <device-ip> --check golden/v1-2.1.0.json   # reply shapes against 2.1.0
 python3 ws_contract.py <device-ip> --rates                        # streamReadings {"hz": N}
 python3 ws_contract.py <device-ip> --marks                        # "mark" command and event

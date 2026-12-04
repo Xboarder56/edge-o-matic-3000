@@ -48,6 +48,9 @@ jobs:
       - name: Radio settings lock (sdkconfig.defaults, no runtime radio calls)
         run: python3 tools/radio_lock.py
 
+      - name: WebSocket.md matches the code
+        run: python3 tools/ws-stress/doc_check.py
+
       - name: Build firmware
         run: pio run -e eom3k
 
