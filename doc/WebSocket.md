@@ -47,7 +47,10 @@ has `error` and/or `errno` and `code` (below).
 ### Compatibility, errors and limits
 
 The API only grows: commands, fields and events are never removed or renamed, and a field never
-changes type. New behavior is opt-in, so existing clients keep working. `info` reports what a
+changes type. New behavior is opt-in, so existing clients keep working. The exceptions, in
+2.1.1-dev.15: `configLoad`, which never did anything, was removed (now `unknown_command`), and
+`restart` now replies and is refused during a session (see each); the `sdStatus` message, never
+sent, is no longer documented. `info` reports what a
 build supports (since 2.1.1):
 
 ```json

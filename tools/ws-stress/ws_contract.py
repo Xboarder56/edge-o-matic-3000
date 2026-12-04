@@ -1147,7 +1147,8 @@ async def system_cmds(url, do_restart):
         check("time has time, timeValid, synced, timeZone, local",
               all(isinstance(t.get(k), v) for k, v in types.items()) and t.get("nonce") == 41,
               sorted(t))
-        tz = (await ask(ws, "configList")).get("time_zone")
+        config = await ask(ws, "configList")
+        tz = config.get("time_zone")
         check("time.timeZone is the time_zone setting", t.get("timeZone") == tz, t.get("timeZone"))
         iso = t.get("local", "")
         if check("time.local is ISO 8601 with an offset",
@@ -1168,7 +1169,9 @@ async def system_cmds(url, do_restart):
         reply = await ask(ws, "configSave", {"nonce": 43})
         if state.get("sdCard"):
             check("configSave writes the settings file",
-                  reply.get("saved") is True and reply.get("path") == "/config.json" and
+                  reply.get("saved") is True and isinstance(reply.get("path"), str) and
+                  reply.get("path", "").startswith("/") and
+                  config.get("_filename", "").endswith(reply.get("path", "?")) and
                   reply.get("nonce") == 43, reply)
         else:
             check("configSave without a card: no_sd", reply.get("code") == "no_sd", reply)

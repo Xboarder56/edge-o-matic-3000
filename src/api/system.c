@@ -28,6 +28,10 @@ static const char* TAG = "api:system";
 // The most a running recording may take to be stopped and saved before the restart goes ahead.
 #define RESTART_RECORDING_WAIT_MS 3000
 
+// The restart task's stack: esp_restart() runs the shutdown handlers (esp_wifi_stop) on it, as it
+// did on the httpd task's 4096 before.
+#define RESTART_TASK_STACK 4096
+
 static volatile bool _restart_pending = false;
 
 /**
@@ -92,7 +96,7 @@ cmd_system_restart(cJSON* command, cJSON* response, websocket_client_t* client) 
 
     if (verdict == RESTART_POLICY_GO) {
         _restart_pending = true;
-        if (xTaskCreate(&_restart_task, "ws_restart", 3072, NULL, 2, NULL) != pdPASS) {
+        if (xTaskCreate(&_restart_task, "ws_restart", RESTART_TASK_STACK, NULL, 2, NULL) != pdPASS) {
             _restart_pending = false;
             websocket_add_error(response, "Out of memory", "no_memory");
             return CMD_FAIL;
@@ -209,7 +213,8 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     cJSON_AddStringToObject(response, "fwVersion", EOM_VERSION);
 
     // Additive API capabilities, so a client can tell what this firmware supports. apiLevel goes up
-    // by one with each set of additions; nothing is ever removed or renamed.
+    // by one with each set of additions; nothing is removed or renamed (the one exception:
+    // configLoad, which never did anything, went in 2.1.1-dev.15).
     cJSON_AddNumberToObject(response, "apiLevel", 1);
     cJSON* features = cJSON_AddArrayToObject(response, "features");
     static const char* const feature_list[] = {
