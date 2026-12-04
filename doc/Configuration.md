@@ -127,7 +127,8 @@ The screens, in order:
    `motor_max_speed` (shown as a percentage) for 3 seconds, to measure the noise it adds to the
    sensor. SKIP goes on without it. While the motor runs, the screen counts down and all three
    buttons read STOP: any button going down stops the motor at once, also while a message is on
-   screen (the same press then dismisses the message, if it can be dismissed). The motor is
+   screen (the same press then dismisses the message, if it can be dismissed). It also stops if
+   an app or plugin locks the controls, since a locked screen ignores the buttons. The motor is
    never started without that press of RUN.
 5. **Result.** A list; turn the knob to see all of it:
    - "Suggested limit" = squeeze size x `calibrate_limit_percent` / 100, kept within 10 to 2048,

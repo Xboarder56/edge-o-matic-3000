@@ -21,7 +21,8 @@ extern "C" {
  *   at 0.
  * - It is switched off again by calibration_tick(), which the main loop calls on every pass
  *   whatever the screen shows: after CALIBRATE_MOTOR_MS, or at once when the mode is no longer
- *   manual, the speed is no longer the one set here, or an update starts.
+ *   manual, the speed is no longer the one set here, an update starts, or the controls are
+ *   locked (a locked screen would ignore the STOP buttons).
  * - Every function here ends by switching the motor off if the motor check is no longer the
  *   current step, so no way out of that step (button, time, error, the page closing) leaves it
  *   on.

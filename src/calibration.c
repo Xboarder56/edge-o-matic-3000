@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
+#include "ui/control_lock.h"
 #include "ui/ui.h"
 #include "update_mode.h"
 #include <stdlib.h>
@@ -181,7 +182,12 @@ void calibration_tick(void) {
     calibrate_phase_t phase = cal.phase;
     if (phase == CALIBRATE_OFF) return;
 
-    if (measuring(phase)) {
+    if (phase == CALIBRATE_MOTOR_RUN && control_lock_is_locked()) {
+        // A locked screen ignores the buttons, STOP included, so the motor check cannot be left
+        // running under a lock (from a plugin or the API). End it as a button stop does.
+        ESP_LOGW(TAG, "Controls locked: motor check stopped");
+        calibrate_stop_motor(&cal, now_ms());
+    } else if (measuring(phase)) {
         calibrate_failure_t why = calibration_blocked();
         if (why != CALIBRATE_FAIL_NONE) {
             ESP_LOGW(TAG, "Calibration stopped in phase %d: reason %d", phase, why);

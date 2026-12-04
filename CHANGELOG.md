@@ -71,7 +71,7 @@ offsets). See doc/Configuration.md, "Limit Floor". Not yet tried on a device.
 noise and squeeze size and suggests an Arousal Limit (squeeze size x the new setting
 `calibrate_limit_percent`, default 100; config file and API only). Manual mode only; eight
 seconds at rest, three squeezes, and an optional three-second motor check that runs only if you
-press RUN and stops at any button, mode change or motor command. Nothing changes unless you
+press RUN and stops at any button, mode change, motor command or control lock. Nothing changes unless you
 press APPLY, which sets and saves the Arousal Limit and returns to Edging Settings. `getState`
 reports the last result as `calibration` (feature `calibration`). See doc/Configuration.md,
 "Calibrating your limit". Not yet tried on a device.
