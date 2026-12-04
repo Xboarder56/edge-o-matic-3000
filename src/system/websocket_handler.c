@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "lwip/sockets.h"
+#include "system/web_ui.h"
 #include "update_mode.h"
 #include "util/json_print.h"
 #include "util/json_scan.h"
@@ -672,6 +673,13 @@ void websocket_close_fd(httpd_handle_t hd, int sockfd) {
 
 esp_err_t websocket_handler(httpd_req_t* req) {
     if (req->method == HTTP_GET) {
+        // esp_http_server answers an upgrade's handshake before calling this, and only then is the
+        // session a WebSocket. A plain GET is a browser opening the device's address: send it to
+        // the web UI (it used to get no answer at all).
+        if (httpd_ws_get_fd_info(req->handle, httpd_req_to_sockfd(req)) !=
+            HTTPD_WS_CLIENT_WEBSOCKET) {
+            return web_ui_redirect(req);
+        }
         ESP_LOGD(TAG, "This was the handshake.");
         return ESP_OK;
     }
