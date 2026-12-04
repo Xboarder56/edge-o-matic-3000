@@ -149,7 +149,10 @@ host function) was gone by then; it now travels with the event. The firmware's o
 numbers only, so no shipped plugin was affected.
 
 Memory. Each loaded plugin takes 316 bytes less: the queue for events a plugin raises from inside
-its own handler is now made when the first such event comes, not with the plugin.
+its own handler is now made when the first such event comes, not with the plugin. A plugin's
+settings list takes about a tenth of the memory it did (28 bytes and the texts per setting instead
+of 350 to 450 bytes): 2.9 KB less for smart-lock, 2.2 KB for the Lovense Max driver, 2.0 KB for the
+Coyote driver, 1.4 KB for sensitivity-per-denial. Settings behave as before.
 
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
