@@ -4,12 +4,13 @@ Since 2.1.1-dev.15 the device serves its own control page. Open it in a browser 
 network:
 
 ```
-http://<device address>/ui        for example http://eom3k.local/ui
+http://<device address>/        for example http://eom3k.local/
 ```
 
-`http://<device address>/` also leads there: a browser asking for `/` is sent on to `/ui`. Apps
-that use the WebSocket keep connecting to `/` as before ([WebSocket.md](WebSocket.md)); nothing
-changes for them.
+The page and the WebSocket share that one address: a browser asking for `/` gets the page, and the
+page connects its WebSocket to the same `/`. Apps that use the WebSocket keep connecting to `/` as
+before ([WebSocket.md](WebSocket.md)); nothing changes for them. There is no other address (no
+`/ui`).
 
 The page is built into the firmware: it needs no internet, no app and no install. It works on a
 phone (dark by default, light when the phone is set to light) and on a computer.
@@ -96,16 +97,27 @@ build needs nothing but Python. The build fails if the page grows beyond 60 KB g
 ```
 python3 web/ui/build_page.py                 # build into web/ui/build (sizes printed)
 python3 web/ui/build_page.py --out /tmp/ui   # build elsewhere
+python3 web/ui/build_page.py --dev           # development build, into web/ui/build-dev
 ```
 
+**The page always connects to the device it came from** (`ws://` or `wss://` plus its own address
+and `/`). Development-only code is kept between `// @dev-begin` and `// @dev-end` lines in the
+JavaScript; only `--dev` keeps it, and the firmware build never passes it. There is one such block:
+`?ws=<address>` points a page opened from `localhost` at another device or mock. It must never
+reach the firmware: a link with `?ws=` could otherwise point the page at any server, which could
+show the motor as stopped while it runs, swallow STOP, and receive plugin uploads. `build_page.py`
+fails the build if the production page reads the URL's query at all (`location.search`,
+`URLSearchParams`, a `ws` parameter) or still has a dev marker (`PROD_FORBIDDEN`).
+
 **Without a device:** `web/ui/dev/mock_device.py` is a pretend device (needs the Python package
-`websockets`, version 13 or later). It serves the page from `web/ui/src`, rebuilt on every load, and
+`websockets`, version 13 or later). It serves the page from `web/ui/src`, rebuilt on every load (the
+development build; `--prod` serves the firmware's), at `/` like the device, and
 answers the WebSocket commands the page uses, with the device's refusals, from a settings schema
 taken from the firmware (`web/ui/dev/fixtures/device.json`). A simulated session makes readings,
 denials and events.
 
 ```
-python3 web/ui/dev/mock_device.py --port 8080    # then open http://127.0.0.1:8080/ui
+python3 web/ui/dev/mock_device.py --port 8080    # then open http://127.0.0.1:8080/
 ```
 
 Test hooks (plain GET, answering JSON) set its state: `/_mock/set?mode=auto`, `?sd=0` (no card),
@@ -116,13 +128,18 @@ Test hooks (plain GET, answering JSON) set its state: `/_mock/set?mode=auto`, `?
 **On a device, without flashing:** copy the built `web/ui/build/index.html.gz` to the SD card as
 `www/index.html.gz`. The device serves it instead of the built-in page while the card is free (no
 session, no recording, no update); otherwise, or when the file is not gzip, it serves the built-in
-one. Remove the file to go back. A page served from elsewhere can be pointed at a device with
-`?ws=<device address>`.
+one, at the same `/`. Remove the file to go back. To try a page against a device without copying
+it, open the mock's development build with `http://127.0.0.1:8080/?ws=<device address>`.
 
-The firmware side is `src/system/web_ui.c`: `GET /ui` sends the page from flash a slice at a time
-(no heap buffer), with `Content-Encoding: gzip`, `Cache-Control: no-cache` and an `ETag` made of the
-firmware version and the page's CRC-32, so a browser gets `304 Not Modified` until the page
-changes. It runs on the web server task, like every WebSocket command; nothing touches the control
+The firmware side is `src/system/web_ui.c`. It has no route of its own: the WebSocket handler at `/`
+(`src/system/websocket_handler.c`) gets every request for `/`, and hands a plain GET (a connection
+that is not a WebSocket) to `web_ui_send_page` (the decision is `web_ui_route`, unit-tested). With
+ESP-IDF 4.4 and 5.x that handler is also called with GET right after the server has answered a
+WebSocket upgrade; by then the connection is a WebSocket, so it gets nothing more. The comment
+there names the IDF lines this rests on; check them again on an IDF upgrade. The page goes from
+flash a slice at a time (no heap buffer), with `Content-Encoding: gzip`, `Cache-Control: no-cache`
+and an `ETag` made of the firmware version and the page's CRC-32, so a browser gets
+`304 Not Modified` until the page changes. It runs on the web server task, like every WebSocket command; nothing touches the control
 loop.
 
 ## Notes for restyling

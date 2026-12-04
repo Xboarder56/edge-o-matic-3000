@@ -35,3 +35,6 @@ sdkconfig.*
 .envrc
 compile_commands.json
 .idea/
+
+# web UI development build (web/ui/build_page.py --dev); never embedded
+web/ui/build-dev/

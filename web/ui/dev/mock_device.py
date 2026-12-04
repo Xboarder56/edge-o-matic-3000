@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """A pretend Edge-o-Matic 3000 for developing and testing the web UI (doc/WebUI.md, "Developing").
 
-Like the device, one port serves GET /ui (the page, rebuilt from web/ui/src on every request, gzipped,
-with an ETag), GET / (302 to /ui) and the v1 WebSocket. A simulated session makes readings and
-events. It answers the commands the page uses, with the device's refusals, from the settings
+Like the device, one address serves both: a plain GET / gets the page (rebuilt from web/ui/src on
+every request, gzipped, with an ETag) and an upgrade on / gets the v1 WebSocket. There is no /ui.
+The page is the development build (build_page.py --dev: ?ws=host:port, from localhost only, points
+it at another device or mock); --prod serves the firmware's build instead. A simulated session
+makes readings and events. It answers the commands the page uses, with the device's refusals, from the settings
 schema dumped from the firmware (fixtures/device.json).
 
-    python3 web/ui/dev/mock_device.py [--port 8080] [--host 127.0.0.1]
+    python3 web/ui/dev/mock_device.py [--port 8080] [--host 127.0.0.1] [--prod] [--no-minify]
 
 Needs the Python package websockets 13 or later (pip install websockets). Test hooks, plain GET,
 each answering JSON:
@@ -798,7 +800,7 @@ DEV = None
 
 
 def page_response(request):
-    _, gz = build_page.build(minify=not ARGS.no_minify)
+    _, gz = build_page.build(minify=not ARGS.no_minify, dev=not ARGS.prod)
     etag = '"mock-%08x"' % zlib.crc32(gz)
     inm = request.headers.get("If-None-Match", "")
     hdr = Headers()
@@ -884,16 +886,8 @@ def process_request(connection, request):
         return json_response(out) if out is not None else json_response({"error": "no such hook"}, 404)
     if time.monotonic() < DEV.down_until:
         return json_response({"error": "device restarting"}, 503)
-    if url.path == "/ui" and not upgrade:
-        return page_response(request)
-    if url.path == "/" and not upgrade:
-        hdr = Headers()
-        hdr["Location"] = "/ui"
-        hdr["Connection"] = "close"
-        hdr["Content-Length"] = "0"
-        return Response(302, "Found", hdr)
-    if url.path == "/" and upgrade:
-        return None
+    if url.path == "/":
+        return None if upgrade else page_response(request)
     return json_response({"error": "not found"}, 404)
 
 
@@ -965,7 +959,8 @@ async def main():
     DEV = Device()
     async with serve(handler, ARGS.host, ARGS.port, process_request=process_request, compression=None,
                      ping_interval=None, max_size=65536):
-        print("mock device: http://%s:%d/ui  (WebSocket on /)" % (ARGS.host, ARGS.port), flush=True)
+        print("mock device: http://%s:%d/  (page and WebSocket; %s build)"
+              % (ARGS.host, ARGS.port, "production" if ARGS.prod else "development"), flush=True)
         await sim()
 
 
@@ -974,6 +969,7 @@ if __name__ == "__main__":
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--no-minify", action="store_true", help="serve the page unminified")
+    ap.add_argument("--prod", action="store_true", help="serve the firmware's (production) build of the page")
     ARGS = ap.parse_args()
     try:
         asyncio.run(main())

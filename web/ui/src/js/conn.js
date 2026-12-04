@@ -12,10 +12,16 @@
 const RETRY_MS = [500, 1000, 2000, 4000, 8000, 15000];
 const SECRET_KEYS = new Set(['wifi_key']);
 
+// The page always talks to the device it came from: the WebSocket at the same address.
 function wsUrl() {
-  // ?ws=host:port lets a developer point a page served from elsewhere at a device or the mock.
-  const q = new URLSearchParams(location.search).get('ws');
-  if (q) return q.includes('://') ? q : 'ws://' + q + '/';
+  // @dev-begin
+  // Development builds only (build_page.py --dev; mock_device.py --dev). build_page.py removes
+  // this block from the firmware's page and refuses to build one that reads the URL's query.
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+    const q = new URLSearchParams(location.search).get('ws');
+    if (q) return q.includes('://') ? q : 'ws://' + q + '/';
+  }
+  // @dev-end
   return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/';
 }
 
