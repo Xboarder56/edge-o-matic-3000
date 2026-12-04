@@ -4,6 +4,7 @@
 #include "esp_timer.h"
 #include "orgasm_control.h"
 #include "system/event_manager.h"
+#include "util/relax_gate.h"
 #include <math.h>
 #include <string.h>
 
@@ -58,6 +59,8 @@ static struct {
     peak_record_t peaks[PEAK_RING_SIZE];
     uint8_t peak_write_idx;
     uint8_t peak_count; // total peaks detected in current episode
+    // Lowest pressure above the baseline since the last counted peak (od_relax_gate).
+    long relax_lowest;
 
     // Detection result
     bool last_was_rhythmic;
@@ -143,6 +146,17 @@ static void _record_peak(unsigned long timestamp_ms, uint16_t amplitude) {
     det.peaks[det.peak_write_idx].amplitude = amplitude;
     det.peak_write_idx = (det.peak_write_idx + 1) % PEAK_RING_SIZE;
     det.peak_count++;
+    relax_gate_reset(&det.relax_lowest);
+}
+
+/**
+ * @brief A peak found by _detect_peak() that the relaxation rule (od_relax_gate) does not count:
+ * the pressure has not come back near the baseline since the last counted peak.
+ */
+static bool _relax_skip(void) {
+    return relax_gate_skip(
+        Config.od_relax_gate, Config.od_relax_gate_counts, det.peak_count, det.relax_lowest
+    );
 }
 
 /**
@@ -206,6 +220,7 @@ static void _reset_to_idle(void) {
     det.sustained_start_ms = 0;
     det.last_above_threshold_ms = 0;
     memset(det.peaks, 0, sizeof(det.peaks));
+    relax_gate_reset(&det.relax_lowest);
 }
 
 // ---- Public API
@@ -215,6 +230,7 @@ void orgasm_detection_init(void) {
     det.peak_trough = 0xFFFF;
     det.steady_min = 0xFFFF;
     det.baseline_initialized = false;
+    relax_gate_reset(&det.relax_lowest);
     ESP_LOGI(TAG, "Orgasm detection initialized (mode=%d)", Config.od_mode);
 }
 
@@ -337,6 +353,7 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
             det.peak_trough = pressure; // init trough to current value
             det.last_interval_ms = 0;
             memset(det.peaks, 0, sizeof(det.peaks));
+            relax_gate_reset(&det.relax_lowest);
             ESP_LOGD(TAG, "IDLE -> SUSTAINED (pressure=%d, baseline=%.0f)", pressure, det.baseline);
             if (Config.od_detection_armed) {
                 event_manager_dispatch(EVT_EDGE_START, NULL, arousal);
@@ -356,8 +373,9 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
         }
 
         // Detect peaks for rhythmic analysis
+        relax_gate_track(&det.relax_lowest, pressure_above_baseline);
         uint16_t peak_amplitude = 0;
-        if (_detect_peak(&peak_amplitude)) {
+        if (_detect_peak(&peak_amplitude) && !_relax_skip()) {
             _record_peak(now, peak_amplitude);
             ESP_LOGD(TAG, "Peak #%d detected (amplitude=%d)", det.peak_count, peak_amplitude);
 
@@ -403,8 +421,9 @@ void orgasm_detection_tick(uint16_t pressure, uint16_t arousal) {
 
     case OD_STATE_RHYTHMIC: {
         // Continue detecting peaks
+        relax_gate_track(&det.relax_lowest, pressure_above_baseline);
         uint16_t peak_amplitude = 0;
-        if (_detect_peak(&peak_amplitude)) {
+        if (_detect_peak(&peak_amplitude) && !_relax_skip()) {
             _record_peak(now, peak_amplitude);
             ESP_LOGD(TAG, "Rhythmic peak #%d (amplitude=%d)", det.peak_count, peak_amplitude);
         }

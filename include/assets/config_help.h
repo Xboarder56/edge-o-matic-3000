@@ -68,6 +68,8 @@ extern "C" {
 #define OD_RHYTHMIC_INTERVAL_MIN_MS_HELP _HELPSTR("Minimum time between rhythmic contraction peaks. Orgasmic contractions are typically 600-1000ms apart.")
 #define OD_RHYTHMIC_INTERVAL_MAX_MS_HELP _HELPSTR("Maximum time between rhythmic contraction peaks.")
 #define OD_RHYTHMIC_INTERVAL_VARIANCE_MS_HELP _HELPSTR("Maximum allowed standard deviation of inter-peak intervals. Lower values require more consistent rhythm.")
+#define OD_RELAX_GATE_HELP _HELPSTR("Relaxation rule, off by default. On: a contraction counts toward the rhythm only if the pressure came back down near the resting level (Relax Gate Level) since the one before. A held clench with small wobbles then no longer looks like a rhythm.")
+#define OD_RELAX_GATE_COUNTS_HELP _HELPSTR("For the relaxation rule: how close to the resting level the pressure must come between two contractions, in sensor counts above it. Lower is stricter. 50 is a good start.")
 #define OD_RHYTHMIC_TIMEOUT_MS_HELP _HELPSTR("If no peak is detected for this long, rhythmic detection falls back to sustained.")
 #define OD_AROUSAL_GATE_PERCENT_HELP _HELPSTR("Minimum arousal level as percentage of threshold before orgasm detection arms. Set to 0 to disable gating.")
 #define OD_RECOVERY_MS_HELP _HELPSTR("Time in milliseconds at baseline pressure after detection before the detector returns to idle.")

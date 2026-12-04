@@ -200,6 +200,10 @@ struct config {
     int od_rhythmic_interval_variance_ms;
     // Max gap between peaks (ms) before rhythmic detection resets.
     int od_rhythmic_timeout_ms;
+    // Relaxation rule: a peak counts on the rhythmic path only if the pressure fell below the
+    // baseline + od_relax_gate_counts since the last counted peak. Off by default.
+    bool od_relax_gate;
+    int od_relax_gate_counts;
     // Minimum arousal (% of threshold) to arm detection. 0 disables gating.
     int od_arousal_gate_percent;
     // Time at baseline (ms) after detection before returning to IDLE.
