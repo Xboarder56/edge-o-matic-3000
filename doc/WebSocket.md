@@ -61,7 +61,7 @@ build supports (since 2.1.1):
 IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update in progress),
 `invalid_argument` (`errno` 1), `failed` (`errno` -1), `not_found` (`errno` 255),
 `subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`,
-`nesting_too_deep`, `no_memory` (the device could not build the reply; try again).
+`nesting_too_deep`, `no_memory` (the device ran short of memory; see **Memory** below).
 
 **Frame size.** Inbound frames larger than `maxFrame` bytes (4096) are answered with
 `{"error": "Frame too large", "code": "frame_too_large"}` and the connection is closed. A full
@@ -72,8 +72,12 @@ answered with `{"error": "JSON nested too deeply", "code": "nesting_too_deep"}` 
 parsed; the connection stays open. Commands use two levels. Firmware that does not report
 `maxDepth` has no such check: do not send it deeply nested messages.
 
-**Memory.** When the device cannot build a reply, the command is not run and the reply is
-`{"error": "Out of memory", "code": "no_memory"}`, at the top level or under the command's name.
+**Memory.** When the device runs short of memory it answers `{"error": "Out of memory", "code":
+"no_memory"}`, at the top level or under the command's name. This does not mean nothing ran:
+a command is skipped only when the device cannot set up its reply before running it. If the
+commands ran but the finished reply could not be built or printed, their results are lost and a
+single top-level `no_memory` is sent instead. Before repeating a command that is not safe to run
+twice, read the device's state (for example with `configList`).
 
 A contract test (`tools/ws-stress/ws_contract.py`) checks every build against reply shapes recorded
 from 2.1.0, so a change that would break an existing client fails the test.

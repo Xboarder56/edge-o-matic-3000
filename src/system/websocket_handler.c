@@ -460,8 +460,11 @@ void websocket_run_commands(cJSON* commands, cJSON* response, websocket_client_t
 
             websocket_run_command(key, el, cmd_rsp, client);
 
-            if (cJSON_GetArraySize(cmd_rsp) == 0 ||
-                !cJSON_AddItemToObject(response, key, cmd_rsp)) {
+            if (cJSON_GetArraySize(cmd_rsp) == 0) {
+                cJSON_Delete(cmd_rsp);
+            } else if (!cJSON_AddItemToObject(response, key, cmd_rsp)) {
+                // The command ran but its result cannot be sent.
+                ESP_LOGE(TAG, "Out of memory: dropped the reply to %s", key);
                 cJSON_Delete(cmd_rsp);
             }
         }
@@ -615,7 +618,8 @@ esp_err_t websocket_handler(httpd_req_t* req) {
 
         if (response == NULL || cJSON_GetArraySize(response) > 0) {
             // Without the memory to build or print the reply (the larger ones need a few KB), say
-            // so instead of sending nothing.
+            // so instead of sending nothing. The commands have run by now; only their results are
+            // lost (doc/WebSocket.md, Memory).
             static const char no_memory[] = "{\"error\":\"Out of memory\",\"code\":\"no_memory\"}";
             char* text = response != NULL ? json_print_compact(response) : NULL;
             if (text == NULL) ESP_LOGE(TAG, "Out of memory printing a reply");
