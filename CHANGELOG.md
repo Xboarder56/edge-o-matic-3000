@@ -20,6 +20,13 @@ with the new contract test against reply shapes recorded from 2.1.0).
   (previously any size was allocated).
 - **`getState`** reports `recording` (true while an SD-card recording runs; feature
   `recordingState`).
+- **Deeply nested messages are refused** (`"code": "nesting_too_deep"`) instead of parsed.
+  More than 8 levels of `{`/`[` in one message never happens in a real command (they use two),
+  but by the size of the parser's stack frames about 25 levels would overflow the server task's
+  stack and restart the device (not tried on a device). The connection stays open.
+- A reply the device has no memory left to build now comes back as `"code": "no_memory"`
+  instead of crashing. Messages over 512 bytes are logged to the serial port by size and first
+  characters only, and anything that names `wifi_key` in any spelling is logged by size only.
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
   `mark` command.
 

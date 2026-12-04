@@ -7,7 +7,9 @@
 #include "freertos/semphr.h"
 #include "lwip/sockets.h"
 #include "update_mode.h"
+#include "util/json_scan.h"
 #include "util/list.h"
+#include "util/redact.h"
 #include <errno.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -15,10 +17,27 @@
 
 static const char* TAG = "websocket_handler";
 
-// Settings payloads (configList responses, configSet commands) can carry the Wi-Fi password;
-// keep it out of the serial log.
-static bool _contains_secret(const char* payload) {
-    return payload != NULL && strstr(payload, "\"wifi_key\"") != NULL;
+// Payloads longer than this are logged as their size and their first characters only: writing a
+// 3 KB chunk to the serial port takes a quarter of a second, during which the server does nothing
+// else.
+#define WS_LOG_PAYLOAD_MAX 512
+#define WS_LOG_PAYLOAD_HEAD 96
+
+/**
+ * Log a frame's text. Anything that names the Wi-Fi password setting is logged by size only:
+ * configList replies and configSet commands carry the password, and so can a console command
+ * ("config set wifi_key ...") or its output.
+ */
+static void _log_payload(const char* what, const char* payload, size_t len) {
+    if (payload == NULL) return;
+
+    if (redact_mentions_secret(payload)) {
+        ESP_LOGI(TAG, "%s: (%u bytes, not logged: contains wifi_key)", what, (unsigned)len);
+    } else if (len > WS_LOG_PAYLOAD_MAX) {
+        ESP_LOGI(TAG, "%s: (%u bytes) %.*s...", what, (unsigned)len, WS_LOG_PAYLOAD_HEAD, payload);
+    } else {
+        ESP_LOGI(TAG, "%s: %s", what, payload);
+    }
 }
 
 static list_t _cmd_list = LIST_DEFAULT();
@@ -560,20 +579,22 @@ esp_err_t websocket_handler(httpd_req_t* req) {
     } else if (ws_pkt.type == HTTPD_WS_TYPE_PONG) {
         ESP_LOGI(TAG, "Received PONG message");
     } else if (ws_pkt.type == HTTPD_WS_TYPE_TEXT) {
-        if (_contains_secret((const char*)ws_pkt.payload)) {
-            ESP_LOGI(TAG, "data: (%u bytes, not logged: contains wifi_key)", (unsigned)ws_pkt.len);
-        } else {
-            ESP_LOGI(TAG, "data: %s", ws_pkt.payload);
-        }
+        _log_payload("data", (const char*)ws_pkt.payload, ws_pkt.len);
         httpd_ws_frame_t resp_pkt;
         memset(&resp_pkt, 0, sizeof(httpd_ws_frame_t));
         resp_pkt.type = HTTPD_WS_TYPE_TEXT;
         resp_pkt.final = true;
 
-        cJSON* command = cJSON_Parse((char*)ws_pkt.payload);
+        // The parser recurses once per level of nesting and would overflow this task's stack long
+        // before its own limit of 1000 levels, so a deeply nested frame is refused unparsed.
+        bool too_deep =
+            json_scan_depth((const char*)ws_pkt.payload, ws_pkt.len) > WS_MAX_JSON_DEPTH;
+        cJSON* command = too_deep ? NULL : cJSON_Parse((char*)ws_pkt.payload);
         cJSON* response = cJSON_CreateObject();
 
-        if (command == NULL) {
+        if (too_deep) {
+            websocket_add_error(response, "JSON nested too deeply", "nesting_too_deep");
+        } else if (command == NULL) {
             const char* where = cJSON_GetErrorPtr();
             websocket_add_error(response, where ? where : "Invalid JSON", "parse_error");
         } else {
@@ -585,24 +606,23 @@ esp_err_t websocket_handler(httpd_req_t* req) {
         }
 
         if (cJSON_GetArraySize(response) > 0) {
-            resp_pkt.payload = (uint8_t*)cJSON_PrintUnformatted(response);
-            resp_pkt.len = strlen((char*)resp_pkt.payload);
+            // Without the memory to print the reply (the larger ones need a few KB), say so
+            // instead of sending nothing.
+            static const char no_memory[] = "{\"error\":\"Out of memory\",\"code\":\"no_memory\"}";
+            char* text = cJSON_PrintUnformatted(response);
+            if (text == NULL) ESP_LOGE(TAG, "Out of memory printing a reply");
 
-            if (_contains_secret((const char*)resp_pkt.payload)) {
-                ESP_LOGI(
-                    TAG, "Transmitting response: (%u bytes, not logged: contains wifi_key)",
-                    (unsigned)resp_pkt.len
-                );
-            } else {
-                ESP_LOGI(TAG, "Transmitting response: %s", resp_pkt.payload);
-            }
+            resp_pkt.payload = (uint8_t*)(text != NULL ? text : no_memory);
+            resp_pkt.len = strlen((const char*)resp_pkt.payload);
+
+            _log_payload("Transmitting response", (const char*)resp_pkt.payload, resp_pkt.len);
             ret = httpd_ws_send_frame(req, &resp_pkt);
+            cJSON_free(text);
         }
 
         if (command != NULL) cJSON_Delete(command);
 
         cJSON_Delete(response);
-        cJSON_free(resp_pkt.payload);
 
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "Failed to send frame: %s", esp_err_to_name(ret));

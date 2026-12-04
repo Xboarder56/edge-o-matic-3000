@@ -13,6 +13,32 @@ void test_add(void) {
     TEST_ASSERT_EQUAL_INT(3, add(1, 2));
 }
 
+// test_json_scan.c
+void test_json_depth_of_ordinary_commands(void);
+void test_json_depth_ignores_brackets_inside_strings(void);
+void test_json_depth_of_a_frame_full_of_brackets(void);
+void test_json_depth_counts_the_deepest_point_not_the_total(void);
+void test_json_check_accepts_well_formed_json(void);
+void test_json_check_refuses_broken_json(void);
+void test_json_check_can_require_an_object(void);
+void test_json_check_stops_at_its_depth_limit(void);
+void test_json_check_tracks_objects_and_arrays_at_every_depth(void);
+void test_json_check_stays_failed(void);
+// end of test_json_scan.c
+
+// test_redact.c
+void test_redact_config_get_prints_stars(void);
+void test_redact_every_occurrence(void);
+void test_redact_short_password_gets_as_many_stars_as_it_had(void);
+void test_redact_without_a_password_changes_nothing(void);
+void test_redact_config_list_hides_the_member_whatever_it_holds(void);
+void test_redact_member_with_escaped_quotes(void);
+void test_redact_member_cut_off_by_the_size_limit(void);
+void test_redact_other_members_are_left_alone(void);
+void test_redact_password_cut_off_by_the_size_limit(void);
+void test_redact_mentions_secret_in_any_form(void);
+// end of test_redact.c
+
 // test_recording_csv.c
 void test_header_is_unchanged(void);
 void test_row_without_events(void);
@@ -81,6 +107,30 @@ void test_cal_clock_wrap(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_redact.c
+    RUN_TEST(test_redact_config_get_prints_stars);
+    RUN_TEST(test_redact_every_occurrence);
+    RUN_TEST(test_redact_short_password_gets_as_many_stars_as_it_had);
+    RUN_TEST(test_redact_without_a_password_changes_nothing);
+    RUN_TEST(test_redact_config_list_hides_the_member_whatever_it_holds);
+    RUN_TEST(test_redact_member_with_escaped_quotes);
+    RUN_TEST(test_redact_member_cut_off_by_the_size_limit);
+    RUN_TEST(test_redact_other_members_are_left_alone);
+    RUN_TEST(test_redact_password_cut_off_by_the_size_limit);
+    RUN_TEST(test_redact_mentions_secret_in_any_form);
+    // end of test_redact.c
+    // test_json_scan.c
+    RUN_TEST(test_json_depth_of_ordinary_commands);
+    RUN_TEST(test_json_depth_ignores_brackets_inside_strings);
+    RUN_TEST(test_json_depth_of_a_frame_full_of_brackets);
+    RUN_TEST(test_json_depth_counts_the_deepest_point_not_the_total);
+    RUN_TEST(test_json_check_accepts_well_formed_json);
+    RUN_TEST(test_json_check_refuses_broken_json);
+    RUN_TEST(test_json_check_can_require_an_object);
+    RUN_TEST(test_json_check_stops_at_its_depth_limit);
+    RUN_TEST(test_json_check_tracks_objects_and_arrays_at_every_depth);
+    RUN_TEST(test_json_check_stays_failed);
+    // end of test_json_scan.c
     RUN_TEST(test_header_is_unchanged);
     RUN_TEST(test_row_without_events);
     RUN_TEST(test_row_has_as_many_columns_as_the_header);

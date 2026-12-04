@@ -58,6 +58,11 @@ enum {
 // (the unread payload would otherwise desynchronize the stream).
 #define WS_MAX_INBOUND_FRAME 4096
 
+// Deepest nesting of objects and arrays accepted in an inbound frame; deeper ones get the error
+// code "nesting_too_deep". Commands need two levels. Each level costs the JSON parser 128 bytes of
+// the HTTP server task's 4 KB stack, so the parser's own limit (1000) is far too high here.
+#define WS_MAX_JSON_DEPTH 8
+
 esp_err_t websocket_handler(httpd_req_t* req);
 
 /**
