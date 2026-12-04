@@ -89,6 +89,12 @@ void test_redact_mentions_secret_in_any_form(void) {
     TEST_ASSERT_TRUE(redact_mentions_secret("{\"serialCmd\":{\"cmd\":\"config set wifi_key x\"}}"));
     TEST_ASSERT_TRUE(redact_mentions_secret("{\"serialCmd\":{\"cmd\":\"c s WIFI_KEY x\"}}"));
     TEST_ASSERT_TRUE(redact_mentions_secret("Wifi_Key"));
+    // Escaped letters: the parser reads these as "wifi_key", so any \u escape counts.
+    TEST_ASSERT_TRUE(redact_mentions_secret("{\"configSet\":{\"wifi\\u005fkey\":\"x\"}}"));
+    TEST_ASSERT_TRUE(redact_mentions_secret("{\"configSet\":{\"\\u0077ifi_key\":\"x\"}}"));
+    TEST_ASSERT_TRUE(redact_mentions_secret("\\u"));
+    // Other escapes cannot spell a letter of the name.
+    TEST_ASSERT_FALSE(redact_mentions_secret("{\"configSet\":{\"bt_display_name\":\"a\\\"b\"}}"));
     TEST_ASSERT_FALSE(redact_mentions_secret("{\"configSet\":{\"wifi_ssid\":\"home\"}}"));
     TEST_ASSERT_FALSE(redact_mentions_secret("wifi_ke"));
     TEST_ASSERT_FALSE(redact_mentions_secret(""));

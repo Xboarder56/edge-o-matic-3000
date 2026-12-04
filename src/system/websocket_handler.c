@@ -27,13 +27,14 @@ static const char* TAG = "websocket_handler";
 /**
  * Log a frame's text. Anything that names the Wi-Fi password setting is logged by size only:
  * configList replies and configSet commands carry the password, and so can a console command
- * ("config set wifi_key ...") or its output.
+ * ("config set wifi_key ...") or its output. A frame with a JSON \u escape is treated the same,
+ * since an escape can spell the name ("wifi\u005fkey").
  */
 static void _log_payload(const char* what, const char* payload, size_t len) {
     if (payload == NULL) return;
 
     if (redact_mentions_secret(payload)) {
-        ESP_LOGI(TAG, "%s: (%u bytes, not logged: contains wifi_key)", what, (unsigned)len);
+        ESP_LOGI(TAG, "%s: (%u bytes, not logged: may contain wifi_key)", what, (unsigned)len);
     } else if (len > WS_LOG_PAYLOAD_MAX) {
         ESP_LOGI(TAG, "%s: (%u bytes) %.*s...", what, (unsigned)len, WS_LOG_PAYLOAD_HEAD, payload);
     } else {

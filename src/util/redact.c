@@ -106,6 +106,9 @@ bool redact_mentions_secret(const char* text) {
     if (text == NULL) return false;
 
     for (const char* p = text; *p != '\0'; p++) {
+        // A JSON \u escape can spell any letter of the name ("wifi\u005fkey" is "wifi_key" to
+        // the parser), so text with one is treated as naming it.
+        if (p[0] == '\\' && p[1] == 'u') return true;
         size_t i = 0;
         while (name[i] != '\0' && lower(p[i]) == name[i]) i++;
         if (name[i] == '\0') return true;

@@ -43,7 +43,10 @@ size_t redact_cut_partial(char* text, const char* secret);
  */
 size_t redact_console_output(char* text, const char* wifi_key, bool truncated);
 
-/** True if text names the Wi-Fi password setting in any letter case (for keeping it out of logs). */
+/**
+ * True if text names the Wi-Fi password setting in any letter case, or contains a JSON \u escape,
+ * which could spell the name without its letters appearing (for keeping it out of logs).
+ */
 bool redact_mentions_secret(const char* text);
 
 #ifdef __cplusplus
