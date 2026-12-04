@@ -224,7 +224,7 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
         "pluginInstall", "logGet",       "serialCmd",      "readingsDropped",
         "recordingControl",
         "clientList", "pluginRemove", "setTime",      "configSave",
-        "timeQuery",   "restartReply",
+        "timeQuery",   "restartReply", "configRestart",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));

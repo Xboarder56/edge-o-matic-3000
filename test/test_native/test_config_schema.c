@@ -426,3 +426,158 @@ void test_schema_every_setting_fits_one_page_with_its_help(void) {
     // The whole schema must stay a handful of pages.
     TEST_ASSERT_LESS_THAN(8 * PAGE, total);
 }
+
+// Settings that need a restart (CFG_RESTART in config.c). Each was checked against the code that
+// reads it: at start-up or when Wi-Fi connects, never again while running (doc/Configuration.md).
+static const char* const RESTART_KEYS[] = {
+    "wifi_ssid", "wifi_key", "wifi_on", "bt_display_name", "bt_on", "websocket_port", "use_ssl",
+    "ssl_cacert_path", "ssl_prvtkey_path", "hostname", "mdns_enabled", "led_brightness",
+    "language_file_name",
+};
+#define RESTART_KEY_COUNT (sizeof(RESTART_KEYS) / sizeof(RESTART_KEYS[0]))
+
+static bool is_restart_key(const char* key) {
+    for (size_t i = 0; i < RESTART_KEY_COUNT; i++) {
+        if (!strcmp(RESTART_KEYS[i], key)) return true;
+    }
+    return false;
+}
+
+void test_schema_restart_flag_only_on_settings_read_at_start_up(void) {
+    collect();
+    size_t flagged = 0;
+    for (size_t i = 0; i < item_count; i++) {
+        TEST_ASSERT_EQUAL_MESSAGE(is_restart_key(items[i].key), items[i].restart, items[i].key);
+        if (items[i].restart) flagged++;
+    }
+    // Every listed key exists, so a renamed setting cannot lose its flag unnoticed.
+    TEST_ASSERT_EQUAL_size_t(RESTART_KEY_COUNT, flagged);
+    // A snapshot holds this many; past it a setting would not be compared.
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(CONFIG_RESTART_MAX, flagged);
+
+    // Live settings, read at each use or applied by the range check.
+    TEST_ASSERT_FALSE(find("time_zone")->restart);
+    TEST_ASSERT_FALSE(find("pressure_smoothing")->restart);
+    TEST_ASSERT_FALSE(find("remote_update_url")->restart);
+    TEST_ASSERT_FALSE(find("force_bt_coex")->restart);
+    TEST_ASSERT_FALSE(find("motor_max_speed")->restart);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"key\":\"mdns_enabled\",\"type\":\"bool\",\"default\":true,\"restart\":true}",
+        written(find("mdns_enabled"), false)
+    );
+}
+
+static char changed_keys[256];
+
+static void note_change(const char* key, void* arg) {
+    TEST_ASSERT_EQUAL_PTR(changed_keys, arg);
+    if (changed_keys[0] != '\0') test_strlcat(changed_keys, ",", sizeof(changed_keys));
+    test_strlcat(changed_keys, key, sizeof(changed_keys));
+}
+
+static void restart_pass(
+    config_t* cfg, config_restart_snapshot_t* snap, const config_restart_snapshot_t* was,
+    size_t* changed
+) {
+    config_restart_pass_t pass = {
+        .cfg = cfg, .snap = snap, .was = was, .on_change = note_change, .arg = changed_keys,
+    };
+    for (size_t i = 0; i < item_count; i++) config_restart_pass_item(&pass, &items[i]);
+    TEST_ASSERT_EQUAL_size_t(RESTART_KEY_COUNT, pass.index);
+    if (changed != NULL) *changed = pass.changed;
+}
+
+// What json_to_config_merge() and set_config_value() do around a change: snapshot, change,
+// compare. The merge itself needs the device's libraries; this runs the comparison on real
+// config_t fields as the merge leaves them.
+static size_t restart_changes(config_t* cfg, void (*change)(config_t*)) {
+    config_restart_snapshot_t before;
+    changed_keys[0] = '\0';
+    restart_pass(cfg, &before, NULL, NULL);
+    TEST_ASSERT_EQUAL_STRING("", changed_keys); // a snapshot reports nothing
+    change(cfg);
+    size_t changed = 0;
+    restart_pass(cfg, NULL, &before, &changed);
+    return changed;
+}
+
+static config_t cfg;
+static char path_a[] = "/sd/ca.pem";
+static char path_b[] = "/sd/ca.pem"; // the same text at another address
+
+static void set_up_cfg(void) {
+    memset(&cfg, 0, sizeof(cfg));
+    test_strlcpy(cfg.wifi_ssid, "home", sizeof(cfg.wifi_ssid));
+    test_strlcpy(cfg.hostname, "eom3k", sizeof(cfg.hostname));
+    cfg.websocket_port = 80;
+    cfg.motor_max_speed = 128;
+    cfg.ssl_cacert_path = path_a;
+}
+
+static void change_mixed(config_t* c) {
+    test_strlcpy(c->wifi_ssid, "other", sizeof(c->wifi_ssid)); // restart
+    c->motor_max_speed = 200;                                    // live
+    test_strlcpy(c->hostname, "eom3k", sizeof(c->hostname));     // same value again
+    c->led_brightness = 10;                                      // restart
+}
+static void change_same(config_t* c) {
+    test_strlcpy(c->wifi_ssid, "home", sizeof(c->wifi_ssid));
+    c->websocket_port = 80;
+    c->ssl_cacert_path = path_b; // configSet copies a string anew even when it is the same
+}
+static void change_live_only(config_t* c) {
+    c->motor_max_speed = 255;
+    test_strlcpy(c->time_zone, "CET-1", sizeof(c->time_zone));
+}
+static void change_path_to_null(config_t* c) {
+    c->ssl_cacert_path = NULL;
+}
+static void change_port(config_t* c) {
+    c->websocket_port = 8080;
+}
+
+void test_restart_changes_list_only_changed_restart_settings(void) {
+    collect();
+    set_up_cfg();
+    // A configSet that mixes restart and live settings lists the restart ones that changed.
+    TEST_ASSERT_EQUAL_size_t(2, restart_changes(&cfg, change_mixed));
+    TEST_ASSERT_EQUAL_STRING("wifi_ssid,led_brightness", changed_keys);
+
+    // The same values again (also a string at a new address) need no restart.
+    set_up_cfg();
+    TEST_ASSERT_EQUAL_size_t(0, restart_changes(&cfg, change_same));
+    TEST_ASSERT_EQUAL_STRING("", changed_keys);
+
+    // Only live settings: nothing.
+    set_up_cfg();
+    TEST_ASSERT_EQUAL_size_t(0, restart_changes(&cfg, change_live_only));
+
+    // A path set back to none (NULL) is a change; so is a number.
+    set_up_cfg();
+    TEST_ASSERT_EQUAL_size_t(1, restart_changes(&cfg, change_path_to_null));
+    TEST_ASSERT_EQUAL_STRING("ssl_cacert_path", changed_keys);
+    set_up_cfg();
+    TEST_ASSERT_EQUAL_size_t(1, restart_changes(&cfg, change_port));
+    TEST_ASSERT_EQUAL_STRING("websocket_port", changed_keys);
+}
+
+void test_restart_fingerprint_reads_the_value_not_the_storage(void) {
+    collect();
+    set_up_cfg();
+    const config_schema_item_t* ssid = find("wifi_ssid");
+    uint32_t home = config_schema_fingerprint(&cfg, ssid);
+    // Bytes after the end of the text do not count.
+    cfg.wifi_ssid[6] = 'z'; // "home" ends at [4]
+    TEST_ASSERT_EQUAL_UINT32(home, config_schema_fingerprint(&cfg, ssid));
+
+    const config_schema_item_t* path = find("ssl_cacert_path");
+    uint32_t a = config_schema_fingerprint(&cfg, path);
+    cfg.ssl_cacert_path = path_b;
+    TEST_ASSERT_EQUAL_UINT32(a, config_schema_fingerprint(&cfg, path));
+    cfg.ssl_cacert_path = NULL;
+    uint32_t none = config_schema_fingerprint(&cfg, path);
+    cfg.ssl_cacert_path = "";
+    TEST_ASSERT_NOT_EQUAL(none, config_schema_fingerprint(&cfg, path));
+    TEST_ASSERT_NOT_EQUAL(a, none);
+}

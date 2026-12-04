@@ -61,7 +61,7 @@ build supports (since 2.1.1):
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
                  "clientList", "pluginRemove", "setTime", "configSave",
-                 "timeQuery", "restartReply"],
+                 "timeQuery", "restartReply", "configRestart"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -134,6 +134,24 @@ A `time_zone` that is not a POSIX TZ string is refused the same way, with `"code
 `configSet` that worked replies only with its `nonce` (nothing without one); the settings are
 saved to the card shortly after, and then every client subscribed with `streamReadings` gets a
 `configList` message and every `streamEvents` subscriber a `config_changed` event.
+
+**Settings that need a restart** (since 2.1.1-dev.15; `info.features` has `configRestart`). Most settings apply at once. The ones `configSchema`
+marks `"restart": true` are read only when the device starts (Wi-Fi, Bluetooth, the server's port
+and TLS, host name, mDNS, LED brightness, language file): they are stored and saved, but do nothing
+until the device restarts. When such a setting now holds another value, the reply adds two members;
+they are absent otherwise (sending the value it already has, or a value that is refused or put back,
+adds nothing):
+
+```json
+"configSet": { "nonce": 7, "restartNeeded": true, "restartKeys": ["wifi_ssid", "hostname"] }
+```
+
+`restartKeys` lists the settings that changed, also one the device changed itself while checking
+the values; it is left out if the device ran out of memory building it, `restartNeeded` is not.
+Without a `nonce` a reply is sent only when it has these members. To apply them, send
+[`restart`](#restart), which is refused while a session is running. The device menus apply the
+Wi-Fi and Bluetooth switches, the LED brightness and the language at once; a Wi-Fi reconnect from
+the Networking menu also applies the network settings.
  
 
 ### `configList`
@@ -222,6 +240,7 @@ Each item:
 |unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
 |secret|Boolean|`true` for the Wi-Fi password: do not display its value|
 |localOnly|Boolean|`true` for a setting `configSet` refuses to change (`remote_console_enabled`): show it read-only|
+|restart|Boolean|`true` for a setting that takes effect only after a restart (see `configSet`)|
 |help|String|Help text, as shown on the device. Six settings have none|
 
 `min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few

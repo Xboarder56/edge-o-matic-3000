@@ -121,9 +121,21 @@ static command_err_t cmd_config_set(cJSON* command, cJSON* response, websocket_c
         return CMD_FAIL;
     }
 
-    json_to_config_merge(command, &Config);
+    // Settings read only at start-up (CFG_RESTART in config.c) are listed when their value
+    // changed; the members are left out otherwise. If the list cannot be built for lack of
+    // memory, restartNeeded is still given.
+    cJSON* restart_keys = cJSON_CreateArray();
+    size_t restart = json_to_config_merge(command, &Config, restart_keys);
     config_enqueue_save(1);
     ui_redraw_all();
+
+    if (restart > 0) {
+        cJSON_AddBoolToObject(response, "restartNeeded", true);
+        if (restart_keys != NULL && cJSON_AddItemToObject(response, "restartKeys", restart_keys)) {
+            restart_keys = NULL; // the response owns it now
+        }
+    }
+    cJSON_Delete(restart_keys);
 
     // json_to_config_merge() validates the values and applies sensor_sensitivity to the hardware.
     return CMD_OK;

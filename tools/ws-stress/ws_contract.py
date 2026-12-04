@@ -47,7 +47,8 @@ restarts the device or touches files (the feature checks below say where they do
   that the start is refused with no_sd.
     python ws_contract.py <device-ip> --recording
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
-  described, and its current value fits the description.
+  described, and its current value fits the description. With "configRestart": the settings read
+  only at start-up are marked restart, and resending the current hostname asks for no restart.
     python ws_contract.py <device-ip> --schema
   Connections and plugin removal check (firmware with "clientList" and "pluginRemove"): opens a
   second connection and finds it in clientList and the getState counts; then checks what
@@ -980,6 +981,13 @@ async def schema(url):
         check("od_auto_rezero_ms minNonZero is at least 30000",
               rezero.get("minNonZero", 0) >= 30000 and rezero.get("unit") == "ms",
               {k: v for k, v in rezero.items() if k != "help"})
+        restart_feature = "configRestart" in info.get("features", [])
+        if restart_feature:
+            restart = sorted(i["key"] for i in items if i.get("restart"))
+            check("settings read only at start-up are marked restart",
+                  {"wifi_on", "wifi_ssid", "hostname", "websocket_port", "bt_on"} <= set(restart)
+                  and not {"time_zone", "motor_max_speed", "remote_update_url"} & set(restart)
+                  and all(i.get("restart") in (None, True) for i in items), restart)
         check("only wifi_key is secret", [i["key"] for i in items if i.get("secret")] == ["wifi_key"],
               [i["key"] for i in items if i.get("secret")])
         with_help = [i["key"] for i in items if i.get("help")]
@@ -1020,6 +1028,13 @@ async def schema(url):
             reply = (await recv_until(ws, "configSchema"))["configSchema"]
             check(f"argument {args!r} means the first page",
                   reply.get("offset") == 0 and reply.get("count", 0) > 0, reply.get("count"))
+
+        # Sending a restart setting's current value is no change: no restart is asked for.
+        if restart_feature and isinstance(settings.get("hostname"), str):
+            reply = await ask(ws, "configSet", {"hostname": settings["hostname"], "nonce": 32})
+            check("configSet with the current hostname needs no restart",
+                  reply.get("nonce") == 32 and "restartNeeded" not in reply
+                  and "restartKeys" not in reply and "error" not in reply, reply)
 
         after = await ask(ws, "configList")
         check("asking changed no setting", after == config, "same" if after == config else "differs")

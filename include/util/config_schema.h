@@ -7,6 +7,7 @@ extern "C" {
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * The description of one setting, as the WebSocket command configSchema reports it, and how that
@@ -41,6 +42,7 @@ typedef struct {
     int min, max;
     int min_nonzero; // above 0: the value is either 0 or at least this
     size_t max_len;  // strings: longest value in bytes; 0 if there is no fixed limit
+    bool restart;    // a new value takes effect only after a restart (CFG_RESTART in config.c)
     // Where the value lives in config_t (not part of the JSON).
     size_t offset, size;
 } config_schema_item_t;
@@ -54,6 +56,34 @@ const char* config_schema_help(const char* key);
 /** Number of keys that have a help text, and the key (in capitals) of entry `index`. */
 size_t config_schema_help_count(void);
 const char* config_schema_help_key(size_t index);
+
+/**
+ * A 32-bit fingerprint (FNV-1a) of the value of `item` in the config `cfg` points to: the text of
+ * a string (a NULL string pointer has its own value), the bytes of anything else. Two values with
+ * the same fingerprint are taken as equal; a different value matches by chance once in 2^32.
+ */
+uint32_t config_schema_fingerprint(const void* cfg, const config_schema_item_t* item);
+
+// Most settings marked CFG_RESTART that a snapshot keeps (a native test checks the list stays
+// below it). See config_restart_snapshot() in config_defs.h.
+#define CONFIG_RESTART_MAX 16
+typedef struct {
+    uint32_t fingerprint[CONFIG_RESTART_MAX];
+} config_restart_snapshot_t;
+
+// One walk over the settings that takes a snapshot (was == NULL) or compares with one.
+typedef struct {
+    const void* cfg;                      // config_t
+    config_restart_snapshot_t* snap;      // filled while taking a snapshot
+    const config_restart_snapshot_t* was; // compared with otherwise
+    size_t index;                         // restart settings seen so far
+    size_t changed;                       // of them, how many differ from `was`
+    void (*on_change)(const char* key, void* arg); // may be NULL
+    void* arg;
+} config_restart_pass_t;
+
+/** Called for every setting, in list order: notes or compares the ones that need a restart. */
+void config_restart_pass_item(config_restart_pass_t* pass, const config_schema_item_t* item);
 
 /** True for settings whose value must not be shown or logged (the Wi-Fi password). */
 bool config_schema_is_secret(const char* key);

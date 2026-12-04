@@ -99,7 +99,7 @@ void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
 // 61 settings), too much for the 4 KB plugin task stack. Here the entry lives in this small frame.
 static __attribute__((noinline, unused)) void cfg_schema_visit_entry(
     void* visitor, const char* key, config_schema_type_t type, const char* default_str,
-    int default_int, int min, int max, size_t max_len, size_t offset, size_t size
+    int default_int, int min, int max, size_t max_len, size_t offset, size_t size, bool restart
 ) {
     const config_schema_item_t item = {
         .key = key,
@@ -111,6 +111,7 @@ static __attribute__((noinline, unused)) void cfg_schema_visit_entry(
         .max_len = max_len,
         .offset = offset,
         .size = size,
+        .restart = restart,
     };
     cfg_schema_visit(visitor, &item);
 }
@@ -118,8 +119,21 @@ static __attribute__((noinline, unused)) void cfg_schema_visit_entry(
 #define CFG_SCHEMA_VISIT(name, type, default_str, default_int, min, max, max_len)                 \
     cfg_schema_visit_entry(                                                                        \
         (void*)out_val, #name, (type), (default_str), (default_int), (min), (max), (max_len),      \
-        offsetof(config_t, name), sizeof(cfg->name)                                                \
+        offsetof(config_t, name), sizeof(cfg->name), cfg_restart_                                  \
     )
+
+// A setting the firmware reads only at start-up (or when Wi-Fi connects), so a new value from
+// configSet, `config set` or a plugin does nothing until the device restarts. Wrap its entry in
+// config.c: CFG_RESTART(CFG_BOOL(wifi_on, false));. The flag is a constant the compiler folds
+// away: it costs no stack. It reaches configSchema ("restart": true), and
+// config_restart_snapshot()/config_restart_changes() use it to tell which changed values need a
+// restart.
+static const bool cfg_restart_ __attribute__((unused)) = false;
+#define CFG_RESTART(entry)                                                                         \
+    {                                                                                              \
+        const bool cfg_restart_ = true;                                                            \
+        entry                                                                                      \
+    }
 
 // In CFG_SET from JSON, a missing or rejected key takes its default; CFG_MERGE leaves it alone.
 #define CFG_JSON_ITEM(name)                                                                        \
@@ -263,7 +277,23 @@ esp_err_t config_save_to_sd(const char* filename, config_t* cfg);
 void config_load_default(config_t* cfg);
 void config_to_json(cJSON* root, config_t* cfg);
 void json_to_config(cJSON* root, config_t* cfg);
-void json_to_config_merge(cJSON* root, config_t* cfg);
+/**
+ * Set the keys in `root`, leave the others alone, then range-check. Returns how many settings
+ * that need a restart (CFG_RESTART) now hold another value than before, and adds their names to
+ * the array `restart_keys` unless it is NULL.
+ */
+size_t json_to_config_merge(cJSON* root, config_t* cfg, cJSON* restart_keys);
+
+/** Remember the values of the settings that need a restart (no copy of the strings is kept). */
+void config_restart_snapshot(const config_t* cfg, config_restart_snapshot_t* snap);
+/**
+ * Number of settings that need a restart whose value differs from `snap`. Calls on_change (unless
+ * NULL) with the name of each.
+ */
+size_t config_restart_changes(
+    const config_t* cfg, const config_restart_snapshot_t* snap,
+    void (*on_change)(const char* key, void* arg), void* arg
+);
 
 /** Number of settings in the CFG_* list (src/config.c). */
 size_t config_schema_count(void);

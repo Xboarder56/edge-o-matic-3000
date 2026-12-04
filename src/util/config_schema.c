@@ -263,6 +263,7 @@ int config_schema_write_item(
 
     if (config_schema_is_secret(item->key)) put(&w, ",\"secret\":true");
     if (config_schema_is_local_only(item->key)) put(&w, ",\"localOnly\":true");
+    if (item->restart) put(&w, ",\"restart\":true");
 
     const char* help = with_help ? config_schema_help(item->key) : NULL;
     if (help != NULL) {
@@ -272,4 +273,42 @@ int config_schema_write_item(
 
     put(&w, "}");
     return w.failed ? -1 : (int)w.len;
+}
+
+static uint32_t fnv1a(uint32_t hash, const void* data, size_t len) {
+    const unsigned char* p = (const unsigned char*)data;
+    for (size_t i = 0; i < len; i++) {
+        hash ^= p[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+uint32_t config_schema_fingerprint(const void* cfg, const config_schema_item_t* item) {
+    const char* field = (const char*)cfg + item->offset;
+    uint32_t hash = 2166136261u;
+    if (item->type != CONFIG_SCHEMA_STRING) return fnv1a(hash, field, item->size);
+
+    // A string kept on the heap (CFG_STRING_PTR) has no fixed length: the field is the pointer.
+    // Compare the text, not the pointer: setting the same text again allocates a new copy.
+    if (item->max_len == 0 && item->size == sizeof(char*)) {
+        const char* text;
+        memcpy(&text, field, sizeof(text));
+        // NULL (no value, use the built-in default) differs from "" and from any path or URL.
+        if (text == NULL) return fnv1a(hash, "\xff", 1);
+        return fnv1a(hash, text, strlen(text));
+    }
+    return fnv1a(hash, field, strnlen(field, item->size));
+}
+
+void config_restart_pass_item(config_restart_pass_t* pass, const config_schema_item_t* item) {
+    // Past the limit a setting is not compared; a native test keeps the list below it.
+    if (!item->restart || pass->index >= CONFIG_RESTART_MAX) return;
+    uint32_t now = config_schema_fingerprint(pass->cfg, item);
+    if (pass->was == NULL) {
+        pass->snap->fingerprint[pass->index++] = now;
+    } else if (pass->was->fingerprint[pass->index++] != now) {
+        pass->changed++;
+        if (pass->on_change != NULL) pass->on_change(item->key, pass->arg);
+    }
 }
