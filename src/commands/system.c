@@ -110,8 +110,11 @@ static command_err_t cmd_system_tasklist(int argc, char** argv, console_t* conso
         th = pxTaskGetNext(th);
         if (th == NULL) break;
         TaskStatus_t status;
-        size_t highw = 0;
-        vTaskGetInfo(th, &status, &highw, eInvalid);
+
+        // The third argument asks for the stack's high-water mark (it is no place to put it),
+        // which comes back in the status: the least stack the task ever had left, in bytes.
+        vTaskGetInfo(th, &status, pdTRUE, eInvalid);
+        size_t highw = status.usStackHighWaterMark;
         waste += highw;
         fprintf(
             console->out,

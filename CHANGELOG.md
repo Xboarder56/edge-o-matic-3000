@@ -165,6 +165,9 @@ HTTPS server (`use_ssl`, off by default). The server's task was started with the
 the TLS defaults. It now keeps the larger stack. Not tried on a device; with `use_ssl` off nothing
 changes.
 
+Serial console (test builds only). The `tasklist` command showed 0 as every task's least free stack
+("High W") and as the total; it now shows the real figures.
+
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in
 the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu
