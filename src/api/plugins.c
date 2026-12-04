@@ -305,6 +305,12 @@ static command_err_t _chunk(cJSON* command, cJSON* response, const char* name) {
         cJSON_AddNumberToObject(response, "chunk", TRANSFER_CHUNK_MAX);
         return _fail(response, "data is not base64, is empty or is too long", "invalid_argument");
     }
+    // The text limit lets through a little more than TRANSFER_CHUNK_MAX bytes (2732 characters
+    // decode to as many as 2049).
+    if (len > TRANSFER_CHUNK_MAX) {
+        cJSON_AddNumberToObject(response, "chunk", TRANSFER_CHUNK_MAX);
+        return _fail(response, "Chunk too large", "invalid_argument");
+    }
 
     transfer_err_t err =
         transfer_upload_chunk(&install.upload, offset, (const uint8_t*)data->valuestring, len);

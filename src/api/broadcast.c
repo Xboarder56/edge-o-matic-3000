@@ -202,12 +202,15 @@ void api_broadcast_plugin_installed(const char* plugin, const char* version, uin
     cJSON* payload = cJSON_CreateObject();
     if (payload == NULL) return;
     cJSON* root = cJSON_AddObjectToObject(payload, "event");
-    cJSON_AddStringToObject(root, "name", "plugin_installed");
-    cJSON_AddNumberToObject(root, "value", size);
-    cJSON_AddNumberToObject(root, "millis", esp_timer_get_time() / 1000);
-    cJSON_AddStringToObject(root, "plugin", plugin);
-    cJSON_AddStringToObject(root, "version", version);
 
-    websocket_broadcast(payload, WS_BROADCAST_EVENTS);
+    // Short of memory, no event rather than one with fields missing.
+    bool ok = root != NULL;
+    ok = ok && _add_string(root, "name", "plugin_installed");
+    ok = ok && _add_number(root, "value", size);
+    ok = ok && _add_number(root, "millis", esp_timer_get_time() / 1000);
+    ok = ok && _add_string(root, "plugin", plugin);
+    ok = ok && _add_string(root, "version", version);
+
+    if (ok) websocket_broadcast(payload, WS_BROADCAST_EVENTS);
     cJSON_Delete(payload);
 }

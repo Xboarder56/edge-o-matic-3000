@@ -180,7 +180,7 @@ again after changing those. `configSet` corrects an out-of-range value instead o
 
 ```json
 "configSchema": {
-    "nonce": 5, "total": 61, "offset": 0, "count": 26, "next": 26,
+    "nonce": 5, "total": 62, "offset": 0, "count": 26, "next": 26,
     "items": [
         {"key": "wifi_ssid", "type": "string", "default": "", "maxLen": 64, "help": "Your WiFi SSID."},
         {"key": "wifi_key", "type": "string", "default": "", "maxLen": 64, "secret": true, "help": "…"},
