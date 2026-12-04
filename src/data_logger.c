@@ -559,7 +559,9 @@ static void start_recording(bool quiet) {
     // control task never waits for the card.
     if (writer_running()) {
         ESP_LOGE(TAG, "The last recording is still being saved");
-        ui_toast("%s", _("Still saving the last recording."));
+        // A quiet start (record_auto_sessions) shows nothing: the message would take the next
+        // button press, which may be the stop button.
+        if (!quiet) ui_toast("%s", _("Still saving the last recording."));
         return;
     }
 
