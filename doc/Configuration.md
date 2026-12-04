@@ -71,7 +71,7 @@ time and are unchanged.
 | `od_arousal_gate_percent` | 70 | Detection only arms once arousal is at least this percentage of the Arousal Limit. 0 for always. |
 | `od_sustained_threshold` | 200 | Pressure above the resting baseline that counts as a clench. |
 | `od_sustained_fallback_ms` | 5000 | A clench this long counts as an orgasm (sustained path). |
-| `od_sustained_dropout_ms` | 500 | Pressure below the threshold this long resets to idle. |
+| `od_sustained_dropout_ms` | 500 | Pressure below the threshold this long resets to idle. See the note below before raising it. |
 | `od_peak_min_amplitude` | 40 | Smallest contraction counted on the rhythmic path. |
 | `od_rhythmic_min_peaks` | 4 | Contractions in a regular series before it counts (1-8). |
 | `od_rhythmic_interval_min_ms`, `_max_ms` | 500, 1200 | Allowed time between contractions. |
@@ -82,6 +82,20 @@ time and are unchanged.
 | `od_auto_rezero_before_orgasm` | false | Also re-zero before an orgasm has been reported. |
 | `od_clench_arousal_boost` | false | While a clench is detected, add to arousal (so a clench brings the stop sooner). This is the only way the detector affects the motor. |
 | `od_clench_arousal_boost_amount` | 5 | 0-50. See the timing table. |
+
+### Raising `od_sustained_dropout_ms`
+
+A long clench counts as an orgasm once the pressure has been above `od_sustained_threshold` for
+`od_sustained_fallback_ms` (5 seconds). `od_sustained_dropout_ms` is how long the pressure may dip
+below the threshold in that time without the count starting again.
+
+Above about 1000, the gaps between separate squeezes are bridged as well: steady, deliberate
+squeezing (one squeeze a second or so, each taller than the threshold) then counts as one long
+clench, and after 5 seconds the detector reports an orgasm (`EVT_ORGASM_START`) although there was
+none. In simulation, six squeezes of 300 counts, one a second, were reported as an orgasm in 8 of
+8 runs with 1300 and in none with 500. Keep that in mind if a plugin acts on orgasm events. The
+event itself does not change the motor; `od_clench_arousal_boost`, if on, adds arousal during the
+clench as it does for any long clench.
 
 ### A stuck detector and `od_auto_rezero_ms`
 
