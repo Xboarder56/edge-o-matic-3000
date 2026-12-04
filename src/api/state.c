@@ -44,6 +44,8 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(response, "denials", edging_stats_page_get_denial_count());
     cJSON_AddBoolToObject(response, "pluginControl", orgasm_control_is_plugin_control());
     cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
+    // Rows the open (or last) recording lost because the card fell behind (2.1.1).
+    cJSON_AddNumberToObject(response, "recordingDropped", data_logger_get_dropped());
 
     cJSON* lock = cJSON_AddObjectToObject(response, "lock");
     cJSON_AddBoolToObject(lock, "locked", control_lock_is_locked());
@@ -209,6 +211,11 @@ static command_err_t recording_request(bool start, cJSON* response) {
 
     cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
     if (name[0] != '\0') cJSON_AddStringToObject(response, "name", name);
+    if (!start && name[0] != '\0') {
+        // About the recording just closed.
+        cJSON_AddNumberToObject(response, "dropped", data_logger_get_dropped());
+        cJSON_AddNumberToObject(response, "writerStackFree", data_logger_get_writer_stack_free());
+    }
 
     switch (result) {
     case DATA_LOGGER_OK: return CMD_OK;

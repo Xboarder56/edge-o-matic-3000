@@ -1041,9 +1041,16 @@ async def recording(url):
         check("mark9 goes into it", (await ask(ws, "mark", 9)).get("recording") is True)
         await asyncio.sleep(1.0)
 
+        state = await ask(ws, "getState")
+        check("getState has recordingDropped 0", state.get("recordingDropped") == 0,
+              state.get("recordingDropped"))
         reply = await ask(ws, "recordingStop", {"nonce": 33})
         check("stop", reply.get("recording") is False and "code" not in reply and
               reply.get("nonce") == 33 and reply.get("name") == name, reply)
+        check("stop: no rows dropped", reply.get("dropped") == 0, reply.get("dropped"))
+        stack = reply.get("writerStackFree")
+        check("stop: writer stack margin at least 512 bytes",
+              isinstance(stack, int) and stack >= 512, stack)
         reply = await ask(ws, "recordingStop")
         check("second stop changes nothing", reply.get("recording") is False and
               "code" not in reply and "name" not in reply, reply)

@@ -29,6 +29,18 @@ void data_logger_stop_recording(void);
 bool data_logger_finish_recording(void);
 bool data_logger_is_recording(void);
 
+/**
+ * @brief Rows lost because the card fell behind (the writer's ring was full): in the open
+ *        recording, or else in the last one closed since power-on. Safe from any task.
+ */
+uint32_t data_logger_get_dropped(void);
+
+/**
+ * @brief Least free stack, in bytes, of the last recording's writer task (0 before the first
+ *        recording closes). Safe from any task.
+ */
+uint32_t data_logger_get_writer_stack_free(void);
+
 typedef enum {
     DATA_LOGGER_OK,
     DATA_LOGGER_NO_SD,

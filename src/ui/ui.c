@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "orgasm_control.h"
+#include "system/sd_display_bus.h"
 #include "ui/control_lock.h"
 #include "ui/graphics.h"
 #include "ui/screenshot.h"
@@ -315,21 +316,41 @@ static size_t calculate_hash(const uint8_t* buf, size_t len) {
     return hash;
 }
 
-void ui_send_buffer(void) {
-    u8g2_t* display = eom_hal_get_display_ptr();
-    size_t bufsz = 8 * u8g2_GetBufferTileHeight(display) * u8g2_GetBufferTileWidth(display);
-    uint8_t* bufptr = u8g2_GetBufferPtr(display);
-    static size_t last_hash = 0;
+// Hash of the frame on the screen.
+static size_t last_hash = 0;
+// A finished frame is waiting in the buffer because the bus was busy (send_frame).
+static bool send_pending = false;
 
+static size_t frame_hash(u8g2_t* display) {
+    size_t bufsz = 8 * u8g2_GetBufferTileHeight(display) * u8g2_GetBufferTileWidth(display);
+    return calculate_hash(u8g2_GetBufferPtr(display), bufsz);
+}
+
+/**
+ * Send the buffer to the screen if it differs from what is shown. While the recording's writer
+ * uses the SD card, which shares the bus, the frame is not sent but kept: ui_tick sends it as soon
+ * as the bus is free, so the main loop never waits for the card (system/sd_display_bus.h).
+ */
+static void send_frame(u8g2_t* display) {
+    size_t hash = frame_hash(display);
+    if (hash == last_hash) {
+        send_pending = false;
+        return;
+    }
+    if (!sd_display_bus_try_lock_for_display()) {
+        send_pending = true;
+        return;
+    }
+    u8g2_SendBuffer(display);
+    sd_display_bus_unlock_display();
+    last_hash = hash;
+    send_pending = false;
+}
+
+void ui_send_buffer(void) {
     // Render Common First
     ui_toast_render();
-
-    size_t hash = calculate_hash(bufptr, bufsz);
-
-    if (hash != last_hash) {
-        u8g2_SendBuffer(display);
-        last_hash = hash;
-    }
+    send_frame(eom_hal_get_display_ptr());
 }
 
 static void render_screensaver_frame() {
@@ -377,6 +398,10 @@ void ui_tick(void) {
     int rendered = 0;
     u8g2_t* display = eom_hal_get_display_ptr();
     uint32_t millis = esp_timer_get_time() / 1000UL;
+
+    // A frame held back while the SD card had the bus. The buffer still holds it: drawing only
+    // happens below, and always ends with ui_send_buffer.
+    if (send_pending) send_frame(display);
 
     // Runs unconditionally (locked or not) so the escape hatch can never
     // itself be locked out.

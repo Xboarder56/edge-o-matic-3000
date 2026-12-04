@@ -235,6 +235,15 @@ void test_rr_request_posted_while_one_runs_waits_for_its_own_report(void);
 void test_rr_numbers_wrap_and_skip_zero(void);
 // end of test_record_request.c
 
+// test_sample_ring.c
+void test_ring_capacity_must_be_a_power_of_two(void);
+void test_ring_keeps_order_and_drops_only_when_full(void);
+void test_ring_indices_wrap(void);
+void test_ring_write_csv_matches_direct_rows(void);
+void test_ring_write_csv_after_an_error_takes_rows_but_writes_none(void);
+void test_ring_two_threads_lose_nothing_uncounted(void);
+// end of test_sample_ring.c
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -364,6 +373,13 @@ int main(void) {
     RUN_TEST(test_rr_last_word_counts);
     RUN_TEST(test_rr_request_posted_while_one_runs_waits_for_its_own_report);
     RUN_TEST(test_rr_numbers_wrap_and_skip_zero);
+    // test_sample_ring.c
+    RUN_TEST(test_ring_capacity_must_be_a_power_of_two);
+    RUN_TEST(test_ring_keeps_order_and_drops_only_when_full);
+    RUN_TEST(test_ring_indices_wrap);
+    RUN_TEST(test_ring_write_csv_matches_direct_rows);
+    RUN_TEST(test_ring_write_csv_after_an_error_takes_rows_but_writes_none);
+    RUN_TEST(test_ring_two_threads_lose_nothing_uncounted);
     RUN_TEST(test_cal_rest_gives_median_and_spread);
     RUN_TEST(test_cal_rest_lasts_eight_seconds);
     RUN_TEST(test_cal_rest_ignores_a_stray_reading);

@@ -9,6 +9,7 @@
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
 #include "system/event_manager.h"
+#include "system/sd_display_bus.h"
 #include "ui/toast.h"
 #include "ui/ui.h"
 #include "update_mode.h"
@@ -16,6 +17,7 @@
 #include "util/i18n.h"
 #include "util/record_request.h"
 #include "util/recording_csv.h"
+#include "util/sample_ring.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +26,22 @@
 
 static const char* TAG = "data_logger";
 
-enum { SAVE_INTERVAL_MS = 15000, SAMPLES_PER_BLOCK = 32 };
+enum {
+    // How often the writer makes the card's copy complete (fflush and fsync), as before.
+    SAVE_INTERVAL_MS = 15000,
+    // Rows waiting for the writer: 128 * 32 bytes = 4 KB, taken while a recording runs. That is
+    // 1.3 s at the highest control rate (100 Hz), 3.8 s at the usual 34 rows/s: several times the
+    // longest card stall measured (220 ms for the fsync).
+    WRITER_RING_ROWS = 128,
+    // The writer wakes this often and writes what has come in.
+    WRITER_WAKE_MS = 200,
+    // fprintf (integers only) and the FAT/SD-over-SPI write path. recordingStop reports the
+    // margin measured on the device (writerStackFree).
+    WRITER_STACK_BYTES = 4096,
+    // Longest a stop waits for the writer to save and close. A card that takes longer is
+    // abandoned to the writer, which still closes the file and frees its memory when it can.
+    WRITER_STOP_TIMEOUT_MS = 5000,
+};
 
 // Markers for the CSV `events` column of the next row (REC_MARK_* and user marks, see
 // util/recording_csv.h). EVT_MODE_SET can be dispatched from the WebSocket and plugin tasks, and
@@ -37,19 +54,39 @@ static bool marks_open;
 // Under marker_lock: the open recording's file name, "" when none is open.
 static char recording_name[48];
 
-typedef struct sample_block {
-    struct sample_block* next;
-    size_t count;
-    recording_sample_t samples[SAMPLES_PER_BLOCK];
-} sample_block_t;
-
+// The control task's side. Only the control task (main loop) changes it.
 static struct {
-    unsigned long last_save_ms;
-    sample_block_t* first;
-    sample_block_t* last;
     unsigned long recording_start_ms;
-    FILE* logfile;
+    // A recording is open: rows go to the writer. Read from other tasks by
+    // data_logger_is_recording().
+    volatile bool active;
 } logger_state;
+
+/**
+ * The writer task of the open recording: it owns the file from the start until it closes it, and
+ * is the only one that writes to it. The control task only pushes rows into the ring. The writer
+ * holds sd_display_bus while it uses the card, so a slow card never holds up the main loop.
+ *
+ * `task` is non-NULL from the start until the writer has closed the file and freed the ring
+ * (under marker_lock). The control task sets `file` and `ring` before the writer starts.
+ */
+static struct {
+    TaskHandle_t task;
+    FILE* file;
+    sample_ring_t ring;
+    // Set by the control task after its last push, then the writer is woken.
+    bool stop;
+    // Under marker_lock, set by the writer: a write to the card failed.
+    bool failed;
+    // Under marker_lock, set by the writer when it ends: every row reached the card and the
+    // file closed.
+    bool saved;
+    // Under marker_lock: least free stack the last writer had, in bytes.
+    uint32_t stack_free;
+} writer;
+
+// Under marker_lock: rows lost because the writer fell behind, in the last closed recording.
+static uint32_t last_dropped;
 
 // Under marker_lock: start and stop requests from other tasks (data_logger_request).
 static record_request_t record_request = RECORD_REQUEST_INIT;
@@ -103,47 +140,129 @@ static void on_event(
     if (marker) add_markers(marker);
 }
 
-static bool buffer_sample(const recording_sample_t* sample) {
-    if (!logger_state.last || logger_state.last->count == SAMPLES_PER_BLOCK) {
-        sample_block_t* block = calloc(1, sizeof(*block));
-        if (!block) return false;
-        if (logger_state.last) {
-            logger_state.last->next = block;
-        } else {
-            logger_state.first = block;
+static void writer_task(void* arg) {
+    bool ok = true;
+    int64_t last_sync_us = esp_timer_get_time();
+
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WRITER_WAKE_MS));
+        // Before the rows are taken: every row the control task pushed before it set stop is
+        // then in the ring.
+        bool stopping = __atomic_load_n(&writer.stop, __ATOMIC_ACQUIRE);
+
+        sd_display_bus_lock_for_card();
+        sample_ring_write_csv(&writer.ring, writer.file, &ok);
+        int64_t now_us = esp_timer_get_time();
+        if (stopping || now_us - last_sync_us >= SAVE_INTERVAL_MS * 1000LL) {
+            last_sync_us = now_us;
+            if (ok) ok = fflush(writer.file) == 0 && fsync(fileno(writer.file)) == 0;
         }
-        logger_state.last = block;
+        if (stopping && fclose(writer.file) != 0) ok = false;
+        sd_display_bus_unlock_card();
+
+        if (!ok) {
+            portENTER_CRITICAL(&marker_lock);
+            writer.failed = true;
+            portEXIT_CRITICAL(&marker_lock);
+        }
+        if (stopping) break;
     }
-    logger_state.last->samples[logger_state.last->count++] = *sample;
+
+    free(writer.ring.rows);
+    uint32_t stack_free = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    portENTER_CRITICAL(&marker_lock);
+    writer.saved = ok;
+    writer.stack_free = stack_free;
+    // After the close: until then the file is not to be read by anyone else.
+    recording_name[0] = '\0';
+    writer.task = NULL;
+    portEXIT_CRITICAL(&marker_lock);
+    vTaskDelete(NULL);
+}
+
+static bool writer_running(void) {
+    portENTER_CRITICAL(&marker_lock);
+    bool running = writer.task != NULL;
+    portEXIT_CRITICAL(&marker_lock);
+    return running;
+}
+
+// On the control task: wait for the writer to end. False if it still runs.
+static bool writer_wait(uint32_t timeout_ms) {
+    TickType_t begin = xTaskGetTickCount();
+    while (writer_running()) {
+        if (xTaskGetTickCount() - begin >= pdMS_TO_TICKS(timeout_ms)) return false;
+        vTaskDelay(1);
+    }
     return true;
 }
 
-static bool save_recording(void) {
-    FILE* file = logger_state.logfile;
-    bool ok = !ferror(file);
-    while (logger_state.first) {
-        sample_block_t* block = logger_state.first;
-        for (size_t i = 0; ok && i < block->count; ++i) {
-            ok = recording_csv_write_row(file, &block->samples[i]) >= 0;
-        }
-        logger_state.first = block->next;
-        free(block);
+// Hand the open file to a new writer task. False if it cannot start; the file is then closed.
+static bool writer_start(FILE* file) {
+    recording_sample_t* rows = malloc(WRITER_RING_ROWS * sizeof(*rows));
+    if (!rows) {
+        fclose(file);
+        return false;
     }
-    logger_state.last = NULL;
-    return ok && fflush(file) == 0 && fsync(fileno(file)) == 0;
+    writer.file = file;
+    sample_ring_init(&writer.ring, rows, WRITER_RING_ROWS);
+    writer.stop = false;
+    portENTER_CRITICAL(&marker_lock);
+    writer.failed = false;
+    writer.saved = false;
+    portEXIT_CRITICAL(&marker_lock);
+
+    TaskHandle_t task = NULL;
+    // Lowest priority, either core: it runs only when the main loop (priority 1) and the network
+    // tasks leave time, and then mostly waits for the card. The main loop sleeps a tick in every
+    // pass, so there is always time; the ring covers the gaps.
+    if (xTaskCreatePinnedToCore(
+            writer_task, "RECWRITER", WRITER_STACK_BYTES, NULL, tskIDLE_PRIORITY, &task,
+            tskNO_AFFINITY
+        ) != pdPASS) {
+        free(rows);
+        fclose(file);
+        return false;
+    }
+    // The handle is stored before the task can run, but writer.task is read under the lock.
+    portENTER_CRITICAL(&marker_lock);
+    writer.task = task;
+    portEXIT_CRITICAL(&marker_lock);
+    return true;
+}
+
+// Stop the writer: it writes what is left, saves, closes the file and ends. True if all of it
+// reached the card.
+static bool writer_stop(void) {
+    portENTER_CRITICAL(&marker_lock);
+    TaskHandle_t task = writer.task;
+    portEXIT_CRITICAL(&marker_lock);
+    if (task == NULL) return true;
+
+    // After the last push, so the writer sees every row.
+    __atomic_store_n(&writer.stop, true, __ATOMIC_RELEASE);
+    xTaskNotifyGive(task);
+    bool ended = writer_wait(WRITER_STOP_TIMEOUT_MS);
+
+    portENTER_CRITICAL(&marker_lock);
+    bool saved = ended && writer.saved;
+    uint32_t dropped = last_dropped = sample_ring_dropped(&writer.ring);
+    uint32_t stack_free = writer.stack_free;
+    portEXIT_CRITICAL(&marker_lock);
+
+    if (!ended) ESP_LOGE(TAG, "The card did not finish saving the recording in time");
+    if (dropped) ESP_LOGW(TAG, "%u rows dropped: the card fell behind", (unsigned)dropped);
+    if (ended) ESP_LOGI(TAG, "Writer stack: %u bytes never used", (unsigned)stack_free);
+    return saved;
 }
 
 // quiet: no message unless the recording could not be saved completely.
-static bool close_recording(bool ok, bool quiet) {
+static bool close_recording(bool quiet) {
     portENTER_CRITICAL(&marker_lock);
     marks_open = false;
     portEXIT_CRITICAL(&marker_lock);
-    if (fclose(logger_state.logfile) != 0) ok = false;
-    logger_state.logfile = NULL;
-    // After the close: until then the file is not to be read by anyone else.
-    portENTER_CRITICAL(&marker_lock);
-    recording_name[0] = '\0';
-    portEXIT_CRITICAL(&marker_lock);
+    logger_state.active = false;
+    bool ok = writer_stop();
     auto_record_closed(&auto_record);
     ui_set_icon(UI_ICON_RECORD, -1);
     if (ok) {
@@ -156,8 +275,9 @@ static bool close_recording(bool ok, bool quiet) {
 }
 
 void data_logger_init(void) {
-    logger_state.logfile = NULL;
+    logger_state.active = false;
     logger_state.recording_start_ms = 0;
+    sd_display_bus_init();
     last_mode = orgasm_control_get_output_mode();
 
     event_manager_register_handler(EVT_EDGE_START, on_event, NULL);
@@ -171,10 +291,17 @@ void data_logger_init(void) {
 // takes that press, which would be the first knob mark of an automatically recorded session
 // (record_knob_marks). The record icon shows that a recording is running.
 static void start_recording(bool quiet) {
-    if (logger_state.logfile) {
+    if (logger_state.active) {
         data_logger_stop_recording();
     }
     auto_record_closed(&auto_record);
+
+    // A writer that a slow card kept from closing in time still has its file open.
+    if (!writer_wait(WRITER_STOP_TIMEOUT_MS)) {
+        ESP_LOGE(TAG, "The last recording is still being saved");
+        ui_toast("%s", _("Error opening logfile!"));
+        return;
+    }
 
     if (!quiet) ui_toast_blocking("%s", _("Preapring recording..."));
 
@@ -205,9 +332,17 @@ static void start_recording(bool quiet) {
     portENTER_CRITICAL(&marker_lock);
     strlcpy(recording_name, name ? name + 1 : logfile_name, sizeof(recording_name));
     portEXIT_CRITICAL(&marker_lock);
-    logger_state.logfile = fopen(logfile_name, "w+");
+    FILE* file = fopen(logfile_name, "w+");
+    bool header_ok = file != NULL && fputs(RECORDING_CSV_HEADER, file) >= 0;
 
-    if (!logger_state.logfile) {
+    if (file != NULL && (!header_ok || !writer_start(file))) {
+        // writer_start() closes the file when it cannot start.
+        if (!header_ok) fclose(file);
+        remove(logfile_name);
+        file = NULL;
+    }
+
+    if (!file) {
         ESP_LOGE(TAG, "Couldn't open logfile to save! (%s)", logfile_name);
         ui_toast("%s", _("Error opening logfile!"));
         portENTER_CRITICAL(&marker_lock);
@@ -215,9 +350,8 @@ static void start_recording(bool quiet) {
         portEXIT_CRITICAL(&marker_lock);
     } else {
         logger_state.recording_start_ms = (esp_timer_get_time() / 1000UL);
-        logger_state.last_save_ms = logger_state.recording_start_ms;
+        logger_state.active = true;
 
-        fputs(RECORDING_CSV_HEADER, logger_state.logfile);
         // Drop markers from before this recording; the first row names the current mode.
         uint16_t first_marker = mode_marker(orgasm_control_get_output_mode());
         portENTER_CRITICAL(&marker_lock);
@@ -242,10 +376,10 @@ void data_logger_start_recording(void) {
 // the knob until then. The record icon going out shows it.
 static bool finish_recording(bool quiet) {
     auto_record_closed(&auto_record);
-    if (!logger_state.logfile) return true;
+    if (!logger_state.active) return true;
     if (!quiet) ui_toast_blocking("%s", _("Stopping..."));
     ESP_LOGI(TAG, "Closing logfile.");
-    return close_recording(save_recording(), quiet);
+    return close_recording(quiet);
 }
 
 bool data_logger_finish_recording(void) {
@@ -257,7 +391,24 @@ void data_logger_stop_recording(void) {
 }
 
 bool data_logger_is_recording(void) {
-    return logger_state.logfile != NULL;
+    // Also while a writer that a slow card kept from closing in time still has the file open.
+    return logger_state.active || writer_running();
+}
+
+uint32_t data_logger_get_dropped(void) {
+    portENTER_CRITICAL(&marker_lock);
+    uint32_t dropped = last_dropped;
+    portEXIT_CRITICAL(&marker_lock);
+    // The open recording's own count. The ring is valid while a recording is open.
+    if (logger_state.active) dropped = sample_ring_dropped(&writer.ring);
+    return dropped;
+}
+
+uint32_t data_logger_get_writer_stack_free(void) {
+    portENTER_CRITICAL(&marker_lock);
+    uint32_t stack_free = writer.stack_free;
+    portEXIT_CRITICAL(&marker_lock);
+    return stack_free;
 }
 
 bool data_logger_get_recording_name(char* out, size_t size) {
@@ -293,12 +444,12 @@ bool data_logger_mark(uint8_t id) {
 static void auto_record_tick(unsigned long tick_ms) {
     auto_record_action_t action = auto_record_step(
         &auto_record, orgasm_control_get_output_mode(), tick_ms, Config.record_auto_sessions,
-        logger_state.logfile != NULL
+        logger_state.active
     );
 
     if (action == AUTO_RECORD_START) {
         start_recording(true);
-        auto_record_started(&auto_record, logger_state.logfile != NULL);
+        auto_record_started(&auto_record, logger_state.active);
     } else if (action == AUTO_RECORD_FINISH) {
         finish_recording(true);
     }
@@ -322,15 +473,15 @@ static void request_tick(void) {
 
     record_result_t result = RECORD_RESULT_OK;
     if (action == RECORD_REQUEST_START) {
-        if (logger_state.logfile) {
+        if (logger_state.active) {
             // Already recording.
         } else if (!sd_present()) {
             result = RECORD_RESULT_NO_SD;
         } else {
             start_recording(true);
-            if (!logger_state.logfile) result = RECORD_RESULT_OPEN_FAILED;
+            if (!logger_state.active) result = RECORD_RESULT_OPEN_FAILED;
         }
-    } else if (logger_state.logfile && !finish_recording(true)) {
+    } else if (logger_state.active && !finish_recording(true)) {
         result = RECORD_RESULT_SAVE_FAILED;
     }
 
@@ -373,7 +524,7 @@ data_logger_result_t data_logger_request(bool start, uint32_t timeout_ms) {
 void data_logger_tick(unsigned long tick_ms) {
     request_tick();
     auto_record_tick(tick_ms);
-    if (!logger_state.logfile && !Config.classic_serial) return;
+    if (!logger_state.active && !Config.classic_serial) return;
 
     recording_sample_t sample = {
         .avg_pressure = orgasm_control_get_average_pressure(),
@@ -392,20 +543,20 @@ void data_logger_tick(unsigned long tick_ms) {
         recording_csv_write_readings(stdout, &sample);
         fputc('\n', stdout);
     }
-    if (!logger_state.logfile) return;
+    if (!logger_state.active) return;
+
+    portENTER_CRITICAL(&marker_lock);
+    bool failed = writer.failed;
+    portEXIT_CRITICAL(&marker_lock);
+    if (failed) {
+        ESP_LOGE(TAG, "Writing the recording failed");
+        close_recording(false);
+        return;
+    }
 
     sample.elapsed_ms = tick_ms - logger_state.recording_start_ms;
     sample.pressure = orgasm_control_get_last_pressure();
     sample.markers = take_markers();
-    if (!buffer_sample(&sample)) {
-        ESP_LOGE(TAG, "Out of memory buffering recording");
-        save_recording();
-        close_recording(false, false);
-        return;
-    }
-
-    if (tick_ms - logger_state.last_save_ms >= SAVE_INTERVAL_MS) {
-        logger_state.last_save_ms = tick_ms;
-        if (!save_recording()) close_recording(false, false);
-    }
+    // A full ring drops this row; its events and marks go into the next one.
+    if (!sample_ring_push(&writer.ring, &sample)) add_markers(sample.markers);
 }

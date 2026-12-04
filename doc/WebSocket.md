@@ -407,6 +407,7 @@ connecting without waiting for `readings`. Supports `nonce`.
 |denials|Numeric|Denials since boot or the last reset|
 |pluginControl|Boolean|A plugin holds motor control|
 |recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
+|recordingDropped|Numeric|Since 2.1.1 (feature `recordingControl`): rows the running recording has lost, or else the last one since power-on, because the SD card fell more than about 1.3 s (at 100 Hz; 3.8 s at the usual 34 Hz) behind. Normally 0. A lost row's events and marks go into the next row, so the file shows a gap in `millis` but no lost event.|
 |calibration|Object|Only present after "Calibrate Limit" (Edging Settings) has reached its result since power-on (since 2.1.1, feature `calibration`): `{"rest", "noise", "squeeze", "suggested"}` in sensor counts, `"pickup"` (noise with the motor running; absent if the motor check was skipped or stopped) and `"applied"` (the suggested limit was made the Arousal Limit). See doc/Configuration.md, "Calibrating your limit".|
 |lock|Object|`{"locked": bool, "reason": string}`: the button/encoder lock|
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|
@@ -463,7 +464,10 @@ reports the current state.
 The device carries the request out at the next step of its control loop and then replies, usually
 within a few hundred milliseconds (opening the file, or the last save of a stop). The reply has
 `recording` (whether a recording is running now) and `name`: the recording now running after a
-start, the one just closed after a stop (absent if there is none).
+start, the one just closed after a stop (absent if there is none). A stop that closed a recording
+also has `dropped` (its rows lost because the card fell behind, normally 0; see `getState`,
+`recordingDropped`) and `writerStackFree` (the least free stack its writer task had, bytes; a
+diagnostic).
 
 A recording started here is like one started from the menu: `record_auto_sessions` never finishes
 it. While it runs, `logGet` and `serialCmd cat` are refused with `recording_active`; stop it
@@ -483,7 +487,8 @@ carried out if the loop gets to it, so read `getState` before asking again), `bu
 "recordingStop": {}
 ```
 ```json
-"recordingStop": { "recording": false, "name": "log-20261204-101500.csv" }
+"recordingStop": { "recording": false, "name": "log-20261204-101500.csv", "dropped": 0,
+                   "writerStackFree": 1700 }
 ```
 
 ### `setLock`
