@@ -21,6 +21,9 @@ struct websocket_client {
     // frames and when the next one is due (esp_timer ms). Only touched on the httpd task.
     uint16_t readings_interval_ms;
     int64_t readings_next_ms;
+    // Readings frames that were due to this client but not sent: its send queue was backed up or
+    // full, or free heap was below WS_READINGS_MIN_FREE_HEAP (getState readingsDropped).
+    uint32_t readings_dropped;
 };
 
 typedef struct websocket_client websocket_client_t;
@@ -71,9 +74,14 @@ esp_err_t websocket_handler(httpd_req_t* req);
  */
 void websocket_client_set_readings(websocket_client_t* client, bool enable, uint16_t interval_ms);
 
-// True while at least one client is subscribed to readings and no readings frame is still
-// queued. Safe from any task.
+// True while at least one client is subscribed to readings, no readings frame is still queued and
+// free heap is at or above WS_READINGS_MIN_FREE_HEAP. Call once per control sample from the main
+// loop: a sample it turns down while someone is subscribed is counted (websocket_readings_skipped).
 bool websocket_readings_wanted(void);
+
+// Control samples for which no readings frame was built or queued although a client was
+// subscribed (heap below the floor, or the previous frame still waiting), since power-on.
+uint32_t websocket_readings_skipped(void);
 
 // Add an error message and a stable machine-readable code to a command response.
 void websocket_add_error(cJSON* response, const char* message, const char* code);

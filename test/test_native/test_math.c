@@ -218,6 +218,15 @@ void test_rename_new_key_wins_when_both_are_present(void);
 void test_rename_current_file_is_left_alone(void);
 void test_rename_ignores_anything_but_an_object(void);
 
+// test_ws_backpressure.c
+void test_ws_readings_sent_when_heap_and_socket_allow(void);
+void test_ws_readings_dropped_below_the_heap_floor(void);
+void test_ws_readings_dropped_while_the_socket_is_backed_up(void);
+void test_ws_heap_floor_sits_between_backlog_and_normal_use(void);
+void test_ws_stall_starts_on_the_first_miss_and_expires_at_the_timeout(void);
+void test_ws_stall_clock_restarts_after_a_frame_goes_out(void);
+// end of test_ws_backpressure.c
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -408,5 +417,11 @@ int main(void) {
     RUN_TEST(test_arousal_limit_floor_value);
     RUN_TEST(test_arousal_limit_floor_holds_offset);
     RUN_TEST(test_arousal_limit_floor_properties);
+    RUN_TEST(test_ws_readings_sent_when_heap_and_socket_allow);
+    RUN_TEST(test_ws_readings_dropped_below_the_heap_floor);
+    RUN_TEST(test_ws_readings_dropped_while_the_socket_is_backed_up);
+    RUN_TEST(test_ws_heap_floor_sits_between_backlog_and_normal_use);
+    RUN_TEST(test_ws_stall_starts_on_the_first_miss_and_expires_at_the_timeout);
+    RUN_TEST(test_ws_stall_clock_restarts_after_a_frame_goes_out);
     return UNITY_END();
 }

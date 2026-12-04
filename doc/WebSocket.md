@@ -48,7 +48,7 @@ build supports (since 2.1.1):
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
-                 "pluginInstall", "logGet", "serialCmd"],
+                 "pluginInstall", "logGet", "serialCmd", "readingsDropped"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -412,6 +412,8 @@ connecting without waiting for `readings`. Supports `nonce`.
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|
 |wifiOn, btOn|Boolean|Configured radio state|
 |freeHeap|Numeric|Free internal heap, bytes|
+|readingsDropped|Numeric|Since 2.1.1 (feature `readingsDropped`): `readings` frames that were due to this connection at its rate but not sent, because the network had not yet taken the earlier ones or free heap was below 20480 bytes. Counted from when the connection opened. See `readings`, "Memory and dropped readings"|
+|readingsSkipped|Numeric|Since 2.1.1 (feature `readingsDropped`): control samples since power-on for which no `readings` frame was built at all while a client was subscribed (free heap below 20480 bytes, or the device still busy sending the previous one). These are lost for every subscriber|
 |fwVersion|String|Firmware version|
 |millis|Numeric|Millisecond timestamp|
 
@@ -710,7 +712,7 @@ sample it is and carries the rest of what a row of an SD-card recording holds:
 
 |Parameter|Type|Description|
 |---|---|---|
-|seq|Numeric|Number of the control sample this frame describes, counted from 1 at power-on; one more for every sample the control loop takes. A step of more than 1 between two frames means that many samples minus one were not sent to you (your rate is lower than the sample rate, or the device or network was busy). The same number twice is the same sample sent again.|
+|seq|Numeric|Number of the control sample this frame describes, counted from 1 at power-on; one more for every sample the control loop takes. A step of more than 1 between two frames means that many samples minus one were not sent to you (your rate is lower than the sample rate, or the device or network was busy). The same number twice is the same sample sent again. A gap is a sign of dropped frames only when you asked for at least the sample rate; `getState` counts them either way (see "Memory and dropped readings" below).|
 |sampleMs|Numeric|Time of that sample, on the same clock as `millis`. `millis` is when the frame was built, a moment later. Rows of a recording are timed by this clock: the recording's `millis` column is `sampleMs` minus the time the recording started.|
 |threshold|Numeric|The limit arousal was compared with in that sample: `sensitivity_threshold` plus the offset a plugin has set, never less than 10 and, when `arousal_limit_floor_percent` (Limit Floor) is above 0, never less than that percentage of `sensitivity_threshold`; the floor only holds back an offset that lowers the limit (doc/Configuration.md, "Limit Floor"). This is the recording's `sensitivity_threshold` column. `getState` reports the configured `sensitivity_threshold` without the offset.|
 |detectMode|String|`"R"` if the orgasm detector's last detection was by rhythm, `"S"` if by sustained clench (and before any detection): the recording's `detect_mode_used` column.|
@@ -746,6 +748,25 @@ are read when the frame is built, before the next sample is taken.
     "trough": 1020
 }
 ```
+
+**Memory and dropped readings.** Since 2.1.1 (feature `readingsDropped`), the device drops
+`readings` frames instead of running short of memory. Every frame sent stays in the device's
+network stack, at about 1.5 KB whatever its length, until your client acknowledges it, so a fast
+stream over a slow or busy Wi-Fi link could take the free heap from about 50 KB to under 6 KB.
+Now:
+
+- A frame due to a connection is not sent while that connection's earlier frames are mostly
+  unacknowledged (more than about 2.9 KB of its 5.7 KB TCP send buffer, or 8 segments). That
+  holds each connection to roughly 12 KB of buffered readings.
+- No frame is built or sent while free heap is below 20480 bytes.
+- If a connection takes no readings for 5 seconds because its earlier frames are still not
+  acknowledged, it is treated as gone and closed, as before when its send buffer was full.
+
+Dropped frames show as a gap in `seq` and are counted in `getState` (`readingsDropped` for your
+connection, `readingsSkipped` for samples no one got). `event` messages and command replies are
+never dropped this way; an `event` is lost only if the connection's send buffer is completely full
+at that moment, which keeping readings back makes rare. If you see `readingsDropped` climb, ask for
+a lower `hz`.
 
 
  

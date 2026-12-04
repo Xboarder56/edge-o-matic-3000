@@ -70,6 +70,9 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(
         response, "freeHeap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
     );
+    // Readings this connection missed because it or the device could not keep up (2.1.1).
+    if (client != NULL) cJSON_AddNumberToObject(response, "readingsDropped", client->readings_dropped);
+    cJSON_AddNumberToObject(response, "readingsSkipped", websocket_readings_skipped());
     cJSON_AddStringToObject(response, "fwVersion", EOM_VERSION);
     cJSON_AddNumberToObject(response, "millis", esp_timer_get_time() / 1000);
     return CMD_OK;

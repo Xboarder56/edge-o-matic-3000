@@ -1,6 +1,7 @@
 #include "system/websocket_handler.h"
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -11,6 +12,7 @@
 #include "util/json_scan.h"
 #include "util/list.h"
 #include "util/redact.h"
+#include "util/ws_backpressure.h"
 #include <errno.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -62,6 +64,10 @@ static bool _readings_pending = false;
 // Number of clients subscribed to readings. Written on the httpd task, read by the main loop to
 // decide whether to build a readings frame at all.
 static volatile int _readings_subscribers = 0;
+
+// Samples turned down by websocket_readings_wanted or websocket_broadcast while someone was
+// subscribed. Only the main loop writes it.
+static volatile uint32_t _readings_skipped = 0;
 
 // TCP keepalive: detect peers that vanished without closing (sleeping phone, WiFi drop) in
 // about KEEPIDLE + KEEPINTVL * KEEPCNT seconds, so their slot is freed.
@@ -127,13 +133,51 @@ esp_err_t websocket_send_to_client(websocket_client_t* client, const char* msg) 
 }
 
 /**
+ * Free internal heap, measured as getState's freeHeap.
+ */
+static size_t _free_heap(void) {
+    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+/**
+ * True if lwIP would report the socket writable: its unacknowledged data is under the send
+ * low-water marks (TCP_SNDLOWAT bytes free, fewer than TCP_SNDQUEUELOWAT segments). Never waits.
+ */
+static bool _socket_writable(int fd) {
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    struct timeval tv = {0, 0};
+    return select(fd + 1, NULL, &wfds, NULL, &tv) > 0;
+}
+
+/**
+ * The client could not take a frame just now. Disconnect it once that has lasted
+ * WS_CLIENT_STALL_TIMEOUT_MS without a frame going out whole. Returns ESP_FAIL if it was closed.
+ */
+static esp_err_t _note_stall(websocket_client_t* client) {
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (!ws_stall_expired(&client->stall_since_ms, now_ms, WS_CLIENT_STALL_TIMEOUT_MS)) {
+        return ESP_OK;
+    }
+    ESP_LOGW(
+        TAG,
+        "Client fd %d stalled for %lld ms, disconnecting",
+        client->fd,
+        (long long)(now_ms - client->stall_since_ms)
+    );
+    httpd_sess_trigger_close(client->server, client->fd);
+    return ESP_FAIL;
+}
+
+/**
  * Send one complete text frame without blocking the httpd task on a dead reader.
  *
  * - If the whole frame fits at once, clear any stall timer and return.
  * - If the send buffer is temporarily full (0 bytes written / EAGAIN), drop this broadcast
- *   frame cleanly: framing is still intact, and Wi-Fi/BLE coexistence or a single TCP
- *   retransmit (~1.5 s) will drain shortly. Only disconnect if the buffer stays full
- *   continuously for WS_CLIENT_STALL_TIMEOUT_MS.
+ *   frame cleanly and return ESP_ERR_TIMEOUT: framing is still intact, and Wi-Fi/BLE
+ *   coexistence or a single TCP retransmit (~1.5 s) will drain shortly. Only disconnect if the
+ *   buffer stays full continuously for WS_CLIENT_STALL_TIMEOUT_MS.
  * - If lwIP accepted part of the frame (0 < sent < total), finish writing the remaining
  *   bytes within WS_PARTIAL_SEND_TIMEOUT_MS so the WebSocket stream is never left half-framed;
  *   disconnect only if the peer still cannot take those remaining bytes.
@@ -172,21 +216,7 @@ static esp_err_t _send_frame_nonblocking(websocket_client_t* client, const char*
 
     if (sent == HTTPD_SOCK_ERR_TIMEOUT || sent == 0) {
         free(frame);
-        int64_t now_ms = esp_timer_get_time() / 1000;
-        if (client->stall_since_ms == 0) {
-            client->stall_since_ms = now_ms;
-        }
-        if (now_ms - client->stall_since_ms < WS_CLIENT_STALL_TIMEOUT_MS) {
-            return ESP_OK;
-        }
-        ESP_LOGW(
-            TAG,
-            "Client fd %d stalled for %lld ms, disconnecting",
-            client->fd,
-            (long long)(now_ms - client->stall_since_ms)
-        );
-        httpd_sess_trigger_close(client->server, client->fd);
-        return ESP_FAIL;
+        return _note_stall(client) == ESP_OK ? ESP_ERR_TIMEOUT : ESP_FAIL;
     }
 
     if (sent > 0) {
@@ -258,9 +288,21 @@ void websocket_client_set_readings(websocket_client_t* client, bool enable, uint
 }
 
 bool websocket_readings_wanted(void) {
-    // Skip building a frame while the previous one is still queued: it would be dropped anyway.
-    // Unlocked read of a bool; at worst one sample is skipped or built in vain.
-    return _readings_subscribers > 0 && !_readings_pending;
+    if (_readings_subscribers <= 0) return false;
+
+    // Skip building a frame while the previous one is still queued (it would be dropped anyway),
+    // or while memory is short: then the frame itself, and every copy the network stack would
+    // keep of it, are not made. Unlocked read of a bool; at worst one sample is skipped or built
+    // in vain.
+    if (_readings_pending || _free_heap() < WS_READINGS_MIN_FREE_HEAP) {
+        _readings_skipped++;
+        return false;
+    }
+    return true;
+}
+
+uint32_t websocket_readings_skipped(void) {
+    return _readings_skipped;
 }
 
 /**
@@ -290,9 +332,35 @@ static void _broadcast_work(void* arg) {
 
     websocket_client_t* client = NULL;
     list_foreach(_client_list, client) {
-        if ((client->broadcast_flags & job->broadcast_flags) && _is_websocket(client)) {
-            if (readings && !_readings_due(client, now_ms)) continue;
-            _send_frame_nonblocking(client, job->payload, job->len);
+        if (!(client->broadcast_flags & job->broadcast_flags) || !_is_websocket(client)) continue;
+
+        if (!readings) {
+            // Events and status are never held back; they are lost only if the send buffer is
+            // full, which the readings check below keeps rare.
+            if (_send_frame_nonblocking(client, job->payload, job->len) == ESP_ERR_TIMEOUT) {
+                ESP_LOGW(TAG, "Client fd %d send buffer full, broadcast dropped", client->fd);
+            }
+            continue;
+        }
+
+        if (!_readings_due(client, now_ms)) continue;
+
+        // Each frame sent stays in the network stack until the client acknowledges it, so a
+        // client that falls behind gets no more readings until it has caught up (doc/WebSocket.md,
+        // "Memory and dropped readings").
+        switch (ws_readings_verdict(_free_heap(), _socket_writable(client->fd))) {
+        case WS_READINGS_SEND:
+            if (_send_frame_nonblocking(client, job->payload, job->len) != ESP_OK) {
+                client->readings_dropped++;
+            }
+            break;
+        case WS_READINGS_DROP_BACKLOG:
+            client->readings_dropped++;
+            _note_stall(client);
+            break;
+        default:
+            client->readings_dropped++;
+            break;
         }
     }
 
@@ -317,7 +385,10 @@ esp_err_t websocket_broadcast(cJSON* root, int broadcast_flags) {
     bool skip = _server == NULL || _pending_jobs >= WS_BROADCAST_MAX_PENDING ||
                 (readings && _readings_pending);
     _unlock();
-    if (skip) return ESP_OK;
+    if (skip) {
+        if (readings && _server != NULL) _readings_skipped++;
+        return ESP_OK;
+    }
 
     char* str = cJSON_PrintUnformatted(root);
     if (str == NULL) {
@@ -503,6 +574,7 @@ esp_err_t websocket_open_fd(httpd_handle_t hd, int sockfd) {
     client->stall_since_ms = 0;
     client->readings_interval_ms = 0;
     client->readings_next_ms = 0;
+    client->readings_dropped = 0;
     list_add(&_client_list, client);
     // Let ESP-IDF handle cleanup of client context on socket close:
     httpd_sess_set_ctx(hd, sockfd, client, free);
