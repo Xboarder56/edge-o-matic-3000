@@ -576,6 +576,10 @@ messages as they happen. Clients that do not subscribe receive nothing new.
 Since 2.1.0-rc.5. Returns a snapshot of the device state, so a client can resync right after
 connecting without waiting for `readings`. Supports `nonce`.
 
+Since 2.1.1-dev.15, `{"getState": {"resetControlGap": true}}` replies the same and then starts
+`controlGapMaxMs` afresh, to measure one session on its own: the reply still has the values from
+before the reset. Any other value changes nothing.
+
 |Field|Type|Description|
 |---|---|---|
 |runMode|String|`MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (sic) or `PLUGIN_CONTROL`|
@@ -599,6 +603,8 @@ connecting without waiting for `readings`. Supports `nonce`.
 |largestFreeBlock|Numeric|Since 2.1.1-dev.15: the largest block of internal (8-bit capable) heap one allocation can get now, bytes. Much less than `freeHeap` means the heap is fragmented|
 |wifiRssi|Numeric or null|Since 2.1.1-dev.15: the Wi-Fi signal, dBm; `null` when the device is not connected to a network (also as an access point)|
 |resetReason|String|Since 2.1.1-dev.15: why the device last started: `poweron`, `sw` (a restart: menu, `restart`, an update), `panic` (a crash), `task_wdt`, `int_wdt`, `wdt` (watchdogs), `brownout` (supply voltage too low), `deepsleep`, `ext`, `sdio` or `unknown`|
+|controlGapMaxMs|Numeric|Since 2.1.1-dev.15: the longest time between two steps of the control loop (arousal, motor and detection; normally 1000 / `update_frequency_hz` + 1 ms, about 30 ms), ms, since its first step after power-on or since the last `resetControlGap`. 0 until there have been two steps. A long one means the loop stalled (the card, the display, a plugin)|
+|controlGapMaxAt|Numeric|Since 2.1.1-dev.15: `millis` of the step that ended that longest gap; 0 if none yet|
 |readingsDropped|Numeric|Since 2.1.1 (feature `readingsDropped`): `readings` frames that were due to this connection at its rate but not sent, because the network had not yet taken the earlier ones or free heap was below 20480 bytes. Counted from when the connection opened. See `readings`, "Memory and dropped readings"|
 |readingsSkipped|Numeric|Since 2.1.1 (feature `readingsDropped`): control samples since power-on for which no `readings` frame was built at all while a client was subscribed (free heap below 20480 bytes, or the device still busy sending the previous one). These are lost for every subscriber|
 |clients|Numeric|Since 2.1.1 (feature `clientList`): WebSocket connections open now, this one included. Plain HTTP requests are not counted. `clientList` says who they are|

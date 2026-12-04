@@ -61,8 +61,9 @@ restarts the device or touches files (the feature checks below say where they do
   it to come back.
     python ws_contract.py <device-ip> --system [--restart]
   getState diagnostics check (2.1.1-dev.15): the health fields have the documented types and sane
-  values, also asked from three connections at once. Read-only.
-    python ws_contract.py <device-ip> --diag
+  values, also asked from three connections at once. Read-only, unless --reset-gap: then it
+  also checks resetControlGap, which starts the longest-control-gap figure afresh.
+    python ws_contract.py <device-ip> --diag [--reset-gap]
 """
 
 import argparse
@@ -1231,15 +1232,31 @@ def check_diag_state(check, st, label=""):
           (isinstance(rssi, int) and -127 <= rssi < 0), rssi)
     check(f"{label}resetReason is a known name", st.get("resetReason") in RESET_REASONS,
           st.get("resetReason"))
+    gap, at, now = st.get("controlGapMaxMs"), st.get("controlGapMaxAt"), st.get("millis")
+    check(f"{label}controlGapMaxMs and controlGapMaxAt", isinstance(gap, int) and
+          isinstance(at, int) and gap >= 0 and 0 <= at <= now and (gap == 0) == (at == 0),
+          {"controlGapMaxMs": gap, "controlGapMaxAt": at, "millis": now})
 
 
-async def diag(url):
+async def diag(url, reset_gap):
     check = Checks()
     connect = dict(open_timeout=5, max_size=2**20)
     async with websockets.connect(url, **connect) as ws:
         st = await ask(ws, "getState")
         check_diag_state(check, st)
         print(f"  getState reply: {len(json.dumps({'getState': st}, separators=(',', ':')))} bytes")
+        print(f"  longest control gap: {st.get('controlGapMaxMs')} ms at {st.get('controlGapMaxAt')}")
+        if reset_gap:
+            before = await ask(ws, "getState", {"resetControlGap": True})
+            await asyncio.sleep(1)
+            after = await ask(ws, "getState")
+            after_at = after.get("controlGapMaxAt", -1)
+            # The reply's millis is read just after the reset: allow a step in between.
+            fresh = after_at == 0 or after_at >= before.get("millis", 0) - 100
+            check("resetControlGap: the reply has the old value, the next one starts afresh",
+                  before.get("controlGapMaxMs", 0) >= st.get("controlGapMaxMs", 0) and fresh,
+                  {"before": before.get("controlGapMaxMs"), "after": after.get("controlGapMaxMs"),
+                   "afterAt": after.get("controlGapMaxAt"), "resetAt": before.get("millis")})
 
     # Several clients asking at once.
     async with websockets.connect(url, **connect) as a, websockets.connect(url, **connect) as b, \
@@ -1272,6 +1289,8 @@ def main():
     g.add_argument("--system", action="store_true")
     g.add_argument("--diag", action="store_true")
     ap.add_argument("--restart", action="store_true", help="with --system: restart the device")
+    ap.add_argument("--reset-gap", action="store_true",
+                    help="with --diag: also check getState resetControlGap (clears the figure)")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -1296,7 +1315,7 @@ def main():
     if a.clients:
         sys.exit(0 if asyncio.run(clients(url)) else 1)
     if a.diag:
-        sys.exit(0 if asyncio.run(diag(url)) else 1)
+        sys.exit(0 if asyncio.run(diag(url, a.reset_gap)) else 1)
     if a.system:
         sys.exit(0 if asyncio.run(system_cmds(url, a.restart)) else 1)
 

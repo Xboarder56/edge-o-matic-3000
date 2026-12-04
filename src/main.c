@@ -15,6 +15,7 @@
 #include "polyfill.h"
 #include "actions/http.h"
 #include "system/action_manager.h"
+#include "system/diagnostics.h"
 #include "data_logger.h"
 #include "system/event_manager.h"
 #include "system/http_server.h"
@@ -263,6 +264,8 @@ static void main_task(void* args) {
             continue;
         }
         orgasm_task(NULL);
+        // The longest pause between control steps, for getState (controlGapMaxMs).
+        diagnostics_control_step((uint32_t)orgasm_control_get_last_update_ms());
 
         if (pending) {
             TickType_t now = xTaskGetTickCount();

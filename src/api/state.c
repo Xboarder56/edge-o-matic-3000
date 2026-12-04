@@ -34,6 +34,8 @@ extern void edging_stats_page_reset_denial_count(void);
 
 /**
  * {"getState": {}}: one snapshot of everything a client needs to resync after connecting.
+ * {"getState": {"resetControlGap": true}}: the same, then controlGapMaxMs starts afresh (the
+ * reply has the values from before), so that one session can be measured on its own.
  */
 static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_client_t* client) {
     cJSON_AddStringToObject(response, "runMode", orgasm_control_get_output_mode_str());
@@ -101,6 +103,14 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
         cJSON_AddNullToObject(response, "wifiRssi");
     }
     cJSON_AddStringToObject(response, "resetReason", diagnostics_reset_reason());
+    // The longest pause of the control loop since its first step (2.1.1-dev.15).
+    uint32_t gap_ms, gap_at_ms;
+    diagnostics_control_gap(&gap_ms, &gap_at_ms);
+    cJSON_AddNumberToObject(response, "controlGapMaxMs", gap_ms);
+    cJSON_AddNumberToObject(response, "controlGapMaxAt", gap_at_ms);
+    if (cJSON_IsObject(command) && cJSON_IsTrue(cJSON_GetObjectItem(command, "resetControlGap"))) {
+        diagnostics_control_gap_reset();
+    }
     // Readings this connection missed because it or the device could not keep up (2.1.1).
     if (client != NULL) cJSON_AddNumberToObject(response, "readingsDropped", client->readings_dropped);
     cJSON_AddNumberToObject(response, "readingsSkipped", websocket_readings_skipped());
