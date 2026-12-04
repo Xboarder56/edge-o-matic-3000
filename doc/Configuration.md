@@ -232,7 +232,7 @@ what happened in that step, joined with `|`: `edge`, `orgasm`, `denial`, `permit
 
 A mark is a note in the recording that says "this moment matters". There are two ways to set one:
 
-- **The knob**, with `record_knob_marks` on (Edging menu: "Knob Click Marks"): each click writes
+- **The knob**, with `record_knob_marks` on (Edging menu: "Knob Marks"): each click writes
   `mark1`. The mark lands when the knob is released, in the next control step. The knob LED goes
   white for a moment (not in plugin control). Clicks are not counted on the device: if you use two
   or three clicks to mean different things, count them afterwards from the rows. A message on

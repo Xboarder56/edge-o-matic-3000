@@ -51,7 +51,7 @@ hand from the menu are left alone.
 
 - **Marks in recordings.** A mark is a note in the recording's `events` column (`mark1` to
   `mark9`; the CSV header is unchanged). **New setting `record_knob_marks`, off by default**
-  (Edging menu: "Knob Click Marks"): while a recording is running, a click of the knob on the main
+  (Edging menu: "Knob Marks"): while a recording is running, a click of the knob on the main
   screen writes `mark1` instead of opening the main menu, and holding the knob for half a second
   opens the main menu. Without a recording, a click opens the menu as before. The knob LED goes
   white for a moment to confirm a mark. New WebSocket command `{"mark": N}` (1-9; feature `mark`)

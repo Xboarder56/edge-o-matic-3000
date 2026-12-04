@@ -19,7 +19,7 @@ static const ui_input_toggle_t RECORD_AUTO_SESSIONS_INPUT = {
 };
 
 static const ui_input_toggle_t RECORD_KNOB_MARKS_INPUT = {
-    ToggleInputValues("Knob Click Marks", &Config.record_knob_marks, on_config_save),
+    ToggleInputValues("Knob Marks", &Config.record_knob_marks, on_config_save),
     .input.help = RECORD_KNOB_MARKS_HELP,
 };
 
