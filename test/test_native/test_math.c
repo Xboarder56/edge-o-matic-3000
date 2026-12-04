@@ -93,6 +93,24 @@ void test_bl_link_without_a_peer_just_ends(void);
 void test_bl_only_the_latest_abandoned_peer_is_tracked(void);
 void test_bl_table_holds_the_stack_maximum(void);
 
+// test_toast_state.c
+void test_toast_same_task_replaces_its_toast(void);
+void test_toast_other_task_does_not_overwrite_a_refusal(void);
+void test_toast_ui_does_not_overwrite_a_plugin_message(void);
+void test_toast_waiting_toasts_show_in_order_of_arrival(void);
+void test_toast_task_replaces_its_waiting_toast_in_place(void);
+void test_toast_blocking_goes_ahead_of_a_dismissable_toast_which_returns(void);
+void test_toast_blocking_does_not_displace_another_blocking_toast(void);
+void test_toast_clear_only_removes_the_callers_toast(void);
+void test_toast_clear_does_not_run_the_close_handler(void);
+void test_toast_append_and_progress_reach_the_callers_toast_only(void);
+void test_toast_append_without_a_toast_starts_one(void);
+void test_toast_text_is_cut_at_the_limit(void);
+void test_toast_multiline_waits_and_returns_like_any_other(void);
+void test_toast_line_is_bounded_and_the_shown_toast_survives_overflow(void);
+void test_toast_empty_waiting_toast_does_not_hold_up_the_line(void);
+void test_toast_dismiss_hands_back_the_close_handler_once(void);
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -168,5 +186,21 @@ int main(void) {
     RUN_TEST(test_bl_link_without_a_peer_just_ends);
     RUN_TEST(test_bl_only_the_latest_abandoned_peer_is_tracked);
     RUN_TEST(test_bl_table_holds_the_stack_maximum);
+    RUN_TEST(test_toast_same_task_replaces_its_toast);
+    RUN_TEST(test_toast_other_task_does_not_overwrite_a_refusal);
+    RUN_TEST(test_toast_ui_does_not_overwrite_a_plugin_message);
+    RUN_TEST(test_toast_waiting_toasts_show_in_order_of_arrival);
+    RUN_TEST(test_toast_task_replaces_its_waiting_toast_in_place);
+    RUN_TEST(test_toast_blocking_goes_ahead_of_a_dismissable_toast_which_returns);
+    RUN_TEST(test_toast_blocking_does_not_displace_another_blocking_toast);
+    RUN_TEST(test_toast_clear_only_removes_the_callers_toast);
+    RUN_TEST(test_toast_clear_does_not_run_the_close_handler);
+    RUN_TEST(test_toast_append_and_progress_reach_the_callers_toast_only);
+    RUN_TEST(test_toast_append_without_a_toast_starts_one);
+    RUN_TEST(test_toast_text_is_cut_at_the_limit);
+    RUN_TEST(test_toast_multiline_waits_and_returns_like_any_other);
+    RUN_TEST(test_toast_line_is_bounded_and_the_shown_toast_survives_overflow);
+    RUN_TEST(test_toast_empty_waiting_toast_does_not_hold_up_the_line);
+    RUN_TEST(test_toast_dismiss_hands_back_the_close_handler_once);
     return UNITY_END();
 }

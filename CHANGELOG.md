@@ -117,6 +117,12 @@ connections are now tracked one by one and each ends exactly once. And small amo
 were never returned: 64 bytes for such an attempt, and about 300 bytes when a connection closed
 while a transfer to the accessory was still unanswered.
 
+Messages on screen. A message can come from the menus, a plugin, the web API or the serial
+console at the same moment. One could replace another before it was read, or be drawn half
+written. Now each waits its turn: a message stays until you dismiss it, and one that arrives
+meanwhile from somewhere else is shown next. The message of an operation in progress
+("Connecting...") still appears at once; a message it covers comes back afterwards.
+
 Stop button. The stop button on the main screen now always stops the motor, even while a message
 is showing. Before, the first press only closed the message and the motor kept running. Other
 buttons still only close the message.
