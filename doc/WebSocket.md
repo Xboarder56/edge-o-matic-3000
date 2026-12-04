@@ -133,7 +133,10 @@ A `time_zone` that is not a POSIX TZ string is refused the same way, with `"code
 `invalid_argument`. Out-of-range numbers are corrected, not refused (see `configSchema`). A
 `configSet` that worked replies only with its `nonce` (nothing without one); the settings are
 saved to the card shortly after, and then every client subscribed with `streamReadings` gets a
-`configList` message and every `streamEvents` subscriber a `config_changed` event.
+`configList` message and every `streamEvents` subscriber a `config_changed` event. Since
+2.1.1-dev.15 the save runs on a task of its own, so neither the reply nor the control loop waits
+for the card (a save used to pause the control loop for about 100 ms); a burst of `configSet`s is
+one save, and a change that comes in while a save runs is saved again after it.
 
 **Settings that need a restart** (since 2.1.1-dev.15; `info.features` has `configRestart`). Most settings apply at once. The ones `configSchema`
 marks `"restart": true` are read only when the device starts (Wi-Fi, Bluetooth, the server's port
@@ -174,7 +177,13 @@ carry a `nonce`); there is no path argument. Not refused during a session (`conf
 either). No `configList` message or `config_changed` event follows: the settings did not change.
 
 The reply has `saved: true` and `path`, the file on the card. Refused with `code` `no_sd` (no SD
-card) or `save_failed` (the file could not be written; `error` says why).
+card) or `save_failed` (the file could not be written; `error` says why). The reply waits up to 4
+seconds for the card; a card slower than that gets `save_failed` with an `error` saying the save
+goes on, and the file is then written when the card gets to it.
+
+If the device loses power or restarts while it writes the file, it starts the next time with
+`config.json.bak`, the settings before that save (since 2.1.1-dev.15; it shows "Settings restored
+from config.json.bak."); a cut-short `config.json` is kept as `config.json.bad`.
 
 ```json
 "configSave": {}
@@ -491,13 +500,19 @@ Since 2.1.1-dev.15 (`info.features` has `restartReply`) it replies first and res
 a second later, so the reply arrives; then the connection drops. The reply has `restarting: true`
 and `recording`: `true` if an SD-card recording is open. That recording is stopped and saved
 before the restart, like `recordingStop` (waiting at most 3 s for the card; the device restarts
-after that whatever the card does). A `configSet` sent before is saved first. A second `restart`
-before the device goes down gets the same reply and changes nothing.
+after that whatever the card does). Then the device closes every WebSocket connection with close
+code 1012 ("service restart"), so the clients see the connection end at once, not after a
+timeout; a `configSet` sent before is saved (it waits up to 2 s for the card), and the device
+restarts, at most about 6 s after the reply. A second `restart` before the device goes down gets
+the same reply and changes nothing.
 
 Refused with `code` `session_active` while automatic or plugin mode runs or the motor is on: set
 manual mode and motor speed 0 first. Also refused during a firmware update (`busy`), and with
-`no_memory` if the device cannot start the restart. A restart already accepted is dropped if a
-firmware update begins in that half second (the update restarts the device itself).
+`no_memory` if the device cannot start the restart. A restart already accepted is checked again
+after the half second, after the recording is stopped, and right before the device goes down: it
+is dropped, with nothing more sent, if a session has started meanwhile (another client, a plugin
+or the buttons set a mode other than manual, or the motor on) or a firmware update has begun (the
+update restarts the device itself). A dropped restart can be sent again.
 
 Before 2.1.1-dev.15 it restarted at once in any state, without a reply and without closing a
 recording.
@@ -628,7 +643,7 @@ by one client also resets it for every other.
 |largestFreeBlock|Numeric|Since 2.1.1-dev.15: the largest block of internal (8-bit capable) heap one allocation can get now, bytes. Much less than `freeHeap` means the heap is fragmented|
 |wifiRssi|Numeric or null|Since 2.1.1-dev.15: the Wi-Fi signal, dBm; `null` when the device is not connected to a network|
 |resetReason|String|Since 2.1.1-dev.15: why the device last started: `poweron`, `sw` (a restart: menu, `restart`, an update), `panic` (a crash), `task_wdt`, `int_wdt`, `wdt` (watchdogs), `brownout` (supply voltage too low), `deepsleep`, `ext`, `sdio` or `unknown`|
-|controlGapMaxMs|Numeric|Since 2.1.1-dev.15: the longest time between two steps of the control loop (arousal, motor and detection; normally 1000 / `update_frequency_hz` + 1 ms, about 30 ms), ms, since its first step after power-on or since the last `resetControlGap`. 0 until there have been two steps. A long one means the loop stalled (the card, the display, a plugin)|
+|controlGapMaxMs|Numeric|Since 2.1.1-dev.15: the longest time between two steps of the control loop (arousal, motor and detection; normally 1000 / `update_frequency_hz` + 1 ms, about 30 ms), ms, since its first step after power-on or since the last `resetControlGap`. 0 until there have been two steps. A long one means the loop stalled (the card, the display, a plugin). It also counts the time spent in the device's Update menu and in menu actions that keep the loop waiting (a blocking message such as "Saving...", disconnecting accessories), during which no control step runs|
 |controlGapMaxAt|Numeric|Since 2.1.1-dev.15: `millis` of the step that ended that longest gap; 0 if none yet|
 |stacks|Object|Since 2.1.1-dev.15: the least free stack there has been since power-on, in bytes, of each task: `main` (the control loop, which also runs the display and the hardware ticks), `plugin` (plugin drivers) and `httpd` (the web server task that runs WebSocket commands). `null` for a task not started yet. Close to 0 means that task nearly overflowed its stack|
 |readingsDropped|Numeric|Since 2.1.1 (feature `readingsDropped`): `readings` frames that were due to this connection at its rate but not sent, because the network had not yet taken the earlier ones or free heap was below 20480 bytes. Counted from when the connection opened. See `readings`, "Memory and dropped readings"|
@@ -719,7 +734,9 @@ start, the one just stopped after a stop (absent if there is none).
 
 A start opens the file in the background: the reply waits up to a second for that. If the card is
 slower, the reply has `"starting": true` and no `name`: the recording runs (`recording` is
-`true`), and `logList` shows its file once it is open. If the file cannot be opened, a start that
+`true`), and `logList` shows its file once it is open. A start while an earlier start's file is
+still being opened waits for that open the same way, and replies `"starting": true` too if it is
+slow. If the file cannot be opened, a start that
 waited replies `open_failed`; after `"starting": true` the recording ends on its own (`getState`
 `recording` goes `false`) and the device shows "Error opening logfile!".
 
