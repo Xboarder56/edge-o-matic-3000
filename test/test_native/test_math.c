@@ -172,6 +172,13 @@ void test_toast_wrap_long_word_stays_within_the_line_buffer(void);
 void test_toast_wrap_never_exceeds_the_line_and_loses_no_text(void);
 void test_toast_wrap_matches_the_old_layout_where_that_was_sound(void);
 
+// test_config_rename.c
+void test_rename_every_old_key_keeps_its_value_and_type(void);
+void test_rename_false_and_out_of_range_values_are_carried_as_they_are(void);
+void test_rename_new_key_wins_when_both_are_present(void);
+void test_rename_current_file_is_left_alone(void);
+void test_rename_ignores_anything_but_an_object(void);
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -199,6 +206,13 @@ int main(void) {
     RUN_TEST(test_schema_json_reports_a_buffer_that_is_too_small);
     RUN_TEST(test_schema_every_setting_fits_one_page_with_its_help);
     // end of test_config_schema.c
+    // test_config_rename.c
+    RUN_TEST(test_rename_every_old_key_keeps_its_value_and_type);
+    RUN_TEST(test_rename_false_and_out_of_range_values_are_carried_as_they_are);
+    RUN_TEST(test_rename_new_key_wins_when_both_are_present);
+    RUN_TEST(test_rename_current_file_is_left_alone);
+    RUN_TEST(test_rename_ignores_anything_but_an_object);
+    // end of test_config_rename.c
     // test_redact.c
     RUN_TEST(test_redact_config_get_prints_stars);
     RUN_TEST(test_redact_every_occurrence);

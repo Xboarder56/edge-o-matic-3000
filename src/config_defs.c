@@ -10,6 +10,7 @@
 #include "system/event_manager.h"
 #include "ui/toast.h"
 #include "util/arousal_limit.h"
+#include "util/config_rename.h"
 #include "util/i18n.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -405,48 +406,9 @@ static void _validate_config(config_t* cfg) {
     eom_hal_set_sensor_sensitivity(cfg->sensor_sensitivity);
 }
 
-// Settings renamed during the 2.1.1 test builds (2.1.1-dev.N), old name first. None was in a
-// release, so the file version stays as it is: a version bump would make older firmware refuse
-// the file. A config file from such a build keeps its value under the new name; it then goes
-// through the same reading and range checks as the new key, so nothing here bypasses a limit.
-// The value types match (number to number, bool to bool).
-static const struct {
-    const char* old_key;
-    const char* new_key;
-} _renamed_keys[] = {
-    { "arousal_peak_gate", "arousal_peak_min_amplitude" },
-    { "arousal_trough_relax_s", "arousal_drift_follow_s" },
-    { "arousal_count_rising", "arousal_early_stop" },
-    { "od_rebaseline_ms", "od_auto_rezero_ms" },
-    { "od_rebaseline_all_states", "od_auto_rezero_before_orgasm" },
-};
-
-// Old key present and new key absent: the value moves to the new key. Old key and new key both
-// present: the new one wins and the old one is dropped. The old keys leave the file at the next
-// save, which writes from the settings, not from this JSON.
-static void _rename_old_keys(cJSON* root) {
-    for (size_t i = 0; i < sizeof(_renamed_keys) / sizeof(_renamed_keys[0]); i++) {
-        const char* old_key = _renamed_keys[i].old_key;
-        const char* new_key = _renamed_keys[i].new_key;
-        if (!cJSON_HasObjectItem(root, old_key)) continue;
-
-        if (cJSON_HasObjectItem(root, new_key)) {
-            cJSON_DeleteItemFromObject(root, old_key);
-            continue;
-        }
-
-        cJSON* item = cJSON_DetachItemFromObject(root, old_key);
-        if (item == NULL) continue;
-        if (!cJSON_AddItemToObject(root, new_key, item)) {
-            cJSON_Delete(item);
-            continue;
-        }
-        ESP_LOGI(TAG, "Config: %s is now %s, value kept", old_key, new_key);
-    }
-}
-
 static void _migrate_config(cJSON* root) {
-    _rename_old_keys(root);
+    // Before the versioned migrations, so it applies whatever the file version.
+    config_rename_old_keys(root);
 
     migration_result_t ret = config_system_migrate(root);
     ESP_LOGI(TAG, "Config migrated with status: %d", ret);
