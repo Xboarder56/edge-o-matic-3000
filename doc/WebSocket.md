@@ -170,7 +170,7 @@ again after changing those. `configSet` corrects an out-of-range value instead o
 
 ```json
 "configSchema": {
-    "nonce": 5, "total": 60, "offset": 0, "count": 26, "next": 26,
+    "nonce": 5, "total": 61, "offset": 0, "count": 26, "next": 26,
     "items": [
         {"key": "wifi_ssid", "type": "string", "default": "", "maxLen": 64, "help": "Your WiFi SSID."},
         {"key": "wifi_key", "type": "string", "default": "", "maxLen": 64, "secret": true, "help": "…"},
@@ -516,7 +516,7 @@ sample it is and carries the rest of what a row of an SD-card recording holds:
 |---|---|---|
 |seq|Numeric|Number of the control sample this frame describes, counted from 1 at power-on; one more for every sample the control loop takes. A step of more than 1 between two frames means that many samples minus one were not sent to you (your rate is lower than the sample rate, or the device or network was busy). The same number twice is the same sample sent again.|
 |sampleMs|Numeric|Time of that sample, on the same clock as `millis`. `millis` is when the frame was built, a moment later. Rows of a recording are timed by this clock: the recording's `millis` column is `sampleMs` minus the time the recording started.|
-|threshold|Numeric|The limit arousal was compared with in that sample: `sensitivity_threshold` plus the offset a plugin has set, never less than 10. This is the recording's `sensitivity_threshold` column. `getState` reports the configured `sensitivity_threshold` without the offset.|
+|threshold|Numeric|The limit arousal was compared with in that sample: `sensitivity_threshold` plus the offset a plugin has set, never less than 10 and, when `arousal_limit_floor_percent` (Limit Floor) is above 0, never less than that percentage of `sensitivity_threshold`; the floor only holds back an offset that lowers the limit (doc/Configuration.md, "Limit Floor"). This is the recording's `sensitivity_threshold` column. `getState` reports the configured `sensitivity_threshold` without the offset.|
 |detectMode|String|`"R"` if the orgasm detector's last detection was by rhythm, `"S"` if by sustained clench (and before any detection): the recording's `detect_mode_used` column.|
 |ctl|String|What automatic mode is doing: `"running"` (motor on, watching the limit), `"cooldown"` (motor stopped after a denial) or `"resuming"` (motor restarted, `arousal_holdoff_ms` not over yet). Only automatic mode changes it; in manual and plugin mode it keeps its last value, so read it together with `runMode`.|
 |ctlLeftMs|Numeric|Milliseconds of cooldown left at that sample: `cooldown_delay_ms` plus the random extra time drawn for this cooldown (up to `cooldown_random_ms`), minus the time spent. A squeeze that takes arousal over the limit during the cooldown starts it again. 0 when not in an automatic-mode cooldown.|
