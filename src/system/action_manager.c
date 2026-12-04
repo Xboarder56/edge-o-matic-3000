@@ -32,6 +32,33 @@ static list_t _plugins = LIST_DEFAULT();
 #define PLUGIN_DIR "plugins"
 #define PLUGINCFG_DIR "plugincfg"
 
+/**
+ * An install sets the old plugin.json aside as plugin.prev while the new one takes its place
+ * (src/api/plugins.c). A power cut between the two renames leaves only plugin.prev: put it back,
+ * so the plugin that was installed before still loads.
+ */
+static void restore_previous(const char* file) {
+    struct stat st;
+    if (stat(file, &st) == 0) return;
+
+    size_t len = strlen(file);
+    char* prev = malloc(len + 1);
+    if (prev == NULL) return;
+
+    memcpy(prev, file, len + 1);
+    strcpy(prev + len - strlen(".json"), ".prev"); // file ends in "plugin.json"
+
+    if (stat(prev, &st) == 0) {
+        if (rename(prev, file) == 0) {
+            ESP_LOGW(TAG, "Restored %s from an install that did not finish", file);
+        } else {
+            ESP_LOGE(TAG, "Could not restore %s from %s", file, prev);
+        }
+    }
+
+    free(prev);
+}
+
 void action_manager_load_all_plugins(void) {
     DIR* d;
     struct dirent* dir;
@@ -59,6 +86,7 @@ void action_manager_load_all_plugins(void) {
                 char* file = NULL;
                 asiprintf(&file, "%s/%s/plugin.json", path, dir->d_name);
                 if (file != NULL) {
+                    restore_previous(file);
                     FILE* probe = fopen(file, "r");
                     if (probe != NULL) {
                         fclose(probe);

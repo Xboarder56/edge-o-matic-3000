@@ -215,8 +215,9 @@ static bool _verify_file(void) {
 /**
  * Put the finished file in place. FAT cannot rename onto an existing file, so the old one steps
  * aside first and comes back if the new one cannot take its place. A power cut between the two
- * renames leaves the old file as plugin.prev and no plugin.json: the plugin is then not loaded
- * until it is installed again.
+ * renames leaves the old file as plugin.prev and no plugin.json: the next start puts it back
+ * (action_manager_load_all_plugins). A plugin loaded from a flat /plugins/<name>.json file is not
+ * restored that way.
  */
 static bool _put_in_place(void) {
     char backup[INSTALL_PATH_MAX];
