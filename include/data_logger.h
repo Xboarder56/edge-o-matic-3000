@@ -56,6 +56,13 @@ uint32_t data_logger_get_dropped(void);
  */
 uint32_t data_logger_get_writer_stack_free(void);
 
+/**
+ * @brief Least free stack, in bytes, any recording's writer task has had since power-on, the
+ *        card's error paths included (0 before the first writer ran). Updated while the writer
+ *        runs, so a writer stuck on the card is counted too. Safe from any task.
+ */
+uint32_t data_logger_get_writer_stack_min(void);
+
 typedef enum {
     DATA_LOGGER_OK,
     DATA_LOGGER_NO_SD,

@@ -46,6 +46,10 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
     // Rows the open (or last) recording lost because the card fell behind (2.1.1).
     cJSON_AddNumberToObject(response, "recordingDropped", data_logger_get_dropped());
+    // Least free stack of the recording writer since power-on, bytes; 0 before the first (2.1.1).
+    cJSON_AddNumberToObject(
+        response, "recordingWriterStackMin", data_logger_get_writer_stack_min()
+    );
 
     cJSON* lock = cJSON_AddObjectToObject(response, "lock");
     cJSON_AddBoolToObject(lock, "locked", control_lock_is_locked());

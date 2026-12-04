@@ -1061,6 +1061,9 @@ async def recording(url):
         state = await ask(ws, "getState")
         check("getState has recordingDropped 0", state.get("recordingDropped") == 0,
               state.get("recordingDropped"))
+        check("getState has recordingWriterStackMin (opened, so above 0)",
+              isinstance(state.get("recordingWriterStackMin"), int) and
+              state.get("recordingWriterStackMin") > 0, state.get("recordingWriterStackMin"))
         reply = await ask(ws, "recordingStop", {"nonce": 33})
         check("stop", reply.get("recording") is False and "code" not in reply and
               reply.get("nonce") == 33 and reply.get("name") == name, reply)

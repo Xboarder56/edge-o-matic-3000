@@ -44,7 +44,7 @@ enum {
     // a card that worked; a card error adds an ESP_LOGE (a second full vfprintf: NEWLIB_NANO_FORMAT
     // is off) inside sdspi, nested under the writer's own fprintf, so this has 2 KB more. Taken
     // from the heap only while a recording is open. recordingStop reports the margin measured on
-    // the device (writerStackFree).
+    // the device (writerStackFree), getState the least since power-on (recordingWriterStackMin).
     WRITER_STACK_BYTES = 6144,
     // data_logger_request: how long a stop waits on the WebSocket task for the writer to finish
     // saving, at most, before it replies "saving", and a start for it to open the file before it
@@ -109,6 +109,10 @@ static struct {
     bool ok;      // the file is open and has its header
     char name[48];
 } last_open;
+
+// Under marker_lock: least free stack any writer has had since power-on, in bytes; 0 before the
+// first writer ran. Each writer updates it as it goes, so a writer stuck on the card still counts.
+static uint32_t writer_stack_min;
 
 // Under marker_lock: number of the last writer started, 0 before the first.
 static uint32_t writer_seq;
@@ -205,6 +209,15 @@ static void on_event(
     if (marker) add_markers(marker);
 }
 
+// On the writer: note how much stack it has never used, for data_logger_get_writer_stack_min.
+static uint32_t note_stack(void) {
+    uint32_t stack_free = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    portENTER_CRITICAL(&marker_lock);
+    if (writer_stack_min == 0 || stack_free < writer_stack_min) writer_stack_min = stack_free;
+    portEXIT_CRITICAL(&marker_lock);
+    return stack_free;
+}
+
 /**
  * On the writer, holding the bus: choose the name, open the file and write the header. NULL, with
  * the reason logged, if any of it fails.
@@ -275,6 +288,7 @@ static void writer_task(void* arg) {
     last_open.ok = ok;
     strlcpy(last_open.name, ok ? recording_name : "", sizeof(last_open.name));
     portEXIT_CRITICAL(&marker_lock);
+    note_stack();
 
     int64_t last_sync_us = esp_timer_get_time();
     for (;;) {
@@ -302,11 +316,12 @@ static void writer_task(void* arg) {
                 portEXIT_CRITICAL(&marker_lock);
             }
         }
+        note_stack();
         if (stopping) break;
     }
 
     free(writer.ring.rows);
-    uint32_t stack_free = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    uint32_t stack_free = note_stack();
     portENTER_CRITICAL(&marker_lock);
     last_closed.seq = writer.seq;
     last_closed.saved = ok;
@@ -436,20 +451,30 @@ static void closing_tick(void) {
 
     portENTER_CRITICAL(&marker_lock);
     uint32_t dropped = last_dropped;
+    uint32_t stack_min = writer_stack_min;
     portEXIT_CRITICAL(&marker_lock);
     if (dropped && opened) {
         ESP_LOGW(TAG, "%u rows dropped: the card fell behind", (unsigned)dropped);
     }
-    ESP_LOGI(TAG, "Writer stack: %u bytes never used", (unsigned)stack_free);
 
     if (saved) {
+        ESP_LOGI(TAG, "Writer stack: %u bytes never used", (unsigned)stack_free);
         if (!closing.quiet) ui_toast("%s", _("Recording stopped."));
     } else if (!opened) {
         // Stopped before the writer found it could not open the file (the writer logged why).
-        ESP_LOGE(TAG, "The recording file could not be opened");
+        ESP_LOGE(
+            TAG, "The recording file could not be opened; writer stack: %u bytes never used",
+            (unsigned)stack_free
+        );
         if (!closing.failure_shown) ui_toast("%s", _("Error opening logfile!"));
     } else {
-        ESP_LOGE(TAG, "Failed to save complete recording");
+        // The margin on the card's error path (sdspi logs under the writer's own fprintf).
+        ESP_LOGE(
+            TAG,
+            "Failed to save complete recording; writer stack: %u bytes never used (%u least since "
+            "power-on)",
+            (unsigned)stack_free, (unsigned)stack_min
+        );
         if (!closing.failure_shown) ui_toast("%s", _("Recording save error!"));
     }
 }
@@ -599,6 +624,13 @@ uint32_t data_logger_get_writer_stack_free(void) {
     uint32_t stack_free = last_closed.stack_free;
     portEXIT_CRITICAL(&marker_lock);
     return stack_free;
+}
+
+uint32_t data_logger_get_writer_stack_min(void) {
+    portENTER_CRITICAL(&marker_lock);
+    uint32_t stack_min = writer_stack_min;
+    portEXIT_CRITICAL(&marker_lock);
+    return stack_min;
 }
 
 bool data_logger_get_recording_name(char* out, size_t size) {

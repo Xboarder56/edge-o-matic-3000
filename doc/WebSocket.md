@@ -445,6 +445,7 @@ connecting without waiting for `readings`. Supports `nonce`.
 |pluginControl|Boolean|A plugin holds motor control|
 |recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
 |recordingDropped|Numeric|Since 2.1.1 (feature `recordingControl`): rows the running recording has lost, or else the last one since power-on, because the SD card fell more than about 1.3 s (at 100 Hz; 3.8 s at the usual 34 Hz) behind. Normally 0. A lost row's events and marks go into the next row, so the file shows a gap in `millis` but no lost event.|
+|recordingWriterStackMin|Numeric|Since 2.1.1 (feature `recordingControl`): the least free stack, in bytes, any recording's writer task has had since power-on, the card's error paths included; 0 before the first recording. A diagnostic: the stack is 6144 bytes, and a figure under about 512 is worth reporting.|
 |calibration|Object|Only present after "Calibrate Limit" (Edging Settings) has reached its result since power-on (since 2.1.1, feature `calibration`): `{"rest", "noise", "squeeze", "suggested"}` in sensor counts, `"pickup"` (noise with the motor running; absent if the motor check was skipped or stopped) and `"applied"` (the suggested limit was made the Arousal Limit). See doc/Configuration.md, "Calibrating your limit".|
 |lock|Object|`{"locked": bool, "reason": string}`: the button/encoder lock|
 |detection|Object|`{"armed": bool, "state": string}`: orgasm detection|
