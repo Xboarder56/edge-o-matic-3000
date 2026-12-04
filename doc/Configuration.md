@@ -173,7 +173,7 @@ What to know:
 | `od_rhythmic_interval_variance_ms` | 200 | How regular the series must be. |
 | `od_rhythmic_timeout_ms` | 1500 | No contraction for this long: back to the sustained path. |
 | `od_recovery_ms` | 3000 | Time back at the baseline after a detection before the detector is idle again. |
-| `od_auto_rezero_ms` | 0 | Un-stick the detector, see below. 0 off; otherwise 30000 or more. |
+| `od_auto_rezero_ms` | 0 | Auto Re-zero: un-stick the detector, see below. 0 off; otherwise 30000 or more. Orgasm Settings: "Auto Re-zero" (Off, 1 min, 2 min, 5 min). |
 | `od_auto_rezero_before_orgasm` | false | Also re-zero before an orgasm has been reported. |
 | `od_clench_arousal_boost` | false | While a clench is detected, add to arousal (so a clench brings the stop sooner). This is the only way the detector affects the motor. |
 | `od_clench_arousal_boost_amount` | 5 | 0-50. See the timing table. |
@@ -217,6 +217,11 @@ Side effect when on: if a single orgasm lasts longer than that time, and its con
 for about 10 seconds and then resume, the detector reports them as a new event (extra
 `EVT_EDGE_START`, possibly a second `EVT_ORGASM_START`). A longer value makes that less likely.
 Leave it off if a plugin counts orgasm events.
+
+On the device it is **Auto Re-zero** in Orgasm Settings, after "Recovery Time": Off, 1 min,
+2 min or 5 min. Any other time set in the config file or over the API (90000, say) stays as it
+is: the input then opens on an extra row, "Keep 90 s", and the value only changes if you pick one
+of the other rows. `od_auto_rezero_before_orgasm` is not in the menu.
 
 ## Recording
 

@@ -75,7 +75,8 @@ boost now follow real time instead of the number of control-loop passes, at the 
   slower below 50 (at 34, about 61 s before and about 85 s now).
 - Arousal starts at 0 at power-on instead of jumping to the resting pressure, and stops at 65535
   instead of wrapping around.
-- **New setting `od_auto_rezero_ms`, off (0) by default** (config file or `configSet`): un-sticks
+- **New setting `od_auto_rezero_ms`, off (0) by default** (Orgasm Settings: "Auto Re-zero", with
+  Off, 1 min, 2 min and 5 min; any time from 30 s in the config file or `configSet`): un-sticks
   the orgasm detector. The detector measures clenches against the resting pressure; once the
   resting pressure has moved up (re-inflating, a change of position) it can stay in its "detected"
   state for the rest of the session and report nothing more. With a value of 30000 or more

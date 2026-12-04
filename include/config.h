@@ -242,6 +242,8 @@ extern config_t Config;
 void config_enqueue_save(long save_at_ms);
 bool get_config_value(const char* option, char* buffer, size_t len);
 bool set_config_value(const char* option, const char* value, bool* require_reboot);
+// Shortest od_auto_rezero_ms other than 0 that the config check accepts for these settings.
+int config_od_auto_rezero_min_ms(const config_t* cfg);
 
 // TODO: These should be calculated values based on HAL, which works everywhere *BUT*
 //       on chart rendering, where we're statically initializing our data array. That

@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "ui/menu.h"
 #include "util/unit_str.h"
+#include <stdio.h>
 
 static const char* TAG = "orgasm_settings_menu";
 
@@ -33,6 +34,85 @@ static const ui_input_select_t DETECT_MODE_INPUT = {
     ),
     .input.help = OD_MODE_HELP,
 };
+
+// ---- Auto Re-zero Select
+//
+// od_auto_rezero_ms as a choice of times instead of a number of milliseconds. The config file and
+// the API accept any time from 30 s up, so the setting can hold a value that is not one of the
+// choices (90000, say). Such a value gets a row of its own, "Keep 90 s", which is the row shown
+// when the input opens, and saving that row writes nothing. The setting therefore only changes
+// when one of the other rows is chosen.
+//
+// The input works on rezero_choice, not on the setting, so that the UI code never writes the
+// value by itself; on_rezero_select() does, and only for a real choice.
+
+#define REZERO_PRESETS 4
+#define REZERO_KEEP (-1)
+
+static char rezero_keep_label[24];
+static int rezero_choice;
+
+static ui_input_select_option_t rezero_options[REZERO_PRESETS + 1] = {
+    { .label = "Off", .ival = 0, .value = NULL },
+    { .label = "1 min", .ival = 60000, .value = NULL },
+    { .label = "2 min", .ival = 120000, .value = NULL },
+    { .label = "5 min", .ival = 300000, .value = NULL },
+    { .label = rezero_keep_label, .ival = REZERO_KEEP, .value = NULL },
+};
+
+static void on_rezero_select(
+    const ui_input_select_option_t* option, int final, UI_INPUT_ARG_TYPE arg
+) {
+    if (!final || option->ival == REZERO_KEEP) return;
+
+    int ms = option->ival;
+    // The same lower limit as the config check, which runs when the file is loaded or a client
+    // sets a value but not for a change made here.
+    if (ms != 0 && ms < config_od_auto_rezero_min_ms(&Config)) {
+        ms = config_od_auto_rezero_min_ms(&Config);
+    }
+    Config.od_auto_rezero_ms = ms;
+    on_config_save(ms, final, arg);
+}
+
+static ui_input_select_t AUTO_REZERO_INPUT = {
+    SelectInputValues(
+        "Auto Re-zero", &rezero_choice, &rezero_options, REZERO_PRESETS, on_rezero_select
+    ),
+    .input.help = OD_AUTO_REZERO_MS_HELP,
+};
+
+// Bring the rows in line with the setting as it is now. Called each time the input is opened: a
+// client can change the setting while this menu is on screen.
+static void rezero_refresh(void) {
+    int ms = Config.od_auto_rezero_ms;
+
+    AUTO_REZERO_INPUT.option_count = REZERO_PRESETS;
+    rezero_choice = ms;
+    for (int i = 0; i < REZERO_PRESETS; i++) {
+        if (rezero_options[i].ival == ms) return;
+    }
+
+    if (ms % 60000 == 0) {
+        snprintf(rezero_keep_label, sizeof(rezero_keep_label), "Keep %d min", ms / 60000);
+    } else if (ms % 1000 == 0) {
+        snprintf(rezero_keep_label, sizeof(rezero_keep_label), "Keep %d s", ms / 1000);
+    } else {
+        // Tenths of a second, so that the longest label still fits the input (17 characters).
+        snprintf(
+            rezero_keep_label, sizeof(rezero_keep_label), "Keep %d.%d s", ms / 1000,
+            (ms % 1000) / 100
+        );
+    }
+    rezero_choice = REZERO_KEEP;
+    AUTO_REZERO_INPUT.option_count = REZERO_PRESETS + 1;
+}
+
+static void
+on_rezero_open(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
+    rezero_refresh();
+    ui_menu_cb_open_input(m, item, arg);
+}
 
 // ---- Toggle Inputs
 
@@ -184,6 +264,8 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
 
     // Recovery and boost
     ui_menu_add_input(m, (ui_input_t*)&RECOVERY_MS_INPUT);
+    ui_menu_item_t* rezero_item = ui_menu_add_input(m, (ui_input_t*)&AUTO_REZERO_INPUT);
+    if (rezero_item != NULL) rezero_item->on_select = on_rezero_open;
     ui_menu_add_input(m, (ui_input_t*)&CLENCH_BOOST_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&CLENCH_BOOST_AMOUNT_INPUT);
 }

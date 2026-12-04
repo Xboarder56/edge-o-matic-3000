@@ -239,6 +239,19 @@ static void _clamp(int* value, int min, int max, const char* name) {
 
 #define CLAMP(field, min, max) _clamp(&cfg->field, min, max, #field)
 
+// Shortest od_auto_rezero_ms other than 0 (off). Anything shorter than 30 s could end DETECTED
+// while an orgasm is still going on. With od_auto_rezero_before_orgasm it must also leave the
+// sustained fallback time, and a second on top, to pass first.
+int config_od_auto_rezero_min_ms(const config_t* cfg) {
+    int min_ms = 30000;
+    if (cfg->od_auto_rezero_before_orgasm && cfg->od_sustained_fallback_ms > min_ms - 1000) {
+        min_ms = cfg->od_sustained_fallback_ms > INT_MAX - 1000
+                     ? INT_MAX
+                     : cfg->od_sustained_fallback_ms + 1000;
+    }
+    return min_ms;
+}
+
 static void _validate_ranges(config_t* cfg) {
     // Matches orgasm_control_set_arousal_threshold(); arousal is a 16-bit value.
     CLAMP(sensitivity_threshold, 10, 65535);
@@ -285,20 +298,12 @@ static void _validate_ranges(config_t* cfg) {
     CLAMP(od_rhythmic_timeout_ms, 0, INT_MAX);
     CLAMP(od_arousal_gate_percent, 0, 100);
     CLAMP(od_recovery_ms, 0, INT_MAX);
-    // 0 is off. Anything shorter than 30 s could end DETECTED while an orgasm is still going on.
-    // With od_auto_rezero_before_orgasm it must also leave the sustained fallback time, and a second
-    // on top, to pass first. A value raised for that reason stays raised when
-    // od_auto_rezero_before_orgasm is turned off again: the original value is not kept anywhere, and
-    // the longer time is valid and the more cautious of the two.
+    // 0 is off; otherwise at least config_od_auto_rezero_min_ms(). A value raised because of
+    // od_auto_rezero_before_orgasm stays raised when that is turned off again: the original value
+    // is not kept anywhere, and the longer time is valid and the more cautious of the two.
     CLAMP(od_auto_rezero_ms, 0, INT_MAX);
     if (cfg->od_auto_rezero_ms != 0) {
-        int min_ms = 30000;
-        if (cfg->od_auto_rezero_before_orgasm && cfg->od_sustained_fallback_ms > min_ms - 1000) {
-            min_ms = cfg->od_sustained_fallback_ms > INT_MAX - 1000
-                         ? INT_MAX
-                         : cfg->od_sustained_fallback_ms + 1000;
-        }
-        CLAMP(od_auto_rezero_ms, min_ms, INT_MAX);
+        CLAMP(od_auto_rezero_ms, config_od_auto_rezero_min_ms(cfg), INT_MAX);
     }
     // Same range as the menu. Larger values turned one clench into an instant denial.
     CLAMP(od_clench_arousal_boost_amount, 0, 50);
