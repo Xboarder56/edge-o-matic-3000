@@ -48,7 +48,7 @@ build supports (since 2.1.1):
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
-                 "pluginInstall", "logGet"],
+                 "pluginInstall", "logGet", "serialCmd"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -194,24 +194,105 @@ is not a string, a `help` that is not a boolean), `not_found` (no setting with t
 `no_memory`. A reply with an error has no `items`.
 
 
-### `serialCmd`	
-Execute a string as a serial command.
+### `serialCmd`
+Since 2.1.1 (`info.features`: `serialCmd`). Runs one **read-only** command of the device's
+console and replies with what it printed: the files on the SD card, the settings as the device
+holds them, tasks and memory. It is meant for finding out what a device is doing without taking
+the card out. `tools/ws-stress/ws_contract.py <device-ip> --serial` checks all of it.
+
+**Off unless the owner turns it on at the device.** `serialCmd` works only while Remote Console
+is on: Networking > Remote Console in the device's menu, or `"remote_console_enabled": true` in
+`config.json` on the SD card ([Configuration.md](Configuration.md), "Remote Console"). The
+setting cannot be changed over the WebSocket or by a plugin (see `configSet`). While it is off,
+every `serialCmd` is answered with `"code": "remote_console_off"` and nothing of the request is
+looked at.
+
+The WebSocket has no password. With Remote Console on, anyone on your network can list the SD
+card and read the text files on it (32 KB or smaller), plugin files and old copies of
+`config.json` included. The Wi-Fi password and a file with a private key are never sent (see
+below). Leave it off when you do not need it.
 
 **Arguments:**
 
 |Argument|Type|Description|
 |---|---|---|
-|cmd|String|Command to execute|
+|cmd|String|One command line: 1 to 200 bytes, no line breaks or other control characters, at most 14 words. Quotes and `\` work as on the console (`ls "my folder"`)|
 |nonce|Numeric|Returned in response|
+
+**Commands.** Only these run. The list is a list of what is allowed: a console command added to
+the firmware later is not reachable here until it is put on it.
+
+|Command|Prints|
+|---|---|
+|`help`, `help <command>`|The console's commands. It lists all of them, also those that cannot be run here|
+|`echo <words>`|Its words, one per line|
+|`pwd`|The SD card's folder. Every command starts there; nothing is kept between commands|
+|`ls`, `ls <folder>`|The files and folders in a folder of the card|
+|`cat <file>`|A text file of the card, 32768 bytes at most|
+|`system tasklist`|Every task with the least free stack it has had, and the heap|
+|`system time`|The device's clock|
+|`config list`|All settings, as the device holds them (JSON)|
+|`config get <key>`|One setting|
+
+Everything else is refused with `"code": "not_allowed"`, and the error text names the reason and
+the list above. That covers every command that changes something (`cd`, `mkdir`, `rm`, `fget`,
+`fput`, `load`, `config set`, `config save`, `config load`, `system restart`, `system color`,
+`system screenshot`), the I2C commands (`bus scan`, `bus read`, `bus write`, `bus writestr`),
+`run`, the console's one-letter short names, output to a file (`>`, `>>`), options (`cat -b`), a
+path with `..` in it, and arguments a command does not take. To change settings use `configSet`;
+to put a plugin on the card use `pluginInstall`; recordings are downloaded with `logGet`.
+
+**What is sent.** The first 3072 bytes of the output; more is cut off and the reply has
+`"truncated": true`. Bytes that are not valid UTF-8 text arrive as `?`. The Wi-Fi password is
+replaced by `********` wherever it appears: in `config list`, `config get wifi_key` and in any
+file. `cat` sends no file that is not text (`binary_file`) and no file with a private key in it
+(`private_key`): the HTTPS server's key is a file on the card.
+
+**Response:**
+
+|Parameter|Type|Description|
+|---|---|---|
+|text|String|What the command printed|
+|exit|Numeric|The console's result: 0 if the command succeeded, otherwise not (-1: it failed, and `text` says why; 1: wrong arguments)|
+|stackFree|Numeric|Bytes of its 8192-byte stack the command never used (for the firmware's developers)|
+|truncated|Boolean|Present and `true` if the output was cut at 3072 bytes|
+|nonce|Numeric|Same as initial request|
 
 **Example:**
 ```json
 "serialCmd": {
-    "cmd": "external enable",
+    "cmd": "config get motor_max_speed",
     "nonce": 1234
 }
 ```
- 
+```json
+"serialCmd": {
+    "nonce": 1234,
+    "exit": 0,
+    "stackFree": 5216,
+    "text": "128\n"
+}
+```
+
+A reply with an error has no `text`. Refused with `code`:
+
+|Code|When|
+|---|---|
+|`remote_console_off`|Remote Console is off (the default)|
+|`invalid_argument`|No `cmd`, not a string, empty, over 200 bytes, a control character in it, or more than 14 words|
+|`not_allowed`|The command, or the way it was written, is not on the list|
+|`no_sd`|`ls` or `cat` without an SD card|
+|`session_active`|`cat` while automatic or plugin mode is running or the motor is on (the card is needed; `ls` and the other commands still work)|
+|`recording_active`|`cat` while a recording is being written|
+|`too_large`|`cat` of a file over 32768 bytes; the reply has `size` and `maxSize`|
+|`binary_file`|`cat` of a file that is not text|
+|`private_key`|`cat` of a file with a private key in it|
+|`low_memory`|Less than 40960 bytes of memory are free (the reply has `freeHeap` and `minFreeHeap`): a command needs up to 22 KB for a moment, and the device comes first. Try again later|
+|`timeout`|No result within 10 seconds. The command is left to end by itself; until it has, `serialCmd` answers `busy`|
+|`busy`|An earlier command that timed out is still running|
+|`updating`|A firmware update is running|
+|`no_memory`|The device could not build the reply|
+
 
 ### `getWiFiStatus`
 Since 2.1.1. Returns the Wi-Fi status (same fields as the `wifiStatus` message) in the reply.
@@ -537,23 +618,26 @@ A listing of the current configuration.
  
 
 ### `serialCmd`
-The response from a serial command.
+The response from a console command (see `serialCmd` under Server Commands for all fields and
+error codes).
 
 **Parameters:**
 
 |Parameter|Type|Description|
 |---|---|---|
 |text|String|Output text from command|
+|exit|Numeric|0 if the command succeeded|
 |nonce|Numeric|Same as initial request|
 
 **Example:**
 ```json
 "serialCmd": {
     "nonce": 1234,
-    "text": "Enabled external bus\nOK\n”
+    "exit": 0,
+    "text": "Time: Fri Dec  4 09:30:00 2026\n"
 }
 ```
- 
+ 
 
 ### `wifiStatus`
 The current Wi-Fi connection status.

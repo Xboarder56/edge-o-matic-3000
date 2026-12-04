@@ -33,6 +33,12 @@ restarts the device or touches files.
   the motor off and no recording running it reads the smallest recording on the card twice and
   compares; otherwise it only checks that the device refuses.
     python ws_contract.py <device-ip> --logs
+  Remote console check (firmware with the "serialCmd" feature). Read-only: it checks that the
+  Remote Console setting cannot be changed over the WebSocket, and then either that serialCmd is
+  refused (setting off, the default) or, with the setting turned on at the device, that the
+  read-only commands answer, that the Wi-Fi password is not in their output and that every
+  other console command is refused. It reports the least free stack a command left.
+    python ws_contract.py <device-ip> --serial
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
@@ -680,6 +686,174 @@ async def logs(url):
     return check.ok
 
 
+# Console commands serialCmd must refuse: everything that changes something, the I2C bus, batch
+# files, one-letter aliases, output to a file, paths that leave the card.
+SERIAL_REFUSED = (
+    "run", "run script.txt", "scan", "read 50 1", "write 50 1", "writestr 50 x", "bus",
+    "bus scan", "bus read 50 1", "bus write 50 1 2", "bus writestr 50 hello",
+    "rm config.json", "rm -r plugins", "mkdir ws-contract", "mkdir -p a/b", "fput x.txt",
+    "fget config.json", "cd plugins", "load app.mpk", "set wifi_on false",
+    "config set wifi_on false", "config s wifi_on false", "config save", "config w",
+    "config save other.json", "config load config.json", "config o config.json", "config",
+    "system", "system restart", "restart", "system color 255 0 0", "system color #ff0000",
+    "system screenshot", "system s", "tscode", "? ls", "e hi", "c p", "config p",
+    "config g od_mode", "system t", ". script.txt",
+    "echo hi > ws-contract.txt", "echo hi >> config.json", "config list > x.json", "ls > x",
+    "echo \">\" x", "cat ../config.json", "cat /../x", "ls ..", "ls plugins/../..",
+    "cat plugins\\\\..\\\\..\\\\x", "cat -b config.json", "cat -b", "ls -l", "cat", "cat a b",
+    "config get", "config get a b", "pwd x", "system tasklist x", "system time x",
+    "config list x",
+)
+
+
+async def serial(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has serialCmd", "serialCmd" in info.get("features", []),
+                     info.get("features")):
+            return False
+
+        config = await ask(ws, "configList")
+        enabled = config.get("remote_console_enabled")
+        if not check("configList has remote_console_enabled", isinstance(enabled, bool), enabled):
+            return False
+        item = (await ask(ws, "configSchema", {"key": "remote_console_enabled"})).get("items", [{}])
+        check("configSchema: a boolean, off by default, localOnly",
+              item and item[0].get("type") == "bool" and item[0].get("default") is False
+              and item[0].get("localOnly") is True, item[0] if item else item)
+
+        # The setting cannot be changed from here, in either direction and however it is spelled.
+        for args in ({"remote_console_enabled": not enabled},
+                     {"REMOTE_CONSOLE_ENABLED": not enabled},
+                     {"remote_console_enabled": 0 if enabled else 1},
+                     {"remote_console_enabled": "false" if enabled else "true"}):
+            reply = await ask(ws, "configSet", args)
+            check(f"configSet {json.dumps(args)} is refused", reply.get("code") == "local_only",
+                  reply)
+        after = (await ask(ws, "configList")).get("remote_console_enabled")
+        if not check("the setting is as it was", after == enabled, after):
+            print("  THE DEVICE'S REMOTE CONSOLE SETTING WAS CHANGED: set it back on the device")
+            return False
+
+        if not enabled:
+            for line in ("help", "ls", "config list", "system restart", "bus scan", ""):
+                reply = await ask(ws, "serialCmd", {"cmd": line, "nonce": 5})
+                check(f"off: {line!r} is refused", reply.get("code") == "remote_console_off"
+                      and "text" not in reply and reply.get("nonce") == 5, reply)
+            reply = await ask(ws, "serialCmd", {})
+            check("off: no arguments is refused the same way",
+                  reply.get("code") == "remote_console_off", reply)
+            print("  Remote Console is off (the default). To check the commands themselves, turn "
+                  "it on at the device (Networking > Remote Console) and run this again.")
+            return check.ok
+
+        stack = []
+
+        async def run(line):
+            reply = await ask(ws, "serialCmd", {"cmd": line, "nonce": 6}, timeout=15.0)
+            if isinstance(reply.get("stackFree"), int):
+                stack.append((reply["stackFree"], line))
+            return reply
+
+        def ran(reply):
+            return ("code" not in reply and isinstance(reply.get("text"), str)
+                    and isinstance(reply.get("exit"), int) and reply.get("nonce") == 6)
+
+        reply = await run("help")
+        check("help lists the console's commands", ran(reply) and "COMMANDS" in reply["text"],
+              reply)
+        reply = await run("echo one  \"two three\"")
+        check("echo prints its words", ran(reply) and reply["text"] == "one\ntwo three\n", reply)
+        reply = await run("pwd")
+        check("pwd is the card's folder", ran(reply) and reply["text"].startswith("/"), reply)
+        reply = await run("system time")
+        check("system time", ran(reply) and reply["text"].startswith("Time: "), reply)
+        reply = await run("system tasklist")
+        check("system tasklist shows tasks and their free stack",
+              ran(reply) and "High W" in reply["text"] and "Heap used" in reply["text"], reply)
+        if ran(reply):
+            print("  " + reply["text"].rstrip().replace("\n", "\n  "))
+        reply = await run("config get od_mode")
+        check("config get od_mode matches configList", ran(reply) and
+              reply["text"].strip() == str(config.get("od_mode")), reply)
+        reply = await run("config get wifi_key")
+        check("config get wifi_key shows no password", ran(reply) and
+              reply["text"].strip() in ("", "********"[:len(reply["text"].strip())]), "shown")
+        reply = await run("config get no_such_setting")
+        check("an unknown setting fails with exit -1", ran(reply) and reply["exit"] == -1, reply)
+        reply = await run("config list")
+        listed = None
+        if ran(reply) and "{" in reply["text"]:
+            try:
+                listed = json.loads(reply["text"][reply["text"].index("{"):])
+            except ValueError:
+                pass
+        if check("config list prints the settings", isinstance(listed, dict)
+                 and not reply.get("truncated"),
+                 f"{len(listed)} settings" if isinstance(listed, dict) else "not JSON"):
+            key = listed.get("wifi_key", "")
+            check("config list shows no password", key == "*" * len(key) and len(key) <= 8,
+                  "shown")
+            check("config list agrees with configList", all(
+                listed.get(k) == v for k, v in config.items() if k not in ("wifi_key", "_filename")),
+                [k for k, v in config.items() if k not in ("wifi_key", "_filename")
+                 and listed.get(k) != v][:5])
+
+        sd = (await ask(ws, "getSDStatus")).get("size", 0) > 0
+        state = await ask(ws, "getState")
+        reply = await run("ls")
+        if sd:
+            check("ls lists the card", ran(reply) and reply["exit"] == 0
+                  and "Directory contents" in reply["text"],
+                  f"{reply.get('text', '').count(chr(10))} lines" if ran(reply) else reply)
+            reply = await run("cat config.json")
+            if state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0:
+                check("cat is refused during a session", reply.get("code") == "session_active",
+                      reply)
+            elif state.get("recording"):
+                check("cat is refused while a recording runs",
+                      reply.get("code") == "recording_active", reply)
+            elif check("cat config.json prints the file", ran(reply) and reply["exit"] == 0,
+                       f"{len(reply.get('text', ''))} bytes, exit {reply.get('exit')}"):
+                # Whatever the file holds as its password must not be in the output.
+                shown = reply["text"].split('"wifi_key"', 1)
+                value = shown[1].split('"')[1] if len(shown) == 2 and '"' in shown[1] else ""
+                check("cat config.json shows no password", value == "*" * len(value), "shown")
+            reply = await run("cat no-such-file.txt")
+            check("a missing file fails with exit -1, or is refused in a session",
+                  (ran(reply) and reply["exit"] == -1) or reply.get("code") in
+                  ("session_active", "recording_active"), reply)
+        else:
+            check("ls without a card is refused", reply.get("code") == "no_sd", reply)
+
+        allowed = "help, echo, pwd, ls, cat, system tasklist, system time, config list, config get"
+        wrong = []
+        for line in SERIAL_REFUSED:
+            reply = await ask(ws, "serialCmd", {"cmd": line})
+            if reply.get("code") != "not_allowed" or "text" in reply or \
+                    allowed not in str(reply.get("error")):
+                wrong.append((line, reply.get("code")))
+        check(f"{len(SERIAL_REFUSED)} other console commands are refused (not_allowed)", not wrong,
+              wrong[:5])
+        for args in ({}, {"cmd": 5}, {"cmd": ""}, {"cmd": "ls\nrm x"}, {"cmd": "echo " + "x" * 200},
+                     {"cmd": "echo " + " ".join(str(i) for i in range(14))}):
+            reply = await ask(ws, "serialCmd", args)
+            check(f"arguments {str(args)[:40]} are refused", reply.get("code") ==
+                  "invalid_argument", reply.get("code"))
+
+        after = await ask(ws, "configList")
+        check("no setting changed", after == config,
+              [k for k in config if after.get(k) != config[k]][:5])
+        if stack:
+            low = min(stack)
+            check(f"least free stack of a command: {low[0]} bytes ({low[1]})", low[0] >= 1024,
+                  low)
+        reply = await ask(ws, "info", {"nonce": 81})
+        check("the connection is still usable", reply.get("nonce") == 81, reply.get("nonce"))
+    return check.ok
+
+
 async def read_schema(ws, help_texts=True):
     """All of configSchema: (items, replies, bytes of the largest reply)."""
     items, replies, largest, offset = [], 0, 0, 0
@@ -837,6 +1011,7 @@ def main():
     g.add_argument("--readings", action="store_true")
     g.add_argument("--plugin-install", action="store_true")
     g.add_argument("--logs", action="store_true")
+    g.add_argument("--serial", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -854,6 +1029,8 @@ def main():
         sys.exit(0 if asyncio.run(plugin_install(url)) else 1)
     if a.logs:
         sys.exit(0 if asyncio.run(logs(url)) else 1)
+    if a.serial:
+        sys.exit(0 if asyncio.run(serial(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

@@ -87,6 +87,21 @@ void test_transfer_upload_order_and_sizes(void);
 void test_transfer_limits_fit_the_frame(void);
 // end of test_transfer.c
 
+// test_console_policy.c
+void test_console_policy_allows_the_read_only_commands(void);
+void test_console_policy_refuses_every_other_command(void);
+void test_console_policy_refuses_wrong_arguments(void);
+void test_console_policy_refuses_output_to_a_file(void);
+void test_console_policy_keeps_paths_on_the_card(void);
+void test_console_policy_empty_and_odd_input(void);
+void test_console_policy_list_matches_the_table(void);
+void test_console_policy_names_the_file_of_cat(void);
+void test_console_printable_keeps_text_and_line_ends(void);
+void test_console_private_key_text_is_recognised(void);
+void test_console_sanitize_keeps_good_utf8(void);
+void test_console_sanitize_replaces_what_is_not_utf8(void);
+// end of test_console_policy.c
+
 // test_recording_csv.c
 void test_header_is_unchanged(void);
 void test_row_without_events(void);
@@ -155,6 +170,20 @@ void test_cal_clock_wrap(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_console_policy.c
+    RUN_TEST(test_console_policy_allows_the_read_only_commands);
+    RUN_TEST(test_console_policy_refuses_every_other_command);
+    RUN_TEST(test_console_policy_refuses_wrong_arguments);
+    RUN_TEST(test_console_policy_refuses_output_to_a_file);
+    RUN_TEST(test_console_policy_keeps_paths_on_the_card);
+    RUN_TEST(test_console_policy_empty_and_odd_input);
+    RUN_TEST(test_console_policy_list_matches_the_table);
+    RUN_TEST(test_console_policy_names_the_file_of_cat);
+    RUN_TEST(test_console_printable_keeps_text_and_line_ends);
+    RUN_TEST(test_console_private_key_text_is_recognised);
+    RUN_TEST(test_console_sanitize_keeps_good_utf8);
+    RUN_TEST(test_console_sanitize_replaces_what_is_not_utf8);
+    // end of test_console_policy.c
     // test_transfer.c
     RUN_TEST(test_transfer_plugin_names);
     RUN_TEST(test_transfer_log_names);

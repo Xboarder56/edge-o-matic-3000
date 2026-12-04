@@ -51,6 +51,20 @@ with the new contract test against reply shapes recorded from 2.1.0).
   3 KB (four with help texts, two without). It never contains the value of a setting; the Wi-Fi
   password is marked `"secret": true`. `tools/ws-stress/ws_contract.py --schema` checks it
   against `configList`.
+- **New setting `remote_console_enabled` ("Remote Console" in the Networking menu), off by
+  default, and the `serialCmd` command it switches on.** With it on, a program on your network
+  can run a few **read-only** console commands over the WebSocket: `help`, `echo`, `pwd`, `ls`,
+  `cat`, `system tasklist`, `system time`, `config list`, `config get`. Everything else is
+  refused: commands that change something, the I2C commands, `run`, output to a file. The Wi-Fi
+  password is sent as `********`; a file with a private key, or one that is not text, is not sent.
+  Note that the WebSocket has no password: while it is on, anyone on your network can read the
+  text files on the SD card.
+  The setting can be changed only at the device, in the menu or in `config.json` on the SD card
+  (`"remote_console_enabled": true`). `configSet` refuses it (`"code": "local_only"`) and so does
+  a plugin's `set_system_config`; `configSchema` marks it `"localOnly": true`.
+  `tools/ws-stress/ws_contract.py --serial` checks the setting, every refusal and the commands.
+- `system tasklist` (console) printed a free-stack column that was never filled in; it now
+  shows each task's least free stack. `config list` no longer leaks memory when it cannot print.
 - **Deeply nested messages are refused** (`"code": "nesting_too_deep"`) instead of parsed.
   More than 8 levels of `{`/`[` in one message never happens in a real command (they use two),
   but by the size of the parser's stack frames about 25 levels would overflow the server task's
