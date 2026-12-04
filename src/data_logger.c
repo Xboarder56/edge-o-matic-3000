@@ -726,7 +726,10 @@ static void request_tick(void) {
 
     if (action == RECORD_REQUEST_START) {
         if (logger_state.active) {
-            // Already recording.
+            // Already recording. One whose file is still being opened has no name yet: the
+            // requester waits for the open as for its own start, and replies "starting" if it
+            // takes too long, never OK without a name.
+            if (opening.pending) opened_seq = opening.seq;
         } else if (!sd_present()) {
             result = RECORD_RESULT_NO_SD;
         } else if (writer_running()) {
