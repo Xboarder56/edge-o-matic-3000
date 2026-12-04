@@ -290,6 +290,20 @@ lock.
 If you use an app or script that talks to the device over Wi-Fi, the commands and events it can
 use are in [WebSocket.md](WebSocket.md).
 
+### Remote Console
+
+**Networking > Remote Console** (off by default) lets a program on your network run a few
+read-only console commands over the WebSocket: list the SD card, read small text files on it,
+show the settings, tasks and memory. It can't change anything. Writing files, changing settings,
+restarting and the internal I2C commands are all refused.
+
+- It can only be turned on **at the device**: in this menu, or with `"remote_console_enabled": true`
+  in `config.json` on the SD card. An app can't turn it on, and neither can a plugin.
+- While it is on, **anyone on your network can read the text files on the SD card** (32 KB or
+  smaller), because the WebSocket has no password. The Wi-Fi password is always hidden, and the
+  HTTPS key file and non-text files are never sent.
+- Leave it off unless you need it. Details: [Configuration.md](Configuration.md), "Remote Console".
+
 ## Settings only in config.json
 
 Some settings have no menu item. Change them in `config.json` on the SD card (then restart), or
