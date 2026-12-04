@@ -160,7 +160,10 @@ memory, not measured on a device). A third change is in the code but is not buil
 version, until it has been tested on a device: the several hundred small parts of a loaded plugin
 (actions, arguments, conditions, names) taken from a few larger blocks instead of one block each.
 It would save another 2.6 KB for smart-lock, 1.6 KB for the Coyote driver and 0.9 KB for
-sensitivity-per-denial. A build turns it on with the flag `-DMTA_LOAD_ARENA=1`.
+sensitivity-per-denial. A build turns it on with the flag `-DMTA_LOAD_ARENA=1`. A plugin's file is
+now closed before the plugin is parsed, not after it is loaded, which leaves about 130 bytes more
+free at the point where loading needs the most; and a file whose size cannot be read is skipped
+with an error in the log.
 
 Example plugin. [`examples/plugins/adaptive-limit`](examples/plugins/adaptive-limit) is an example of
 a plugin that lowers the limit a little while edges come quickly and gives it back when they stop,

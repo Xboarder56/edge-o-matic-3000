@@ -88,6 +88,14 @@ void action_manager_load_plugin(const char* path) {
     fseek(f, 0, SEEK_END);
     fsize = ftell(f);
     rewind(f);
+
+    // ftell gives -1 if the size could not be read: the buffer and the read below must not be
+    // sized from that.
+    if (fsize < 0) {
+        ESP_LOGE(TAG, "Failed to read the size of plugin file: %s", path);
+        goto cleanup;
+    }
+
     buffer = (char*)malloc(fsize + 1);
 
     if (!buffer) {
@@ -97,6 +105,12 @@ void action_manager_load_plugin(const char* path) {
 
     result = fread(buffer, 1, fsize, f);
     buffer[fsize] = '\0';
+
+    // The file is not needed again. Closed here, its read buffer is not held while the plugin is
+    // parsed and loaded (the point of least free memory), and it is not open at the same time
+    // as the settings file below.
+    fclose(f);
+    f = NULL;
 
     if (result != fsize) {
         ESP_LOGE(TAG, "Failed to read entire plugin file: %s", path);
@@ -151,7 +165,7 @@ void action_manager_load_plugin(const char* path) {
                 long cfg_size = ftell(cfg_file);
                 rewind(cfg_file);
 
-                char* cfg_buffer = (char*)malloc(cfg_size + 1);
+                char* cfg_buffer = cfg_size >= 0 ? (char*)malloc(cfg_size + 1) : NULL;
                 if (cfg_buffer) {
                     size_t cfg_read = fread(cfg_buffer, 1, cfg_size, cfg_file);
                     cfg_buffer[cfg_size] = '\0';
@@ -222,7 +236,7 @@ void action_manager_load_plugin(const char* path) {
 cleanup:
     cJSON_Delete(plugin_json);
     free(buffer);
-    fclose(f);
+    if (f) fclose(f);
 }
 
 void action_manager_dispatch_event(const char* event, int arg) {
