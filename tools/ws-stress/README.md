@@ -21,6 +21,9 @@ python3 ws_contract.py <device-ip> --limits                       # nesting and 
                                          #   (2.1.1-dev.13 or later; refuses to probe older builds)
 python3 ws_contract.py <device-ip> --readings                     # seq, sampleMs, threshold, ctl...
                                          #   (read-only; during a session it checks denials too)
+python3 ws_contract.py <device-ip> --plugin-install               # what pluginInstall refuses
+                                         #   (installs nothing; leaves an empty folder
+                                         #   /plugins/ws-contract-test; needs manual mode, motor off)
 python3 ws_contract.py <device-ip> --schema                       # configSchema against configList
                                          #   (read-only)
 ```

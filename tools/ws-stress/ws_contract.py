@@ -24,6 +24,11 @@ restarts the device or touches files.
   sample a frame is and what a recording row holds. Read-only; run it during a session to have
   denials checked too.
     python ws_contract.py <device-ip> --readings
+  Plugin install check (firmware with the "pluginInstall" feature): what the device refuses.
+  No upload is completed, so no plugin is installed; it leaves the empty folder
+  /plugins/ws-contract-test on the card. Run it in manual mode with the motor off: otherwise it
+  only checks that the device refuses.
+    python ws_contract.py <device-ip> --plugin-install
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
@@ -31,9 +36,11 @@ restarts the device or touches files.
 
 import argparse
 import asyncio
+import base64
 import json
 import sys
 import time
+import zlib
 
 import websockets
 
@@ -446,6 +453,116 @@ async def readings(url, seconds=5.0):
     return check.ok
 
 
+async def plugin_install(url):
+    check = Checks()
+    name = "ws-contract-test"
+    good = json.dumps({"name": name, "version": "0.0.1", "type": "feature", "events": {}}).encode()
+
+    def b64(data):
+        return base64.b64encode(data).decode()
+
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has pluginInstall",
+                     "pluginInstall" in info.get("features", []), info.get("features")):
+            return False
+        before = await ask(ws, "pluginList")
+
+        async def send(args):
+            return await ask(ws, "pluginInstall", args)
+
+        async def begin(data, **more):
+            reply = await send({"name": name, "size": len(data), **more})
+            check(f"an upload of {len(data)} bytes begins",
+                  reply.get("next") == 0 and reply.get("chunk", 0) >= 1024 and
+                  reply.get("replaces") is False, reply)
+            return reply.get("chunk", 2048)
+
+        state = await ask(ws, "getState")
+        if state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0:
+            reply = await send({"name": name, "size": len(good)})
+            check(f"refused in {state.get('runMode')} with the motor at {state.get('motor')}",
+                  reply.get("code") == "session_active", reply)
+            reply = await send({"name": name, "offset": 0, "data": b64(good)})
+            check("and so is a chunk", reply.get("code") == "session_active", reply)
+            print("  the rest needs manual mode and the motor off")
+            return check.ok
+
+        for bad in ("", "../config", "a/b", "a.json", ".hidden", "x" * 33, "sp ace", 7, None):
+            reply = await send({"name": bad, "size": 10})
+            check(f"name {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        for bad in (0, -1, 1.5, "10", None, 2**32):
+            reply = await send({"name": name, "size": bad})
+            check(f"size {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        reply = await send({"name": name, "size": 10, "crc32": -1})
+        check("a crc32 below 0 is refused", reply.get("code") == "invalid_argument", reply)
+        reply = await send({"name": name, "size": 10_000_000})
+        largest = reply.get("maxSize")
+        check("a size above the limit is refused, and the limit is given",
+              reply.get("code") == "too_large" and isinstance(largest, int), reply)
+        if isinstance(largest, int):
+            reply = await send({"name": name, "size": largest + 1})
+            check(f"{largest + 1} bytes are refused", reply.get("code") == "too_large", reply)
+
+        await send({"name": name, "abort": True})
+        reply = await send({"name": name, "offset": 0, "data": b64(good)})
+        check("a chunk without an upload begun is refused", reply.get("code") == "no_upload", reply)
+
+        chunk = await begin(good)
+        reply = await send({"name": name, "offset": 5, "data": b64(good[5:])})
+        check("a chunk at the wrong offset is refused, and the right one is given",
+              reply.get("code") == "bad_offset" and reply.get("next") == 0, reply)
+        for bad in ("not base64!", "QUJD\nQUJD", "QUJ", "", 5):
+            reply = await send({"name": name, "offset": 0, "data": bad})
+            check(f"data {bad!r} is refused", reply.get("code") == "invalid_argument", reply)
+        reply = await send({"name": name, "offset": 0, "data": b64(b"x" * (chunk + 1))})
+        check(f"a chunk of {chunk + 1} bytes is refused", "code" in reply, reply)
+        reply = await send({"name": "another-name", "offset": 0, "data": b64(good)})
+        check("a chunk for another name is refused", reply.get("code") == "no_upload", reply)
+        reply = await send({"name": name, "offset": 0, "data": b64(good[:10])})
+        check("a first chunk is accepted", reply.get("next") == 10 and "code" not in reply, reply)
+        reply = await send({"name": name, "offset": 0, "data": b64(good[:10])})
+        check("the same chunk again is refused", reply.get("code") == "bad_offset" and
+              reply.get("next") == 10, reply)
+        reply = await send({"name": name, "offset": 10, "data": b64(good[10:] + b" ")})
+        check("more data than announced is refused", reply.get("code") == "invalid_argument" and
+              reply.get("next") == 10, reply)
+        reply = await send({"name": name, "abort": True})
+        check("the upload can be abandoned", reply.get("aborted") is True, reply)
+        reply = await send({"name": name, "abort": True})
+        check("abandoning nothing is not an error", reply.get("aborted") is False, reply)
+        reply = await send({"name": name, "offset": 10, "data": b64(good[10:])})
+        check("and nothing can be added to it", reply.get("code") == "no_upload", reply)
+
+        deep = (b'{"name":"' + name.encode() + b'","a":' + b"[" * 40 + b"]" * 40 + b"}")
+        cases = (
+            ("an array", b'["name", "ws-contract-test"]', "invalid_json", {}),
+            ("text cut short", good[:-1], "invalid_json", {}),
+            ("a number that is none", good[:-1] + b',"n":1.}', "invalid_json", {}),
+            ("text after the object", good + b"x", "invalid_json", {}),
+            ("40 levels of nesting", deep, "invalid_json", {}),
+            ("a wrong checksum", good, "crc_mismatch", {"crc32": zlib.crc32(good) ^ 1}),
+            ("another plugin's name", good.replace(b"ws-contract-test", b"something-else"),
+             "name_mismatch", {}),
+            ("no name", b'{"version":"1.0.0","events":{}}', "name_mismatch", {}),
+        )
+        for label, data, code, more in cases:
+            await begin(data, **more)
+            reply = await send({"name": name, "offset": 0, "data": b64(data)})
+            check(f"{label} is refused", reply.get("code") == code and
+                  not reply.get("installed"), reply)
+            reply = await send({"name": name, "offset": 0, "data": b64(data)})
+            check("and the upload is over", reply.get("code") == "no_upload", reply.get("code"))
+
+        after = await ask(ws, "pluginList")
+        check("pluginList is as before", after == before, f"{len(after.get('plugins', []))} plugins")
+        reply = await ask(ws, "info", {"nonce": 79})
+        check("the connection is still usable", reply.get("nonce") == 79, reply.get("nonce"))
+    return check.ok
+
+
 async def read_schema(ws, help_texts=True):
     """All of configSchema: (items, replies, bytes of the largest reply)."""
     items, replies, largest, offset = [], 0, 0, 0
@@ -601,6 +718,7 @@ def main():
     g.add_argument("--limits", action="store_true")
     g.add_argument("--schema", action="store_true")
     g.add_argument("--readings", action="store_true")
+    g.add_argument("--plugin-install", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -614,6 +732,8 @@ def main():
         sys.exit(0 if asyncio.run(schema(url)) else 1)
     if a.readings:
         sys.exit(0 if asyncio.run(readings(url)) else 1)
+    if a.plugin_install:
+        sys.exit(0 if asyncio.run(plugin_install(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

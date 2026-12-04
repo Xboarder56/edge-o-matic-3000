@@ -30,6 +30,14 @@ with the new contract test against reply shapes recorded from 2.1.0).
 - **The `orgasm_denial` event says why** (`denialReason`): `"reason": "limit"` when arousal was
   over the limit, `"earlyStop"` when the Early Stop setting stopped the motor on a squeeze still
   rising. Plugins get the event exactly as before.
+- **New command `pluginInstall`**: puts a plugin on the SD card over the WebSocket, in pieces
+  of 2 KB, so plugins can be installed and updated without taking the card out
+  (`tools/plugin_install.py <device-ip> plugin.json`). The file takes the old one's place only
+  when it is complete and checked (size up to 48 KB, checksum, well-formed JSON nested at most 24
+  deep, the right `"name"`, and a read-back from the card); until then, and after any error, the
+  plugin installed before stays. The device shows a message and sends a `plugin_installed`
+  event; the plugin loads at the next restart. Refused while automatic or plugin mode is
+  running or the motor is on, and during a firmware update. There is no prompt on the device.
 - **New command `configSchema`**: describes every setting (key, type, default, smallest and
   largest value, choices, unit, help text), so an app can build its settings screen from the
   device instead of from a list of its own. It is generated from the definitions the firmware
@@ -48,7 +56,8 @@ with the new contract test against reply shapes recorded from 2.1.0).
   characters only, and anything that names `wifi_key` in any spelling is logged by size only.
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
   `mark` command, `--limits` the frame-size and nesting limits, `--readings` the new readings
-  fields (and the denial reason, if a denial happens while it runs).
+  fields (and the denial reason, if a denial happens while it runs), `--plugin-install` what
+  `pluginInstall` refuses (it installs nothing).
 
 Edging. **Early Stop: new setting `arousal_early_stop`, off by default** (Edging Settings:
 "Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the

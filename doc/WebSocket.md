@@ -47,7 +47,8 @@ build supports (since 2.1.1):
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
-                 "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason"],
+                 "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
+                 "pluginInstall"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -394,6 +395,61 @@ remote events`.
 "pluginEvent": {"plugin": "smart-lock", "event": "release", "value": 0}
 ```
 
+### `pluginInstall`
+Since 2.1.1 (`info.features` has `pluginInstall`). Puts a plugin's JSON file on the SD card, in
+pieces. The plugin is loaded at the next restart, like one copied to the card by hand; nothing
+changes in the plugins that are running. `tools/plugin_install.py <device-ip> plugin.json` does
+all of the following.
+
+1. **Begin:** `{"name", "size", "crc32"}`. `name` is the plugin's `"name"` (1 to 32 letters,
+   digits, `-` and `_`). `size` is the file's length in bytes, at most 49152. `crc32` is
+   optional: the CRC-32 of the whole file (as zlib computes it), checked at the end. The reply
+   has `chunk` (the most bytes one piece may carry, 2048), `next` (0) and `replaces` (a plugin
+   file of this name is there already). Beginning again starts over; so does another client that
+   begins, as there is one upload at a time.
+2. **Pieces:** `{"name", "offset", "data"}`, in order. `data` is up to `chunk` bytes of the file
+   in base64 (standard alphabet, padded, no line breaks) and `offset` is where they go, which
+   must be the reply's last `next`. Each reply has the new `next`.
+3. The reply to the piece that completes the file has `installed: true`, the plugin's
+   `version`, the `path` on the card, `replaced` and `restartNeeded: true`. The device shows a
+   message and sends a `plugin_installed` event. Send `restart` when it suits.
+
+`{"name", "abort": true}` gives up an upload (`aborted` says whether there was one).
+
+The file is put together under another name and takes the plugin's place only when it is
+complete: all bytes arrived, the checksum matches, and what was written to the card reads back
+the same. Before that it must be one JSON object, well-formed, nested at most 24 levels deep,
+and its `"name"` must be the `name` given. A plugin that is loaded is replaced where it was loaded
+from; any other goes to `/plugins/<name>/plugin.json`. `name` cannot name a path, so nothing
+outside `/plugins` can be written.
+
+Refused with `code`:
+
+|Code|When|
+|---|---|
+|`session_active`|Automatic or plugin mode is running, or the motor is on. Set manual mode and motor speed 0 first (`setMode`, `setMotor`). Checked for every piece.|
+|`updating`, `no_sd`|A firmware update is running; there is no SD card.|
+|`invalid_argument`|A missing or malformed argument: the name, a size of 0, data that is not base64 or longer than `chunk`, more data than `size`.|
+|`too_large`|`size` is above the limit, which the reply gives as `maxSize`.|
+|`no_upload`|A piece for a name no upload was begun for (or one that has ended).|
+|`bad_offset`|Not the offset expected; the reply's `next` is. The upload goes on.|
+|`invalid_json`|Not a JSON object, not well-formed, or nested too deep. The upload has ended.|
+|`crc_mismatch`, `name_mismatch`|At the end: the checksum differs; the file's `"name"` (in the reply as `pluginName`) is not `name`. The upload has ended.|
+|`write_failed`|The card could not be written, or did not hold what was sent. The upload has ended.|
+
+After an error that ends the upload the plugin that was installed before is still in place.
+The device does not check what the plugin does, only that the loader can read it: a plugin runs
+with the permissions it asks for, as one copied to the card does.
+```json
+"pluginInstall": {"name": "smart-lock", "size": 28713, "crc32": 2804096581}
+"pluginInstall": {"name": "smart-lock", "offset": 0, "data": "eyJuYW1lIjoic21hcnQtbG9jayIs…"}
+```
+```json
+"pluginInstall": {"name": "smart-lock", "next": 28713, "version": "0.2.0",
+                  "path": "/plugins/smart-lock/plugin.json", "replaced": true,
+                  "restartNeeded": true, "installed": true}
+```
+
 ### `getDevices`
 Since 2.1.0-rc.5. Bluetooth devices currently bound to a driver plugin:
 `{"devices": [{"name": "LVS-Hush", "plugin": "lovense-driver"}]}`.
@@ -559,13 +615,14 @@ sustained clench; it and `orgasm_start` are only sent while orgasm detection is 
 
 |Parameter|Type|Description|
 |---|---|---|
-|name|String|`edge_start`, `orgasm_denial`, `orgasm_permit`, `orgasm_start`, `mode_set`, `lock_changed`, `config_changed`, `device_connect`, `device_disconnect` or `mark`|
-|value|Numeric|For `mode_set`, the new mode number (0 manual, 1 automatic, 2 plugin). For `lock_changed` and `device_*`, 1 or 0. For `config_changed`, 0 (send `configList` to read the new settings). For `mark`, the mark number (1-9). For the arousal events, the arousal level when the event fired (before 2.1.0-rc.5 this was always 0).|
+|name|String|`edge_start`, `orgasm_denial`, `orgasm_permit`, `orgasm_start`, `mode_set`, `lock_changed`, `config_changed`, `device_connect`, `device_disconnect`, `mark` or `plugin_installed`|
+|value|Numeric|For `mode_set`, the new mode number (0 manual, 1 automatic, 2 plugin). For `lock_changed` and `device_*`, 1 or 0. For `config_changed`, 0 (send `configList` to read the new settings). For `mark`, the mark number (1-9). For `plugin_installed`, the file's size in bytes. For the arousal events, the arousal level when the event fired (before 2.1.0-rc.5 this was always 0).|
 |millis|Numeric|Millisecond timestamp|
 |runMode|String|`mode_set` only: the new run mode (e.g. `MANUAL_CONTROL`)|
 |locked, reason|Boolean, String|`lock_changed` only (2.1.0-rc.5+)|
 |reason|String|`orgasm_denial` (2.1.1+, `info.features` has `denialReason`): `"limit"` when arousal was over the limit (`threshold` in `readings`), `"earlyStop"` when it was not yet, and the motor was stopped because the squeeze still rising would take it over (`arousal_early_stop`). Plugins receive the event unchanged.|
 |device, plugin|String|`device_connect` / `device_disconnect` only: device name and driver plugin (2.1.0-rc.5+)|
+|plugin, version|String|`plugin_installed` only (2.1.1+): a plugin file was put on the card with `pluginInstall`; its name and `"version"` (empty if it has none). The plugin is loaded at the next restart. Not a plugin event.|
 |recording|Boolean|`mark` only (2.1.1+): the mark was written into an SD-card recording. Sent for marks from the knob and from the `mark` command; a mark is not a plugin event.|
 
 **Example:**

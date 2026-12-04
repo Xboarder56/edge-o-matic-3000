@@ -22,6 +22,7 @@ static const char* TAG = "system:action_manager";
 typedef struct {
     mta_plugin_t* plugin;
     mta_scope_t* scope; // NULL for ble_driver plugins (scope is per-instance)
+    char* path;         // the file it was loaded from; NULL if there was no memory to keep it
 } plugin_entry_t;
 
 static list_t _plugins = LIST_DEFAULT();
@@ -199,6 +200,7 @@ void action_manager_load_plugin(const char* path) {
 
     entry->plugin = plugin;
     entry->scope = NULL;
+    entry->path = strdup(path);
 
     const char* plugin_type = mta_plugin_get_type(plugin);
 
@@ -335,6 +337,18 @@ mta_plugin_t* action_manager_find_plugin(const char* name) {
     list_foreach(_plugins, entry) {
         const char* plugin_name = mta_plugin_get_name(entry->plugin);
         if (plugin_name && strcmp(plugin_name, name) == 0) return entry->plugin;
+    }
+
+    return NULL;
+}
+
+const char* action_manager_get_plugin_path(const char* name) {
+    if (!name) return NULL;
+    plugin_entry_t* entry = NULL;
+
+    list_foreach(_plugins, entry) {
+        const char* plugin_name = mta_plugin_get_name(entry->plugin);
+        if (plugin_name && strcmp(plugin_name, name) == 0) return entry->path;
     }
 
     return NULL;
