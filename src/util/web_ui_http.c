@@ -15,6 +15,11 @@ bool web_ui_gzip_crc32(const uint8_t* data, size_t len, uint32_t* crc) {
     return true;
 }
 
+web_ui_route_t web_ui_route(bool is_get, bool is_websocket) {
+    if (!is_get) return WEB_UI_ROUTE_FRAME;
+    return is_websocket ? WEB_UI_ROUTE_HANDSHAKE : WEB_UI_ROUTE_PAGE;
+}
+
 // RFC 9110 etagc: 0x21, 0x23-0x7e (and obs-text, left out here).
 static bool _etag_char(char c) {
     unsigned char u = (unsigned char)c;

@@ -2,7 +2,8 @@
  * The browser UI (doc/WebUI.md): one gzipped HTML page with its JS, CSS and SVG inlined, built
  * from web/ui by bin/pio/web_ui.py on every firmware build and embedded in the app image.
  *
- * - GET /ui sends it straight from flash, a slice at a time: no heap buffer, whatever its size.
+ * - A plain GET / gets it (websocket_handler calls web_ui_send_page; there is no route of its
+ *   own), straight from flash, a slice at a time: no heap buffer, whatever its size.
  *   lwIP copies what fits into the connection's send buffer (5.7 KB) and no more.
  * - The entity tag is the firmware version and the CRC-32 the gzip trailer holds, so a browser
  *   revalidates (Cache-Control: no-cache) and gets 304 until the page changes.
@@ -163,7 +164,7 @@ static esp_err_t _send_sd(httpd_req_t* req, int64_t deadline_ms) {
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
 }
 
-static esp_err_t _ui_get(httpd_req_t* req) {
+esp_err_t web_ui_send_page(httpd_req_t* req) {
     int64_t deadline_ms = _now_ms() + WEB_UI_DEADLINE_MS;
 
     httpd_resp_set_type(req, "text/html; charset=utf-8");
@@ -179,24 +180,4 @@ static esp_err_t _ui_get(httpd_req_t* req) {
         return ESP_FAIL;
     }
     return _done(req);
-}
-
-esp_err_t web_ui_redirect(httpd_req_t* req) {
-    httpd_resp_set_status(req, "302 Found");
-    httpd_resp_set_hdr(req, "Location", "/ui");
-    httpd_resp_set_hdr(req, "Connection", "close");
-    if (httpd_resp_send(req, NULL, 0) != ESP_OK) return ESP_FAIL;
-    return _done(req);
-}
-
-esp_err_t web_ui_register(httpd_handle_t server) {
-    static const httpd_uri_t route = {
-        .uri = "/ui",
-        .method = HTTP_GET,
-        .handler = &_ui_get,
-        .user_ctx = NULL,
-    };
-    ESP_LOGI(TAG, "* Route: %s (%u bytes)", route.uri,
-             (unsigned)(_web_ui_page_end - _web_ui_page_start));
-    return httpd_register_uri_handler(server, &route);
 }

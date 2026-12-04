@@ -1,6 +1,6 @@
 /**
- * Serving the web UI page (src/util/web_ui_http.c): the entity tag from the gzip trailer, and
- * If-None-Match.
+ * Serving the web UI page (src/util/web_ui_http.c): which calls of the "/" handler get the page,
+ * the entity tag from the gzip trailer, and If-None-Match.
  */
 #include "../../src/util/web_ui_http.c"
 
@@ -100,4 +100,17 @@ void test_web_ui_if_none_match_odd_input(void) {
     TEST_ASSERT_FALSE(web_ui_etag_matches("\"\"", "\""));
     // An empty tag of ours matches only an empty quoted member.
     TEST_ASSERT_TRUE(web_ui_etag_matches("\"x\", \"\"", "\"\""));
+}
+
+// Only a GET on a connection that is not a WebSocket gets the page. A GET on an upgraded connection
+// is the handshake (ESP-IDF 4.4/5.x call the handler after answering it): it must get nothing more,
+// or the page's bytes would go down the new WebSocket. Frames never come with GET.
+void test_web_ui_route_plain_get_gets_the_page(void) {
+    TEST_ASSERT_EQUAL(WEB_UI_ROUTE_PAGE, web_ui_route(true, false));
+}
+
+void test_web_ui_route_handshake_and_frames_do_not(void) {
+    TEST_ASSERT_EQUAL(WEB_UI_ROUTE_HANDSHAKE, web_ui_route(true, true));
+    TEST_ASSERT_EQUAL(WEB_UI_ROUTE_FRAME, web_ui_route(false, true));
+    TEST_ASSERT_EQUAL(WEB_UI_ROUTE_FRAME, web_ui_route(false, false));
 }

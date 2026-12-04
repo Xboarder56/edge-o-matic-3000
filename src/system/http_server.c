@@ -6,7 +6,6 @@
 #include "esp_https_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
-#include "system/web_ui.h"
 #include "system/websocket_handler.h"
 #include "util/fs.h"
 
@@ -34,7 +33,6 @@ static void init_routes(httpd_handle_t server) {
         ESP_LOGI(TAG, "* Route: %s", route.uri);
         httpd_register_uri_handler(server, &route);
     }
-    web_ui_register(server);
 }
 
 static httpd_handle_t start_webserver(void) {

@@ -378,8 +378,8 @@ crashes later, while it runs, is not turned off. Details: [WebSocket.md](WebSock
 
 ## Apps and the WebSocket API
 
-The device has its own control page: open `http://<device address>/ui` (for example
-`http://eom3k.local/ui`) in a browser on the same network. It shows the live readings, sets the
+The device has its own control page: open `http://<device address>/` (for example
+`http://eom3k.local/`) in a browser on the same network. It shows the live readings, sets the
 mode, the motor and every setting, starts recordings and downloads them, installs plugins, and has
 a STOP button on every page. No password: anyone on your network can open it. See
 [WebUI.md](WebUI.md).
