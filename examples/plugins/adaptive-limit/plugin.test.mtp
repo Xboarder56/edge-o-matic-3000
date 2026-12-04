@@ -1,0 +1,226 @@
+# Tests for the Adaptive Limit example plugin
+
+deftest for AdaptiveLimit do
+  mock get_arousal_threshold = () -> 300
+  mock set_arousal_threshold_offset = (int offset) -> 0
+  mock notify = (string text) -> 0
+  mock millis = () -> 0
+
+  describe "safety defaults" do
+    test "does nothing when disabled" do
+      emit :mode_set with 1
+      mock millis = () -> 1000
+      emit :orgasm_denial with 300
+      mock millis = () -> 5000
+      emit :orgasm_denial with 310
+      emit :tick with 6000
+      expect set_arousal_threshold_offset not called
+      expect notify not called
+      assert $lowered_pct == 0
+    end
+
+    test "ignores denials outside an automatic session" do
+      config do
+        bool enabled = true
+      end
+
+      mock millis = () -> 1000
+      emit :orgasm_denial with 300
+      mock millis = () -> 2000
+      emit :orgasm_denial with 300
+      expect set_arousal_threshold_offset not called
+      assert $session == 0
+      assert $lowered_pct == 0
+    end
+  end
+
+  describe "lowering" do
+    test "the first denial changes nothing; a quick second one lowers by one step" do
+      config do
+        bool enabled = true
+        bool show_toasts = true
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      expect set_arousal_threshold_offset not called
+      assert $lowered_pct == 0
+
+      mock millis = () -> 115000
+      emit :orgasm_denial with 300
+      expect set_arousal_threshold_offset called with -6
+      expect notify called with "Adaptive limit -2%"
+      assert $lowered_pct == 2
+    end
+
+    test "a denial after the quick window does not lower" do
+      config do
+        bool enabled = true
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      mock millis = () -> 120000
+      emit :orgasm_denial with 300
+      expect set_arousal_threshold_offset not called
+      assert $lowered_pct == 0
+    end
+
+    test "times are whole seconds, also after 24 days when millis() is negative" do
+      config do
+        bool enabled = true
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> -2147000400
+      emit :orgasm_denial with 300
+      mock millis = () -> -2146981600
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 2
+      assert $last_denial_s == -2146982
+    end
+
+    test "the total is capped at Max Lower %" do
+      config do
+        bool enabled = true
+        int step_pct = 4
+        int max_pct = 10
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      mock millis = () -> 105000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 4
+      mock millis = () -> 110000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 8
+      mock millis = () -> 115000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 10
+      expect set_arousal_threshold_offset called with -30
+      mock millis = () -> 120000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 10
+    end
+  end
+
+  describe "giving back" do
+    test "one step comes back after the calm time, and the next after another" do
+      config do
+        bool enabled = true
+        int step_pct = 2
+        int calm_s = 60
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      mock millis = () -> 110000
+      emit :orgasm_denial with 300
+      mock millis = () -> 120000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 4
+
+      emit :tick with 150000
+      assert $lowered_pct == 4
+
+      emit :tick with 180000
+      assert $lowered_pct == 2
+      expect set_arousal_threshold_offset called with -6
+
+      emit :tick with 200000
+      assert $lowered_pct == 2
+
+      emit :tick with 240000
+      assert $lowered_pct == 0
+      expect set_arousal_threshold_offset called with 0
+    end
+
+    test "never goes above the user's own limit" do
+      config do
+        bool enabled = true
+        int step_pct = 5
+        int calm_s = 10
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      mock millis = () -> 101000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 5
+
+      emit :tick with 120000
+      assert $lowered_pct == 0
+      emit :tick with 140000
+      emit :tick with 160000
+      assert $lowered_pct == 0
+      expect set_arousal_threshold_offset not called with 15
+    end
+  end
+
+  describe "session" do
+    test "returning to manual ends the session and clears the change" do
+      config do
+        bool enabled = true
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      mock millis = () -> 105000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 2
+
+      emit :mode_set with 0
+      expect set_arousal_threshold_offset called with 0
+      assert $session == 0
+      assert $lowered_pct == 0
+      assert $have_denial == 0
+
+      emit :mode_set with 1
+      mock millis = () -> 106000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 0
+    end
+
+    test "turning the plugin off removes its change on the next tick" do
+      config do
+        bool enabled = true
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      mock millis = () -> 105000
+      emit :orgasm_denial with 300
+      assert $lowered_pct == 2
+
+      config do
+        bool enabled = false
+      end
+      emit :tick with 106000
+      expect set_arousal_threshold_offset called with 0
+      assert $lowered_pct == 0
+    end
+
+    test "a plugin taking the motor (mode 2) keeps the session" do
+      config do
+        bool enabled = true
+      end
+
+      emit :mode_set with 1
+      mock millis = () -> 100000
+      emit :orgasm_denial with 300
+      emit :mode_set with 2
+      mock millis = () -> 105000
+      emit :orgasm_denial with 300
+      assert $session == 1
+      assert $lowered_pct == 2
+    end
+  end
+end

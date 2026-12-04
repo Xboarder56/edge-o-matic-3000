@@ -1,0 +1,232 @@
+{
+    "name": "adaptive-limit",
+    "display_name": "Adaptive Limit",
+    "version": "0.1.0",
+    "sdk_version": "~> 1.1.0",
+    "type": "feature",
+    "description": "Example: lowers the arousal limit a little while edges come quickly, and gives it back when they stop",
+    "author": "Edge-o-Matic 3000 community firmware",
+    "license": "MIT",
+    "platforms": [ "file:../../api/eom3k-2.1.0-rc.7.json" ],
+    "permissions": [ "arousal:read", "arousal:write", "ui:notify" ],
+    "config": {
+        "enabled": { "type": "bool", "default": false, "label": "Enable Adaptive Limit" },
+        "step_pct": { "type": "int", "default": 2, "label": "Step %", "min": 1, "max": 10 },
+        "max_pct": {
+            "type": "int",
+            "default": 10,
+            "label": "Max Lower %",
+            "min": 1,
+            "max": 50
+        },
+        "quick_s": {
+            "type": "int",
+            "default": 20,
+            "label": "Quick Edge Secs",
+            "min": 5,
+            "max": 120
+        },
+        "calm_s": {
+            "type": "int",
+            "default": 60,
+            "label": "Give Back Secs",
+            "min": 10,
+            "max": 600
+        },
+        "show_toasts": { "type": "bool", "default": false, "label": "Show Messages" }
+    },
+    "variables": {
+        "session": 0,
+        "lowered_pct": 0,
+        "applied_limit": 0,
+        "have_denial": 0,
+        "last_denial_s": 0,
+        "calm_from_s": 0,
+        "last_check_s": 0
+    },
+    "functions": {
+        "push": {
+            "args": [ "pct" ],
+            "vars": [ "limit", "offset" ],
+            "actions": [
+                { "get_arousal_threshold": [ ], "to": "$limit" },
+                { "mul": [ "$limit", "$pct" ] },
+                { "div": [ "$_", 100 ] },
+                { "sub": [ 0, "$_" ] },
+                { "round": "$_", "to": "$offset" },
+                { "set_arousal_threshold_offset": "$offset" },
+                { "set": [ "$applied_limit", "$limit" ] },
+                { "return": "$offset" }
+            ]
+        },
+        "apply": {
+            "args": [ "pct" ],
+            "vars": [ "prev", "__t0", "__t1" ],
+            "actions": [
+                { "set": [ "$prev", "$lowered_pct" ] },
+                { "@push": "$pct" },
+                { "set": [ "$lowered_pct", "$pct" ] },
+                { "get_config": "show_toasts", "to": "$__t0" },
+                {
+                    "if": {
+                        "all": [ { "neq": [ "$__t0", 0 ] }, { "neq": [ "$pct", "$prev" ] } ],
+                        "then": [
+                            { "to_string": "$pct", "to": "$__t1" },
+                            { "concat": [ "Adaptive limit -", "$__t1", "%" ] },
+                            { "notify": "$_" }
+                        ]
+                    }
+                },
+                { "return": 1 }
+            ]
+        },
+        "reset": {
+            "args": [ ],
+            "vars": [ "none" ],
+            "actions": [
+                { "set": [ "$none", 0 ] },
+                {
+                    "if": {
+                        "neq": [ "$lowered_pct", 0 ],
+                        "then": [ { "set_arousal_threshold_offset": "$none" } ]
+                    }
+                },
+                { "set": [ "$lowered_pct", "$none" ] },
+                { "set": [ "$applied_limit", "$none" ] },
+                { "set": [ "$have_denial", "$none" ] },
+                { "set": [ "$last_denial_s", "$none" ] },
+                { "set": [ "$calm_from_s", "$none" ] },
+                { "set": [ "$last_check_s", "$none" ] },
+                { "return": 1 }
+            ]
+        }
+    },
+    "events": {
+        "mode_set": {
+            "vars": [ "__t0" ],
+            "actions": [
+                {
+                    "if": {
+                        "eq": [ "$mode", 0 ],
+                        "then": [
+                            { "set_arousal_threshold_offset": 0 },
+                            { "set": [ "$session", 0 ] },
+                            { "@reset": [ ] }
+                        ]
+                    }
+                },
+                {
+                    "if": {
+                        "eq": [ "$mode", 1 ],
+                        "then": [
+                            {
+                                "if": {
+                                    "eq": [ "$session", 0 ],
+                                    "then": [ { "set": [ "$session", 1 ] }, { "@reset": [ ] } ],
+                                    "else": [
+                                        { "get_config": "enabled", "to": "$__t0" },
+                                        {
+                                            "if": {
+                                                "all": [ { "neq": [ "$__t0", 0 ] }, { "gt": [ "$lowered_pct", 0 ] } ],
+                                                "then": [ { "@push": "$lowered_pct" } ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            ],
+            "args": [ "mode" ]
+        },
+        "orgasm_denial": {
+            "vars": [ "now", "since", "pct", "__t0" ],
+            "actions": [
+                { "get_config": "enabled", "to": "$__t0" },
+                { "if": { "eq": [ "$__t0", 0 ], "then": [ { "return": 0 } ] } },
+                { "if": { "eq": [ "$session", 0 ], "then": [ { "return": 0 } ] } },
+                { "millis": [ ] },
+                { "div": [ "$_", 1000 ] },
+                { "round": "$_", "to": "$now" },
+                {
+                    "if": {
+                        "eq": [ "$have_denial", 1 ],
+                        "then": [
+                            { "sub": [ "$now", "$last_denial_s" ], "to": "$since" },
+                            { "get_config": "quick_s", "to": "$__t0" },
+                            {
+                                "if": {
+                                    "all": [ { "gte": [ "$since", 0 ] }, { "lt": [ "$since", "$__t0" ] } ],
+                                    "then": [
+                                        { "get_config": "step_pct" },
+                                        { "add": [ "$lowered_pct", "$_" ], "to": "$pct" },
+                                        { "get_config": "max_pct", "to": "$__t0" },
+                                        {
+                                            "if": {
+                                                "gt": [ "$pct", "$__t0" ],
+                                                "then": [ { "get_config": "max_pct", "to": "$pct" } ]
+                                            }
+                                        },
+                                        { "@apply": "$pct" }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+                { "set": [ "$have_denial", 1 ] },
+                { "set": [ "$last_denial_s", "$now" ] },
+                { "set": [ "$calm_from_s", "$now" ] }
+            ]
+        },
+        "tick": {
+            "vars": [ "now", "since", "pct", "__t0" ],
+            "actions": [
+                { "get_config": "enabled", "to": "$__t0" },
+                {
+                    "if": {
+                        "eq": [ "$__t0", 0 ],
+                        "then": [
+                            {
+                                "if": { "neq": [ "$lowered_pct", 0 ], "then": [ { "@reset": [ ] } ] }
+                            },
+                            { "return": 0 }
+                        ]
+                    }
+                },
+                { "if": { "eq": [ "$session", 0 ], "then": [ { "return": 0 } ] } },
+                { "if": { "eq": [ "$lowered_pct", 0 ], "then": [ { "return": 0 } ] } },
+                { "div": [ "$now_ms", 1000 ] },
+                { "round": "$_", "to": "$now" },
+                {
+                    "if": { "eq": [ "$now", "$last_check_s" ], "then": [ { "return": 0 } ] }
+                },
+                { "set": [ "$last_check_s", "$now" ] },
+                { "sub": [ "$now", "$calm_from_s" ], "to": "$since" },
+                { "get_config": "calm_s", "to": "$__t0" },
+                {
+                    "if": {
+                        "any": [ { "lt": [ "$since", 0 ] }, { "gte": [ "$since", "$__t0" ] } ],
+                        "then": [
+                            { "get_config": "step_pct" },
+                            { "sub": [ "$lowered_pct", "$_" ], "to": "$pct" },
+                            { "if": { "lt": [ "$pct", 0 ], "then": [ { "set": [ "$pct", 0 ] } ] } },
+                            { "set": [ "$calm_from_s", "$now" ] },
+                            { "@apply": "$pct" },
+                            { "return": 0 }
+                        ]
+                    }
+                },
+                { "get_arousal_threshold": [ ], "to": "$__t0" },
+                {
+                    "if": {
+                        "neq": [ "$__t0", "$applied_limit" ],
+                        "then": [ { "@push": "$lowered_pct" } ]
+                    }
+                }
+            ],
+            "args": [ "now_ms" ]
+        }
+    }
+}

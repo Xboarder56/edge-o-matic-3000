@@ -182,13 +182,39 @@ buttons still only close the message.
 Plugin runtime (mt-actions). An event raised from inside a running handler runs when that
 handler has finished. A text argument made while the handler ran (by `concat`, `to_string` or a
 host function) was gone by then; it now travels with the event. The firmware's own events carry
-numbers only, so no shipped plugin was affected.
+numbers only, so no shipped plugin was affected. A plugin for which memory runs out while it
+loads is now not loaded ("Failed to load plugin" in the log); before, it was loaded with parts
+missing and could misbehave or crash when its events ran.
 
 Memory. Each loaded plugin takes 316 bytes less: the queue for events a plugin raises from inside
 its own handler is now made when the first such event comes, not with the plugin. A plugin's
 settings list takes about a tenth of the memory it did (28 bytes and the texts per setting instead
 of 350 to 450 bytes): 2.9 KB less for smart-lock, 2.2 KB for the Lovense Max driver, 2.0 KB for the
-Coyote driver, 1.4 KB for sensitivity-per-denial. Settings behave as before.
+Coyote driver, 1.4 KB for sensitivity-per-denial. Settings behave as before. With both changes
+smart-lock takes 23.8 KB once loaded, where it took 27.0 KB (figures from a model of the device's
+memory, not measured on a device). A third change is in the code but is not built into this
+version, until it has been tested on a device: the several hundred small parts of a loaded plugin
+(actions, arguments, conditions, names) taken from a few larger blocks instead of one block each.
+It would save another 2.6 KB for smart-lock, 1.6 KB for the Coyote driver and 0.9 KB for
+sensitivity-per-denial. A build turns it on with the flag `-DMTA_LOAD_ARENA=1`. A plugin's file is
+now closed before the plugin is parsed, not after it is loaded, which leaves about 130 bytes more
+free at the point where loading needs the most; and a file whose size cannot be read is skipped
+with an error in the log. Passing an event to the plugins no longer takes and frees a block of
+memory each time (it did on every pass of the main loop, for `tick`).
+
+Example plugin. [`examples/plugins/adaptive-limit`](examples/plugins/adaptive-limit) is an example of
+a plugin that lowers the limit a little while edges come quickly and gives it back when they stop,
+within bounds, for the session only. It is not installed and not part of a release, is off until
+enabled, and is meant to be used with a Limit Floor. It has been run on the plugin runtime on a
+computer, not on a device.
+
+HTTPS server (`use_ssl`, off by default). The server's task was started with the plain server's
+4 KB stack instead of the 10 KB the TLS server asks for, because our settings were copied over
+the TLS defaults. It now keeps the larger stack. Not tried on a device; with `use_ssl` off nothing
+changes.
+
+Serial console (test builds only). The `tasklist` command showed 0 as every task's least free stack
+("High W") and as the total; it now shows the real figures.
 
 Setting limits. Turning the main-screen knob (or a plugin's "adjust arousal limit" action) now
 stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a higher value set in

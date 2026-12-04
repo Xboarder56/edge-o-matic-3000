@@ -88,6 +88,14 @@ void action_manager_load_plugin(const char* path) {
     fseek(f, 0, SEEK_END);
     fsize = ftell(f);
     rewind(f);
+
+    // ftell gives -1 if the size could not be read: the buffer and the read below must not be
+    // sized from that.
+    if (fsize < 0) {
+        ESP_LOGE(TAG, "Failed to read the size of plugin file: %s", path);
+        goto cleanup;
+    }
+
     buffer = (char*)malloc(fsize + 1);
 
     if (!buffer) {
@@ -97,6 +105,12 @@ void action_manager_load_plugin(const char* path) {
 
     result = fread(buffer, 1, fsize, f);
     buffer[fsize] = '\0';
+
+    // The file is not needed again. Closed here, its read buffer is not held while the plugin is
+    // parsed and loaded (the point of least free memory), and it is not open at the same time
+    // as the settings file below.
+    fclose(f);
+    f = NULL;
 
     if (result != fsize) {
         ESP_LOGE(TAG, "Failed to read entire plugin file: %s", path);
@@ -151,7 +165,7 @@ void action_manager_load_plugin(const char* path) {
                 long cfg_size = ftell(cfg_file);
                 rewind(cfg_file);
 
-                char* cfg_buffer = (char*)malloc(cfg_size + 1);
+                char* cfg_buffer = cfg_size >= 0 ? (char*)malloc(cfg_size + 1) : NULL;
                 if (cfg_buffer) {
                     size_t cfg_read = fread(cfg_buffer, 1, cfg_size, cfg_file);
                     cfg_buffer[cfg_size] = '\0';
@@ -222,17 +236,24 @@ void action_manager_load_plugin(const char* path) {
 cleanup:
     cJSON_Delete(plugin_json);
     free(buffer);
-    fclose(f);
+    if (f) fclose(f);
 }
 
 void action_manager_dispatch_event(const char* event, int arg) {
     if (update_mode_active() || strncmp("EVT_", event, 4)) return;
 
     // evt_name will hold the string representation of the event name in snake_case.
+    // This runs for every event, the main loop's tick included, so the name is built on the
+    // stack: the firmware's own names fit (the longest is 14 characters). A longer one gets a
+    // heap block.
     size_t evt_name_len = strlen(event + 4);
-    char* evt_name = (char*)malloc(evt_name_len + 1);
+    char evt_name_buf[32];
+    char* evt_name = evt_name_buf;
 
-    if (evt_name == NULL) return;
+    if (evt_name_len >= sizeof(evt_name_buf)) {
+        evt_name = (char*)malloc(evt_name_len + 1);
+        if (evt_name == NULL) return;
+    }
 
     for (size_t i = 0; i < evt_name_len; i++) {
         evt_name[i] = tolower((unsigned char)(event[4 + i]));
@@ -264,7 +285,7 @@ void action_manager_dispatch_event(const char* event, int arg) {
         );
     }
 
-    free(evt_name);
+    if (evt_name != evt_name_buf) free(evt_name);
 }
 
 void action_manager_event_handler(
