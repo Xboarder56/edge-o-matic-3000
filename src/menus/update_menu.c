@@ -106,10 +106,12 @@ static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_ME
         return;
     }
     // The stop returns at once and the file is saved behind it: the update waits until it is
-    // closed, without holding up the main loop. The message that it stopped shows when it has.
+    // closed, without holding up the main loop. "Recording stopped." replaces this message when
+    // it is; selecting the item again then goes on (update mode is entered again, and leaving
+    // the menu leaves it, as after the accessory refusal above).
     data_logger_stop_recording();
     if (data_logger_file_open()) {
-        ui_toast("%s", _("Saving the recording.\nTry again shortly."));
+        ui_toast("%s", _("Saving recording.\nRetry when stopped,\nor BACK to resume."));
         return;
     }
 
