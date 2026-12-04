@@ -58,7 +58,7 @@ build supports (since 2.1.1):
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
                  "clientList", "pluginRemove", "setTime", "configSave",
-                 "timeQuery"],
+                 "timeQuery", "restartReply"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -453,13 +453,30 @@ nothing; `setTime` is the only command that sets it. Takes any value (`{}`; an o
 
 
 ### `restart`
-Since 1.0.2. Restarts the device at once, like switching it off and on: no reply is sent and the
-connection drops. A recording that is running is not closed first (stop it with
-`recordingStop`), and settings not yet saved are lost. Not refused in any state, also not during a session; only during a firmware update
-(`busy`). Takes any value.
+Since 1.0.2. Restarts the device, like switching it off and on. Takes any value (`{}`; an object
+may carry a `nonce`).
+
+Since 2.1.1-dev.15 (`info.features` has `restartReply`) it replies first and restarts about half
+a second later, so the reply arrives; then the connection drops. The reply has `restarting: true`
+and `recording`: `true` if an SD-card recording is open. That recording is stopped and saved
+before the restart, like `recordingStop` (waiting at most 3 s for the card; the device restarts
+after that whatever the card does). A `configSet` sent before is saved first. A second `restart`
+before the device goes down gets the same reply and changes nothing.
+
+Refused with `code` `session_active` while automatic or plugin mode runs or the motor is on: set
+manual mode and motor speed 0 first. Also refused during a firmware update (`busy`), and with
+`no_memory` if the device cannot start the restart. A restart already accepted is dropped if a
+firmware update begins in that half second (the update restarts the device itself).
+
+Before 2.1.1-dev.15 it restarted at once in any state, without a reply and without closing a
+recording.
 
 ```json
 "restart": {}
+```
+**Reply:**
+```json
+"restart": {"restarting": true, "recording": false}
 ```
  
 
@@ -766,7 +783,8 @@ all of the following.
    must be the reply's last `next`. Each reply has the new `next`.
 3. The reply to the piece that completes the file has `installed: true`, the plugin's
    `version`, the `path` on the card, `replaced` and `restartNeeded: true`. The device shows a
-   message and sends a `plugin_installed` event. Send `restart` when it suits.
+   message and sends a `plugin_installed` event. Send `restart` when it suits (it is refused while
+   a session runs; see `restart`).
 
 `{"name", "abort": true}` gives up an upload (`aborted` says whether there was one).
 

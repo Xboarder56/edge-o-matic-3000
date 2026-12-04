@@ -261,6 +261,7 @@ void test_plugin_guard_next_count(void);
 // test_wall_clock.c
 void test_wall_clock_tz_valid(void);
 void test_wall_clock_iso_local(void);
+void test_restart_policy_check(void);
 void test_wall_clock_epoch_valid(void);
 void test_wall_clock_recording_name(void);
 
@@ -497,6 +498,7 @@ int main(void) {
     RUN_TEST(test_wall_clock_epoch_valid);
     RUN_TEST(test_wall_clock_recording_name);
     RUN_TEST(test_wall_clock_iso_local);
+    RUN_TEST(test_restart_policy_check);
     RUN_TEST(test_relax_gate_off_never_skips);
     RUN_TEST(test_relax_gate_counts_only_after_relaxing);
     RUN_TEST(test_ws_peer_ipv4_mapped_is_shown_as_ipv4);

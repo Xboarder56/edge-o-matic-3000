@@ -65,7 +65,14 @@ async def install(url, data, name, restart):
             return False
         print(f"installed {name} {reply.get('version')} as {reply.get('path')}")
 
-        if restart:
+        if restart and "restartReply" in info.get("features", []):
+            # 2.1.1-dev.15 and later reply first, and refuse while a session runs.
+            reply = await ask(ws, "restart", {})
+            if failed(reply):
+                print(f"restart refused: {reply.get('error')} ({reply.get('code')})")
+                return False
+            print("restarting")
+        elif restart:
             await ws.send(json.dumps({"restart": {}}))
             print("restart requested")
         else:
