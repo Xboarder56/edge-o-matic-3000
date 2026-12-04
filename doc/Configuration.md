@@ -210,7 +210,7 @@ works". The keys:
 | `od_rhythmic_interval_variance_ms` | 200 | How regular the series must be. |
 | `od_rhythmic_timeout_ms` | 1500 | No contraction for this long: back to the sustained path. |
 | `od_relax_gate` | false | Relaxation rule (opt-in, for testing): a contraction counts toward the rhythm only if the pressure came back below the baseline + `od_relax_gate_counts` since the contraction counted before it. Orgasm Settings: "Relax Gate". |
-| `od_relax_gate_counts` | 50 | The level for `od_relax_gate`, in sensor counts above the baseline (0-4095). Orgasm Settings: "Relax Gate Level". |
+| `od_relax_gate_counts` | 50 | The level for `od_relax_gate`, in sensor counts above the baseline (0-500, the range the menu offers). Orgasm Settings: "Relax Gate Level". |
 | `od_recovery_ms` | 3000 | Time back at the baseline after a detection before the detector is idle again. |
 | `od_auto_rezero_ms` | 0 | Auto Re-zero: un-stick the detector, see below. 0 off; otherwise 30000 or more. Orgasm Settings: "Auto Re-zero" (Off, 1 min, 2 min, 5 min). |
 | `od_auto_rezero_before_orgasm` | false | Also re-zero before an orgasm has been reported. |
