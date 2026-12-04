@@ -101,9 +101,9 @@ static const ui_input_numeric_t AROUSAL_LIMIT_INPUT = {
     .input.help = SENSITIVITY_THRESHOLD_HELP
 };
 
-static const ui_input_toggle_t AROUSAL_COUNT_RISING_INPUT = {
-    ToggleInputValues("Early Stop", &Config.arousal_count_rising, on_config_save),
-    .input.help = AROUSAL_COUNT_RISING_HELP,
+static const ui_input_toggle_t AROUSAL_EARLY_STOP_INPUT = {
+    ToggleInputValues("Early Stop", &Config.arousal_early_stop, on_config_save),
+    .input.help = AROUSAL_EARLY_STOP_HELP,
 };
 
 // "Calibrate Limit" measures the resting pressure and the size of a squeeze and suggests an
@@ -173,7 +173,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_add_input(m, (ui_input_t*)&AROUSAL_LIMIT_INPUT);
     // The page pointer only marks the row for edging_settings_menu_return().
     ui_menu_add_item(m, _("Calibrate Limit"), on_calibrate, (void*)&PAGE_CALIBRATE);
-    ui_menu_add_input(m, (ui_input_t*)&AROUSAL_COUNT_RISING_INPUT);
+    ui_menu_add_input(m, (ui_input_t*)&AROUSAL_EARLY_STOP_INPUT);
     ui_menu_add_input(m, (ui_input_t*)&SENSOR_SENSITIVITY_INPUT);
 }
 

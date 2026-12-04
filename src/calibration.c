@@ -124,7 +124,7 @@ void calibration_begin(void) {
         if (percent > CALIBRATE_PERCENT_MAX) percent = CALIBRATE_PERCENT_MAX;
         calibrate_params_t params = {
             .limit_percent = percent,
-            .fixed_gate = Config.arousal_peak_gate,
+            .fixed_gate = Config.arousal_peak_min_amplitude,
             .pressure_max = EOM_HAL_PRESSURE_MAX,
         };
         last_reading_ms = orgasm_control_get_last_update_ms();

@@ -23,7 +23,7 @@ with the new contract test against reply shapes recorded from 2.1.0).
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
   `mark` command.
 
-Edging. **Early Stop: new setting `arousal_count_rising`, off by default** (Edging Settings:
+Edging. **Early Stop: new setting `arousal_early_stop`, off by default** (Edging Settings:
 "Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the
 limit, instead of at its peak. Only the decision to stop (and to stay stopped) changes; the
 arousal value itself is worked out as before. In simulation a squeeze from rest stopped the motor
@@ -40,8 +40,8 @@ press APPLY, which sets and saves the Arousal Limit and returns to Edging Settin
 reports the last result as `calibration` (feature `calibration`). See doc/Configuration.md,
 "Calibrating your limit". Not yet tried on a device.
 
-Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto-Record
-Sessions", config file or `configSet`): starts an SD-card recording each time automatic mode starts
+Recording. **New setting `record_auto_sessions`, off by default** (Edging menu: "Auto CSV
+Record", config file or `configSet`): starts an SD-card recording each time automatic mode starts
 and ends it three minutes after the return to manual. Recordings started or stopped by
 hand from the menu are left alone.
 

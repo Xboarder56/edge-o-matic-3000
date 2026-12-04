@@ -52,10 +52,10 @@ extern "C" {
 
 #define AROUSAL_DECAY_RATE_HELP _HELPSTR("How slowly arousal fades (1-99). Lower values mean faster decay. The default 60 keeps about two thirds per second. Arousal also falls by at least 35 points per second, so high values act much alike. With arousal_decay_mode 1 it is simply the percentage kept per second.")
 #define AROUSAL_DECAY_MODE_HELP _HELPSTR("How Arousal Decay Rate is applied. 0: as always, with a minimum loss of about 35 points per second. 1: plain exponential, the rate is the percentage kept per second.")
-#define AROUSAL_PEAK_GATE_HELP _HELPSTR("Smallest pressure rise (ADC counts) that adds to arousal. 0 uses one tenth of the Arousal Limit, as always.")
-#define AROUSAL_COUNT_RISING_HELP _HELPSTR("Stops as soon as a squeeze would cross the limit, instead of after it peaks. Never stops later than before.")
+#define AROUSAL_PEAK_MIN_AMPLITUDE_HELP _HELPSTR("Smallest pressure rise (ADC counts) that adds to arousal. 0 uses one tenth of the Arousal Limit, as always.")
+#define AROUSAL_EARLY_STOP_HELP _HELPSTR("Stops as soon as a squeeze would cross the limit, instead of after it peaks. Stops come sooner, and there can be a few more.")
 #define CALIBRATE_LIMIT_PERCENT_HELP _HELPSTR("Calibrate Limit (Edging Settings) suggests an Arousal Limit of this percentage of your measured squeeze. 100: one firm squeeze from rest reaches the limit. Lower stops sooner.")
-#define AROUSAL_TROUGH_RELAX_S_HELP _HELPSTR("Seconds over which the low point that rises are measured from follows the pressure upward, so a slow drift is not counted as arousal. 0 is off; otherwise 5 or more.")
+#define AROUSAL_DRIFT_FOLLOW_S_HELP _HELPSTR("Seconds over which the low point that rises are measured from follows the pressure upward, so a slow drift is not counted as arousal. 0 is off; otherwise 5 or more.")
 #define OD_MODE_HELP _HELPSTR("Orgasm detection mode. Auto tries rhythmic detection first, then falls back to sustained duration. Rhythmic only detects orgasmic contractions. Sustained uses duration-gated threshold.")
 #define OD_SUSTAINED_THRESHOLD_HELP _HELPSTR("Pressure above baseline (in ADC counts) required to enter the sustained detection phase.")
 #define OD_SUSTAINED_FALLBACK_MS_HELP _HELPSTR("Duration in milliseconds of sustained pressure before orgasm is detected via the sustained path.")

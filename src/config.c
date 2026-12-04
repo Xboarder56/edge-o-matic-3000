@@ -53,9 +53,9 @@ CONFIG_DEFS {
     CFG_BOOL(use_average_values, false);
     CFG_NUMBER(arousal_decay_rate, 60);
     CFG_NUMBER(arousal_decay_mode, 0);
-    CFG_NUMBER(arousal_peak_gate, 0);
-    CFG_NUMBER(arousal_trough_relax_s, 0);
-    CFG_BOOL(arousal_count_rising, false);
+    CFG_NUMBER(arousal_peak_min_amplitude, 0);
+    CFG_NUMBER(arousal_drift_follow_s, 0);
+    CFG_BOOL(arousal_early_stop, false);
     CFG_NUMBER(calibrate_limit_percent, 100);
 
     // Orgasm Detection Settings

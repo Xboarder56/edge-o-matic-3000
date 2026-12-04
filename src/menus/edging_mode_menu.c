@@ -13,7 +13,7 @@ extern void edging_stats_page_reset_denial_count(void);
 void on_config_save(int value, int final, UI_INPUT_ARG_TYPE arg);
 
 static const ui_input_toggle_t RECORD_AUTO_SESSIONS_INPUT = {
-    ToggleInputValues("Auto-Record Sessions", &Config.record_auto_sessions, on_config_save),
+    ToggleInputValues("Auto CSV Record", &Config.record_auto_sessions, on_config_save),
     .input.help = RECORD_AUTO_SESSIONS_HELP,
 };
 

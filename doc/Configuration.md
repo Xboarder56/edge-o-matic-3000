@@ -59,22 +59,22 @@ time and are unchanged.
 | `pressure_smoothing` | 5 | Number of readings averaged. |
 | `use_average_values` | false | Use the averaged pressure for arousal (smoother, slower). |
 | `arousal_decay_rate`, `arousal_decay_mode` | 60, 0 | See the timing table. |
-| `arousal_peak_gate` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
-| `arousal_count_rising` | false | Early Stop. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Early Stop" below. |
+| `arousal_peak_min_amplitude` | 0 | Optional. Smallest squeeze height that adds to arousal. 0: one tenth of the Arousal Limit, as always. |
+| `arousal_early_stop` | false | Early Stop. Stop as soon as the squeeze in progress would take arousal over the limit, instead of at its peak. See "Early Stop" below. |
 | `calibrate_limit_percent` | 100 | "Calibrate Limit" (Edging Settings) suggests an Arousal Limit of this percentage of your measured squeeze. 25-300. Config file and API only, not in the menu. See "Calibrating your limit" below. |
-| `arousal_trough_relax_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
+| `arousal_drift_follow_s` | 0 | Optional. The low point squeezes are measured from slowly follows the pressure upward over this many seconds, so a slow drift (a plug settling) is not counted as a squeeze. 0 off; otherwise 5 or more. |
 
-### Early Stop (`arousal_count_rising`)
+### Early Stop (`arousal_early_stop`)
 
 A squeeze adds its height to arousal only when the pressure turns down again. So a squeeze that
 takes arousal over the limit stops the motor at its peak, and the motor runs at full speed while
-the squeeze builds. With `arousal_count_rising` on (Edging Settings: "Early Stop"), the motor
+the squeeze builds. With `arousal_early_stop` on (Edging Settings: "Early Stop"), the motor
 stops as soon as arousal plus the rise so far is over the limit. Off by default.
 
-- It never makes a stop later: the old test (arousal over the limit) still applies at every
-  step, and the new test is added to it. In simulation the first stop of a session was never
-  later (20 of 20 runs) and a single squeeze never stopped later (18 of 18). What can differ
-  later in a session is in the last point below.
+- A single squeeze is never stopped later: the old test (arousal over the limit) still applies
+  at every step, and the new test is added to it. In simulation the first stop of a session was
+  never later (20 of 20 runs) and a single squeeze never stopped later (18 of 18). Over a whole
+  session, stops come sooner and there can be a few more; see the last point below.
 
 - Only the decision to stop, and to stay stopped, changes. The arousal value itself (on the
   display, in recordings and in events) and the orgasm detector are worked out as before.
@@ -84,8 +84,9 @@ stops as soon as arousal plus the rise so far is over the limit. Off by default.
 - It adds stops. Arousal fades while a squeeze builds, so a squeeze can pass the test on its way
   up and still end just under the limit. Expect a few more denials, for squeezes that would only
   just have been let through.
-- The rise counts only from the size that would be added at the peak (`arousal_peak_gate`, or a
-  tenth of the limit), so small ripples do not stop the motor.
+- The rise counts only from the size that would be added at the peak
+  (`arousal_peak_min_amplitude`, or a tenth of the limit), so small ripples do not stop the
+  motor.
 - The cooldown does not run out while a squeeze in progress is still over the limit by this test.
   If the pressure reading is stuck at its maximum after a rise, the motor therefore stays off until
   the pressure comes down.
@@ -134,7 +135,8 @@ The screens, in order:
    - "! Sensor near its top": three squeezes on top of the resting pressure do not fit in the
      sensor's range (4095). Let some air out or lower `sensor_sensitivity`.
    - "! Noise high for limit": the noise is more than half of the smallest rise that counts at
-     that limit (`arousal_peak_gate`, or a tenth of the limit), so noise could add arousal.
+     that limit (`arousal_peak_min_amplitude`, or a tenth of the limit), so noise could add
+     arousal.
    - "! Detector not idle": after eight seconds at rest the orgasm detector should be idle. If
      it is not, its baseline is stuck (see `od_auto_rezero_ms` below).
    - Squeeze size, resting pressure, noise at rest and with the motor, and headroom (counts

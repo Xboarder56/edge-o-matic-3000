@@ -80,7 +80,7 @@ typedef enum {
 typedef struct {
     // Suggested limit as a percentage of the squeeze size (calibrate_limit_percent).
     int limit_percent;
-    // arousal_peak_gate: smallest rise that counts, or 0 for a tenth of the limit.
+    // arousal_peak_min_amplitude: smallest rise that counts, or 0 for a tenth of the limit.
     int fixed_gate;
     // Top of the sensor range (EOM_HAL_PRESSURE_MAX).
     int pressure_max;

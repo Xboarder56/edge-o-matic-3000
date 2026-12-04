@@ -437,7 +437,7 @@ void test_cal_warns_when_noise_is_over_half_the_gate(void) {
     TEST_ASSERT_TRUE(result(100, 0, 2870, 16, -1, 300).noise_high);
     // the motor's noise counts
     TEST_ASSERT_TRUE(result(100, 0, 2870, 5, 16, 300).noise_high);
-    // a fixed arousal_peak_gate replaces limit / 10
+    // a fixed arousal_peak_min_amplitude replaces limit / 10
     TEST_ASSERT_FALSE(result(100, 60, 2870, 30, -1, 300).noise_high);
     TEST_ASSERT_TRUE(result(100, 60, 2870, 31, -1, 300).noise_high);
     // a lower percentage lowers the limit and with it the gate

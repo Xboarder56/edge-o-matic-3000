@@ -55,7 +55,7 @@ static struct {
     uint8_t update_flag;
     // False until the first pressure reading has been taken.
     bool primed;
-    // peak_start with its fraction, for the optional slow creep (arousal_trough_relax_s).
+    // peak_start with its fraction, for the optional slow creep (arousal_drift_follow_s).
     float trough_exact;
 } arousal_state;
 
@@ -156,13 +156,13 @@ static const vibration_mode_controller_t* orgasm_control_getVibrationMode() {
 }
 
 // Smallest rise that counts: a tenth of the limit unless a fixed gate is configured.
-static long _peak_gate(void) {
-    int fixed_gate = Config.arousal_peak_gate;
+static long _peak_min_amplitude(void) {
+    int fixed_gate = Config.arousal_peak_min_amplitude;
     return fixed_gate > 0 ? fixed_gate : orgasm_control_get_effective_threshold() / 10;
 }
 
 /**
- * arousal_count_rising: a squeeze adds its height to arousal only when the pressure turns down
+ * arousal_early_stop: a squeeze adds its height to arousal only when the pressure turns down
  * again, so a squeeze that takes arousal over the limit stops the motor at its peak. This says
  * the same thing while the squeeze is still rising: its rise so far, added now, would take
  * arousal over the limit. The rise is measured exactly as the peak logic in
@@ -174,14 +174,14 @@ static long _peak_gate(void) {
  */
 static bool _rising_squeeze_over_limit(void) {
     long rise = (long)arousal_state.last_value - (long)arousal_state.peak_start;
-    if (rise <= 0 || rise < _peak_gate()) return false;
+    if (rise <= 0 || rise < _peak_min_amplitude()) return false;
     return (long)arousal_state.arousal + rise > (long)orgasm_control_get_effective_threshold();
 }
 
 /**
  * The test that stops the motor (RUNNING) and keeps it stopped (COOLDOWN).
  *
- * arousal_count_rising only ever adds a reason: this is the test of every release so far, OR the
+ * arousal_early_stop only ever adds a reason: this is the test of every release so far, OR the
  * rising squeeze. With the setting off it is the old test. With it on, and the same state, the
  * motor is stopped at every step at which the old test stops it.
  *
@@ -193,7 +193,7 @@ static bool _rising_squeeze_over_limit(void) {
  */
 static bool _over_limit(void) {
     if (arousal_state.arousal > orgasm_control_get_effective_threshold()) return true;
-    return Config.arousal_count_rising && _rising_squeeze_over_limit();
+    return Config.arousal_early_stop && _rising_squeeze_over_limit();
 }
 
 /**
@@ -251,25 +251,25 @@ static void orgasm_control_updateArousal() {
     // Optional: let the low point creep up toward the current pressure, so that a slow upward
     // drift of the resting pressure is not counted as a series of peaks. Each setting is read
     // once: another task can change it between two reads.
-    int trough_relax_s = Config.arousal_trough_relax_s;
-    if (trough_relax_s > 0) {
+    int drift_follow_s = Config.arousal_drift_follow_s;
+    if (drift_follow_s > 0) {
         if (fabsf((float)arousal_state.peak_start - arousal_state.trough_exact) > 1.0f) {
             arousal_state.trough_exact = (float)arousal_state.peak_start; // the peak logic moved it
         }
         if ((float)p_check > arousal_state.trough_exact) {
             arousal_state.trough_exact +=
                 ((float)p_check - arousal_state.trough_exact) *
-                (1.0f - expf(-arousal_state.tick_s / (float)trough_relax_s));
+                (1.0f - expf(-arousal_state.tick_s / (float)drift_follow_s));
             arousal_state.peak_start = (uint16_t)arousal_state.trough_exact;
         }
     }
 
-    long peak_gate = _peak_gate();
+    long peak_min_amplitude = _peak_min_amplitude();
 
     // Increment arousal
     if (p_check < arousal_state.last_value) {                      // falling edge of peak
         if (arousal_state.last_value > arousal_state.peak_start) { // first tick past peak?
-            if (arousal_state.last_value - arousal_state.peak_start >= peak_gate) { // big peak
+            if (arousal_state.last_value - arousal_state.peak_start >= peak_min_amplitude) { // big peak
 
                 _set_arousal(
                     arousal_state.arousal_exact +

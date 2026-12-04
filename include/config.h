@@ -157,13 +157,13 @@ struct config {
     int arousal_decay_mode;
     // Smallest pressure rise (ADC counts) that is counted as arousal. 0 (default): one tenth of
     // the Arousal Limit, as in every release so far.
-    int arousal_peak_gate;
+    int arousal_peak_min_amplitude;
     // Seconds over which the low point that rises are measured from creeps up toward the current
     // pressure, so that a slow upward drift is not counted. 0 (default): off; otherwise 5 or more.
-    int arousal_trough_relax_s;
+    int arousal_drift_follow_s;
     // Stop as soon as the squeeze in progress would take arousal over the limit, instead of at
     // its peak. Only the stop decision uses it; arousal itself is unchanged. Default off.
-    bool arousal_count_rising;
+    bool arousal_early_stop;
     // Calibrate Limit (Edging Settings): the suggested Arousal Limit as a percentage of the measured
     // squeeze size. 25 to 300, default 100: one firm squeeze from rest reaches the limit.
     int calibrate_limit_percent;

@@ -55,8 +55,8 @@ The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). The main points
   same.
 * **Orgasm detector:** optional Auto Re-zero un-sticks a detector stuck after a lasting pressure
   change (a re-inflated plug, a change of position).
-* **Edging:** optional Early Stop (stops as soon as a squeeze would cross the limit, never later
-  than before) and Calibrate Limit (measures your rest level and squeezes and suggests an Arousal
+* **Edging:** optional Early Stop (stops as soon as a squeeze would cross the limit, instead of
+  after it peaks) and Calibrate Limit (measures your rest level and squeezes and suggests an Arousal
   Limit; nothing changes without your OK).
 * **Recordings:** optional automatic recording of every automatic session (with three minutes
   after it ends), marks set with a knob click or over WebSocket, and `recording` in the WebSocket
