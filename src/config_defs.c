@@ -5,11 +5,15 @@
 #include "eom-hal.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "polyfill.h"
+#include "system/config_saver.h"
 #include "system/event_manager.h"
+#include "system/sd_display_bus.h"
 #include "ui/toast.h"
 #include "util/arousal_limit.h"
+#include "util/config_recovery.h"
 #include "util/config_rename.h"
 #include "util/i18n.h"
 #include "util/wall_clock.h"
@@ -33,6 +37,16 @@ static const char* TAG = "config_defs";
 
 static StaticSemaphore_t sFileMutexStatic;
 static SemaphoreHandle_t sFileMutex = NULL;
+// The restart task holds sFileMutex from config_flush_for_restart() on (config_restart_dropped()).
+static bool sRestartHoldsFile = false;
+
+// time_zone as last validated for Config, applied to the C library on the control loop
+// (_apply_pending_time_zone): setenv() and tzset() are not for the WebSocket and plugin tasks'
+// 4 KB stacks, and the control loop is the one that names recordings by the local time.
+static portMUX_TYPE sTzLock = portMUX_INITIALIZER_UNLOCKED;
+static char sTzWanted[WALL_CLOCK_TZ_MAX + 1];
+static bool sTzPending = false;
+static void _apply_pending_time_zone(void);
 
 extern CONFIG_DEFS;
 
@@ -173,6 +187,7 @@ esp_err_t config_init(void) {
     if (err != ESP_OK) goto defaults;
 
     nvs_close(nvs);
+    _apply_pending_time_zone();
     return ESP_OK;
 
 defaults:
@@ -200,6 +215,7 @@ defaults:
         }
     }
 
+    _apply_pending_time_zone();
     return err;
 }
 
@@ -448,6 +464,25 @@ static void _apply_time_zone(const char* tz) {
     ESP_LOGI(TAG, "Time zone: %s", tz);
 }
 
+// Any task: note the time zone to apply.
+static void _want_time_zone(const char* tz) {
+    portENTER_CRITICAL(&sTzLock);
+    strlcpy(sTzWanted, tz, sizeof(sTzWanted));
+    sTzPending = true;
+    portEXIT_CRITICAL(&sTzLock);
+}
+
+// The control loop (and the boot, before it starts): apply a time zone noted since.
+static void _apply_pending_time_zone(void) {
+    char tz[sizeof(sTzWanted)];
+    portENTER_CRITICAL(&sTzLock);
+    bool pending = sTzPending;
+    if (pending) strlcpy(tz, sTzWanted, sizeof(tz));
+    sTzPending = false;
+    portEXIT_CRITICAL(&sTzLock);
+    if (pending) _apply_time_zone(tz);
+}
+
 static void _validate_config(config_t* cfg) {
     _validate_ranges(cfg, false);
 
@@ -456,7 +491,7 @@ static void _validate_config(config_t* cfg) {
         ESP_LOGW(TAG, "time_zone is not a POSIX TZ string, using %s", WALL_CLOCK_TZ_DEFAULT);
         strlcpy(cfg->time_zone, WALL_CLOCK_TZ_DEFAULT, sizeof(cfg->time_zone));
     }
-    if (cfg == &Config) _apply_time_zone(cfg->time_zone);
+    if (cfg == &Config) _want_time_zone(cfg->time_zone);
 
     // Bluetooth and WiFi cannot operate at the same time.
     if (cfg->wifi_on && cfg->bt_on && !cfg->force_bt_coex) {
@@ -568,40 +603,64 @@ bool get_config_value(const char* option, char* buffer, size_t len) {
 }
 
 /**
- * @brief Enqueue a save after a particular delay. To check or tick, pass -1 for arg.
+ * @brief Ask for a save after a particular delay; the control loop passes -1 to tick.
  *
- * @param delay Delay in MS after which to save, to prevent repeated duplicates. 0 to save now, -1
- * to tick.
+ * The save runs on the settings saver's task (system/config_saver.h), never on the caller's: the
+ * control loop, the WebSocket task and the plugin task never wait for the card. A later request
+ * replaces the delay of an earlier one, so a burst of changes is saved once.
+ *
+ * @param delay Delay in ms after which to save, to prevent repeated duplicates. 0 to save as soon
+ * as possible, -1 to tick (main loop only).
  */
 void config_enqueue_save(long delay) {
-    static unsigned long save_at_ms_tick = 0;
-    unsigned long millis = esp_timer_get_time() / 1000UL;
-
-    if (delay > 0) {
-        // Queue a future save:
-        save_at_ms_tick = millis + delay;
-    } else {
-        if (delay == 0 || (save_at_ms_tick > 0 && save_at_ms_tick < millis)) {
-            if (Config._filename[0] == '\0') {
-                ESP_LOGW(TAG, "Attempt to save config without a _filename!");
-                save_at_ms_tick = 0;
-                return;
-            }
-
-            ESP_LOGI(
-                TAG,
-                "Saving now from future save queue... (delay=%ld, at=%ld, ms=%ld)",
-                delay,
-                save_at_ms_tick,
-                millis
-            );
-
-            config_save_to_sd(Config._filename, &Config);
-            api_broadcast_config();
-            save_at_ms_tick = 0;
-            event_manager_dispatch(EVT_CONFIG_CHANGED, NULL, 0);
-        }
+    if (delay >= 0) {
+        config_saver_request((uint32_t)delay);
+        return;
     }
+    // The control loop's pass.
+    _apply_pending_time_zone();
+    config_saver_poll();
+    // Plugins receive events on the task that sends them: this one, as before the save moved.
+    if (config_saver_take_changed()) event_manager_dispatch(EVT_CONFIG_CHANGED, NULL, 0);
+}
+
+esp_err_t config_saver_write(bool changed) {
+    esp_err_t err;
+    if (Config._filename[0] == '\0') {
+        ESP_LOGW(TAG, "Attempt to save config without a _filename!");
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        err = config_save_to_sd(Config._filename, &Config);
+    }
+    // Clients hear of a change even if the card failed, as before the save moved here.
+    if (changed) api_broadcast_config();
+    return err;
+}
+
+bool config_flush_for_restart(uint32_t timeout_ms) {
+    int64_t begin = esp_timer_get_time();
+    bool idle = config_saver_flush(timeout_ms);
+    uint32_t spent = (uint32_t)((esp_timer_get_time() - begin) / 1000);
+    uint32_t left = spent < timeout_ms ? timeout_ms - spent : 0;
+
+    // Held into the restart: no save starts from here on, so none is cut short by it. Without a
+    // card there is no lock (config_init never ran) and nothing to cut short.
+    bool held = sFileMutex == NULL;
+    if (sFileMutex != NULL && !sRestartHoldsFile) {
+        held = sRestartHoldsFile = xSemaphoreTake(sFileMutex, pdMS_TO_TICKS(left)) == pdTRUE;
+    }
+    if (!idle || !held) {
+        // The card hangs. The restart goes ahead: config_init() falls back to config.json.bak
+        // if config.json was left unwritten.
+        ESP_LOGW(TAG, "A settings save had not finished within %u ms", (unsigned)timeout_ms);
+    }
+    return idle && held;
+}
+
+void config_restart_dropped(void) {
+    if (!sRestartHoldsFile) return;
+    sRestartHoldsFile = false;
+    xSemaphoreGive(sFileMutex);
 }
 
 /**
@@ -696,54 +755,79 @@ cleanup:
     return err;
 }
 
+// Write the settings text to path, keeping the file there before as path.bak. Under sFileMutex.
+static esp_err_t _write_settings_file(const char* path, const char* json) {
+    char bak_path[MAX_FILE_PATH_LEN + 1];
+    struct stat st;
+    if (!config_recovery_path(bak_path, sizeof(bak_path), path, ".bak")) {
+        ESP_LOGE(TAG, "Settings file name too long: %s", path);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // The old file becomes the backup, which config_init() loads if the new one is not written.
+    bool kept = false;
+    if (stat(path, &st) == 0) {
+        unlink(bak_path);
+        if (rename(path, bak_path) != 0) {
+            ESP_LOGE(TAG, "Failed to rename %s to %s", path, bak_path);
+            return ESP_FAIL;
+        }
+        kept = true;
+    }
+
+    FILE* f = fopen(path, "w");
+    if (f == NULL) {
+        ESP_LOGE(TAG, "Failed to open file for writing: %s", path);
+        return ESP_FAIL;
+    }
+    bool ok = fputs(json, f) >= 0;
+    long fsize = ftell(f);
+    if (fclose(f) != 0) ok = false;
+    if (!ok) {
+        // A file cut short would be made the backup by the next save: put the old one back.
+        ESP_LOGE(TAG, "Failed to write %s", path);
+        if (kept && unlink(path) == 0) rename(bak_path, path);
+        return ESP_FAIL;
+    }
+    ESP_LOGD(TAG, "Wrote %ld bytes:\n%s", fsize, json);
+    return ESP_OK;
+}
+
 esp_err_t config_save_to_sd(const char* path, config_t* cfg) {
     if (eom_hal_get_sd_size_bytes() <= 0) {
         ESP_LOGW(TAG, "Request to save to SD without SD present.");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    // The text first: it needs no card, so the card is held no longer than the write.
+    cJSON* root = cJSON_CreateObject();
+    char* json = NULL;
+    if (root != NULL) {
+        config_to_json(root, cfg);
+        json = cJSON_Print(root);
+    }
+    cJSON_Delete(root);
+    if (json == NULL) {
+        ESP_LOGE(TAG, "Out of memory building the settings file");
         return ESP_ERR_NO_MEM;
     }
 
     if (!xSemaphoreTake(sFileMutex, portMAX_DELAY)) {
         ESP_LOGW(TAG, "Failed to take file lock for config save.");
+        cJSON_free(json);
         return ESP_ERR_TIMEOUT;
     }
 
-    cJSON* root = cJSON_CreateObject();
-    struct stat st;
-
-    config_to_json(root, cfg);
-
-    // Delete old config if it exists:
-    if (stat(path, &st) == 0) {
-        char bak_path[MAX_FILE_PATH_LEN + 1] = "";
-        strlcpy(bak_path, path, MAX_FILE_PATH_LEN);
-        strlcat(bak_path, ".bak", MAX_FILE_PATH_LEN);
-
-        unlink(bak_path);
-
-        if (rename(path, bak_path) != 0) {
-            ESP_LOGE(TAG, "Failed to rename %s to %s", path, bak_path);
-            xSemaphoreGive(sFileMutex);
-            return ESP_FAIL;
-        }
-    }
-
-    FILE* f = fopen(path, "w");
-
-    if (f == NULL) {
-        ESP_LOGE(TAG, "Failed to open file for writing: %s", path);
-        xSemaphoreGive(sFileMutex);
-        return ESP_FAIL;
-    }
-
-    char* json = cJSON_Print(root);
-    fputs(json, f);
-    long fsize = ftell(f);
-    fclose(f);
-
-    ESP_LOGD(TAG, "Wrote %ld bytes:\n%s", fsize, json);
+    // The card shares its SPI bus with the screen. While this holds it, the control loop skips
+    // screen updates instead of waiting for the card (system/sd_display_bus.h). After sFileMutex,
+    // always: the recording's writer takes the bus alone, and the screen never waits for it.
+    sd_display_bus_lock_for_card();
+    esp_err_t err = _write_settings_file(path, json);
+    sd_display_bus_unlock_card();
+    cJSON_free(json);
 
     // Update config path:
-    if (strcmp(path, cfg->_filename)) {
+    if (err == ESP_OK && strcmp(path, cfg->_filename)) {
         strlcpy(cfg->_filename, path, CONFIG_PATH_MAX);
 
         // Update our last active config file:
@@ -752,11 +836,8 @@ esp_err_t config_save_to_sd(const char* path, config_t* cfg) {
         }
     }
 
-    cJSON_Delete(root);
-    cJSON_free(json);
     xSemaphoreGive(sFileMutex);
-
-    return ESP_OK;
+    return err;
 }
 
 void config_load_default(config_t* cfg) {
@@ -766,4 +847,5 @@ void config_load_default(config_t* cfg) {
     json_to_config(root, cfg);
     SDHelper_getAbsolutePath(cfg->_filename, CONFIG_PATH_MAX, CONFIG_FILENAME);
     cJSON_Delete(root);
+    if (cfg == &Config) _apply_pending_time_zone();
 }

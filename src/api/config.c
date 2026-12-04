@@ -4,6 +4,7 @@
 #include "config_defs.h"
 #include "eom-hal.h"
 #include "esp_err.h"
+#include "system/config_saver.h"
 #include "system/websocket_handler.h"
 #include "ui/ui.h"
 #include "util/config_schema.h"
@@ -25,14 +26,18 @@ static const websocket_command_t cmd_config_list_s = {
     .func = &cmd_config_list,
 };
 
+// How long configSave waits for the save. Within the WebSocket task's receive timeout (5 s); a
+// card that takes longer is answered save_failed while the save goes on.
+#define CONFIG_SAVE_WAIT_MS 4000
+
 /**
  * {"configSave": {}}: write the settings to their file on the card now (Config._filename, the
- * file they were loaded from). configSet already saves by itself, a moment later on the control
- * task; this is for a client that wants to know the file is written. Takes no path: the settings
- * go only to the file the device reads them from. Written here on the WebSocket task, like a
- * pluginInstall piece, so the control loop never waits for the card; the file lock in
- * config_save_to_sd() keeps it apart from a queued save. No event is sent: the settings did not
- * change.
+ * file they were loaded from). configSet already saves by itself, a moment later; this is for a
+ * client that wants to know the file is written. Takes no path: the settings go only to the file
+ * the device reads them from. Written by the settings saver's task (system/config_saver.h), as
+ * every save is, and waited for here: the control loop never waits for the card, and this task's
+ * stack never holds the card's write path. No event is sent unless a change was waiting to be
+ * saved: the settings did not change.
  *
  * Reply {"saved": true, "path": "/config.json"}; refused with no_sd or save_failed.
  */
@@ -46,16 +51,19 @@ static command_err_t cmd_config_save(cJSON* command, cJSON* response, websocket_
         return CMD_FAIL;
     }
 
-    esp_err_t err = config_save_to_sd(Config._filename, &Config);
-    if (err == ESP_ERR_NO_MEM) {
+    esp_err_t err = config_saver_save_and_wait(CONFIG_SAVE_WAIT_MS);
+    if (err == ESP_ERR_INVALID_STATE) {
         // config_save_to_sd()'s answer when there is no card.
         websocket_add_error(response, "No SD card", "no_sd");
         return CMD_FAIL;
     }
     if (err != ESP_OK) {
-        char message[64];
+        char message[80];
         snprintf(
-            message, sizeof(message), "Could not write the settings file (%s)", esp_err_to_name(err)
+            message, sizeof(message), "%s (%s)",
+            err == ESP_ERR_TIMEOUT ? "The card did not finish in time; the save goes on"
+                                   : "Could not write the settings file",
+            esp_err_to_name(err)
         );
         websocket_add_error(response, message, "save_failed");
         return CMD_FAIL;

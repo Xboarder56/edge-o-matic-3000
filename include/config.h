@@ -254,6 +254,16 @@ extern config_t Config;
 // These operations work on the global Config struct. For more lower-level access, check out
 // the ones presented on config_defs.h
 void config_enqueue_save(long save_at_ms);
+/**
+ * Before esp_restart(), after the last settings change: run a save that is waiting now, wait for
+ * it and any save running, at most timeout_ms, then hold the settings file lock so that no save
+ * starts and is cut short by the restart. False if a save did not end in time (the restart may go
+ * ahead: the next boot falls back to config.json.bak). Not on the control loop, unless it is
+ * about to restart. A restart that is called off after this calls config_restart_dropped(), from
+ * the same task.
+ */
+bool config_flush_for_restart(uint32_t timeout_ms);
+void config_restart_dropped(void);
 bool get_config_value(const char* option, char* buffer, size_t len);
 bool set_config_value(const char* option, const char* value, bool* require_reboot);
 // Shortest od_auto_rezero_ms other than 0 that the config check accepts for these settings.
