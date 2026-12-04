@@ -40,12 +40,30 @@ static volatile struct ui_state {
 
 static uint8_t _initialized = 0;
 
+/**
+ * A contrast change goes over the bus the SD card shares, like a frame: while the recording's
+ * writer has the bus it is kept and sent by ui_tick as soon as the bus is free, so the main loop
+ * never waits for the card (system/sd_display_bus.h). -1: none waiting.
+ */
+static int16_t contrast_pending = -1;
+
+static void send_contrast(void) {
+    if (contrast_pending < 0 || !sd_display_bus_try_lock_for_display()) return;
+    u8g2_SetContrast(eom_hal_get_display_ptr(), (uint8_t)contrast_pending);
+    sd_display_bus_unlock_display();
+    contrast_pending = -1;
+}
+
+static void set_contrast(uint8_t value) {
+    contrast_pending = value;
+    send_contrast();
+}
+
 void ui_reset_idle_timer(void) {
     UI.last_input_ms = esp_timer_get_time() / 1000UL;
-    u8g2_t* display = eom_hal_get_display_ptr();
 
     if (UI.idle_state != UI_ACTIVE) {
-        u8g2_SetContrast(display, 255);
+        set_contrast(255);
         UI.idle_state = UI_ACTIVE;
         ui_tick();
     }
@@ -430,6 +448,7 @@ void ui_tick(void) {
     // A frame held back while the SD card had the bus. The buffer still holds it: drawing only
     // happens below, and always ends with ui_send_buffer.
     if (send_pending) send_frame(display);
+    send_contrast();
 
     // Runs unconditionally (locked or not) so the escape hatch can never
     // itself be locked out.
@@ -439,13 +458,13 @@ void ui_tick(void) {
     if (UI.idle_state == UI_ACTIVE && Config.screen_dim_seconds != 0 &&
         millis - UI.last_input_ms > ((uint32_t)Config.screen_dim_seconds * 1000UL)) {
         UI.idle_state = UI_IDLE;
-        u8g2_SetContrast(display, 0);
+        set_contrast(0);
     }
 
     if (UI.idle_state != UI_SCREENSAVER && Config.screen_timeout_seconds != 0 &&
         millis - UI.last_input_ms > ((uint32_t)Config.screen_timeout_seconds * 1000UL)) {
         UI.idle_state = UI_SCREENSAVER;
-        u8g2_SetContrast(display, 0);
+        set_contrast(0);
         ui_fade_to(0);
         screen_off_shown = 0;
     }

@@ -12,10 +12,13 @@ extern "C" {
  * bus for the whole of each card command, the card's busy time included, which can be hundreds of
  * milliseconds; a screen update in that time waits for it, and with it the main loop and the
  * control step. So the recording's writer task holds this lock while it uses the card, and the
- * screen skips an update (and sends it at the next one) instead of waiting while the writer has it.
+ * screen skips an update or a contrast change (and sends it at the next tick) instead of waiting
+ * while the writer has it.
  *
- * Other users of the card (menus, settings, WebSocket file commands) do not take it: they are not
- * periodic, and most run on the main loop itself.
+ * Other users of the card do not take it, because they are not periodic: menus and settings run
+ * on the main loop itself, and the WebSocket file commands (logList, logGet, pluginInstall,
+ * pluginRemove) on the HTTP server task. While one of those uses the card, a screen update on the
+ * main loop can still wait for the bus inside the HAL.
  */
 
 void sd_display_bus_init(void);
