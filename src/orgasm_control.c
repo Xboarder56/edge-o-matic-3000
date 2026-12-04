@@ -43,7 +43,14 @@ static struct {
     int64_t last_update_us;
     // Seconds the current control tick stands for (0 on the very first tick).
     float tick_s;
+    // The pressure averaging window. Only the control task (orgasm_control_updateArousal) reads,
+    // replaces or frees it; other tasks read pressure_average instead.
     running_average_t* average;
+    // The pressure_smoothing value the window was last sized for (or tried and failed).
+    uint8_t average_size;
+    // The latest average, set once per tick. A 16-bit aligned store: other tasks (httpd, plugins,
+    // UI) read it at any time without seeing half an update.
+    volatile uint16_t pressure_average;
     uint16_t last_value;
     uint16_t pressure_value;
     uint16_t peak_start;
@@ -133,7 +140,9 @@ void orgasm_control_init(void) {
     output_state.cooldown_start_ms = 0;
     output_state.cooldown_jitter_ms = 0;
 
-    running_average_init(&arousal_state.average, Config.pressure_smoothing);
+    arousal_state.average_size = Config.pressure_smoothing;
+    running_average_init(&arousal_state.average, arousal_state.average_size);
+    arousal_state.pressure_average = 0;
     arousal_state.primed = false;
     arousal_state.last_update_us = 0;
     arousal_state.tick_s = 0.0f;
@@ -197,6 +206,53 @@ static bool _over_limit(void) {
 }
 
 /**
+ * Resize the pressure averaging window when pressure_smoothing has changed, so a change from
+ * the console, WebSocket configSet or a plugin applies on the next tick instead of after a restart.
+ *
+ * Runs on the control task only, which is the only code that touches arousal_state.average:
+ * other tasks read arousal_state.pressure_average, so freeing the old window here cannot leave
+ * anyone reading freed memory. Not called from an ISR.
+ *
+ * The new window is filled with the current average, so the average carries on from where it
+ * was instead of dropping to 0 or jumping to the latest reading (with "Use average values" on, a
+ * jump would look like a peak). If the new window cannot be allocated the old one stays in use;
+ * this is logged once per value and tried again when the value next changes.
+ */
+static void _apply_pressure_smoothing(void) {
+    // Read once: another task can change it at any moment. configSet stores a value before it is
+    // range-checked, so 0 can arrive; it keeps the current window until the checked value lands.
+    uint8_t size = Config.pressure_smoothing;
+    if (size == arousal_state.average_size || size < 1) return;
+    arousal_state.average_size = size;
+
+    running_average_t* next = NULL;
+    running_average_init(&next, size);
+    if (next == NULL) {
+        ESP_LOGW(
+            TAG,
+            "pressure_smoothing %u: not enough memory, keeping %u",
+            (unsigned)size,
+            arousal_state.average != NULL ? (unsigned)arousal_state.average->window : 0U
+        );
+        return;
+    }
+
+    if (arousal_state.primed) {
+        uint16_t avg = arousal_state.average != NULL
+                           ? running_avergae_get_average(arousal_state.average)
+                           : arousal_state.pressure_value;
+        for (size_t i = 0; i < next->window; i++) {
+            running_average_add_value(next, avg);
+        }
+    }
+
+    running_average_t* old = arousal_state.average;
+    arousal_state.average = next;
+    running_average_dispose(old);
+    ESP_LOGI(TAG, "pressure_smoothing now %u", (unsigned)size);
+}
+
+/**
  * Main orgasm detection / edging algorithm happens here.
  * This runs once per control tick. Everything that is a rate (decay, ramps, filters) uses the
  * measured tick length, so the result does not depend on how often the tick runs.
@@ -230,14 +286,16 @@ static void orgasm_control_updateArousal() {
 
     // Acquire new pressure and take average:
     arousal_state.pressure_value = eom_hal_get_pressure_reading();
-    if (!arousal_state.primed) {
+    _apply_pressure_smoothing();
+    if (!arousal_state.primed && arousal_state.average != NULL) {
         // Fill the averaging window with the first reading so the average does not climb from zero.
-        for (int i = 1; i < Config.pressure_smoothing; i++) {
+        for (size_t i = 1; i < arousal_state.average->window; i++) {
             running_average_add_value(arousal_state.average, arousal_state.pressure_value);
         }
     }
     running_average_add_value(arousal_state.average, arousal_state.pressure_value);
-    long p_avg = running_avergae_get_average(arousal_state.average);
+    arousal_state.pressure_average = running_avergae_get_average(arousal_state.average);
+    long p_avg = arousal_state.pressure_average;
     long p_check = Config.use_average_values ? p_avg : arousal_state.pressure_value;
 
     if (!arousal_state.primed) {
@@ -604,7 +662,8 @@ uint16_t orgasm_control_get_last_pressure() {
 }
 
 uint16_t orgasm_control_get_average_pressure() {
-    return running_avergae_get_average(arousal_state.average);
+    // Never the window itself: the control task can replace and free it at any time.
+    return arousal_state.pressure_average;
 }
 
 void orgasm_control_control_motor(orgasm_output_mode_t control) {

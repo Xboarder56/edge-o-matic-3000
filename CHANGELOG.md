@@ -120,6 +120,12 @@ stops raising the Arousal Limit at 2048, the menu's maximum; it never lowers a h
 the config file or over the API. `od_clench_arousal_boost_amount` is limited to 0-50 like the menu
 (a config file could hold any value, and a large one made one clench an instant denial).
 
+Pressure smoothing. A change to `pressure_smoothing` (config file, `configSet`, a plugin or the
+console; there is no menu entry) now takes effect on the next control tick instead of after a
+restart. The new averaging window starts filled with the current average, so the average carries
+on without a jump. If the device is too short of memory for the new window it keeps the old one
+and logs a warning. With the value unchanged nothing differs from 2.1.0.
+
 ## 2.1.0 (2026-12-02): first stable release of this fork
 
 **Community firmware, not an official Maus-Tec release.** This is the Xboarder56 fork of the
