@@ -752,12 +752,12 @@ are read when the frame is built, before the next sample is taken.
 **Memory and dropped readings.** Since 2.1.1 (feature `readingsDropped`), the device drops
 `readings` frames instead of running short of memory. Every frame sent stays in the device's
 network stack, at about 1.5 KB whatever its length, until your client acknowledges it, so a fast
-stream over a slow or busy Wi-Fi link could take the free heap from about 50 KB to under 6 KB.
-Now:
+stream over a slow or busy Wi-Fi link holds memory for as long as the link lags. Now:
 
 - A frame due to a connection is not sent while that connection's earlier frames are mostly
   unacknowledged (more than about 2.9 KB of its 5.7 KB TCP send buffer, or 8 segments). That
-  holds each connection to roughly 12 KB of buffered readings.
+  holds each connection to about 5 unacknowledged readings, roughly 8 KB, where it was about 10
+  (14 KB) before.
 - No frame is built or sent while free heap is below 20480 bytes.
 - If a connection takes no readings for 5 seconds because its earlier frames are still not
   acknowledged, it is treated as gone and closed, as before when its send buffer was full.
