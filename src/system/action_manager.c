@@ -6,11 +6,13 @@
 #include "eom-hal.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
+#include "nvs.h"
 #include "system/event_manager.h"
 #include "ui/toast.h"
 #include "util/json_scan.h"
 #include "util/list.h"
 #include "util/plugin_files.h"
+#include "util/i18n.h"
 #include "util/strcase.h"
 #include "util/transfer.h"
 #include <ctype.h>
@@ -19,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static const char* TAG = "system:action_manager";
 
@@ -62,6 +65,138 @@ static void restore_previous(const char* file) {
     }
 }
 
+/**
+ * Start-up guard (util/plugin_files.h): an NVS entry names the plugin file being loaded, so that
+ * the next boot knows if this one ended there. NVS, not the card: an NVS write is atomic, and a
+ * file written to the card at a power cut can leave the FAT damaged. Cleared after every load,
+ * failed or not; a load that fails without crashing is not the guard's business.
+ */
+#define GUARD_NVS_NAMESPACE "eom_boot"
+#define GUARD_NVS_KEY "plugin_load"
+
+typedef struct {
+    uint8_t count;
+    char path[PLUGIN_FILE_PATH_MAX];
+} guard_entry_t;
+
+static nvs_handle_t _guard_nvs = 0;
+static guard_entry_t _guard_last;               // what the last boot left; count 0 if nothing
+static char _skipped_path[PLUGIN_FILE_PATH_MAX]; // turned off at this boot, "" if none
+static const char* _skipped_reason = NULL;
+static bool _skipped_off = false;
+
+static void guard_set(const char* path) {
+    if (!_guard_nvs) return;
+    guard_entry_t entry = { 0 };
+    entry.count = plugin_guard_next_count(
+        path, _guard_last.count > 0 ? _guard_last.path : NULL, _guard_last.count
+    );
+    strlcpy(entry.path, path, sizeof(entry.path));
+    if (nvs_set_blob(_guard_nvs, GUARD_NVS_KEY, &entry, sizeof(entry)) != ESP_OK ||
+        nvs_commit(_guard_nvs) != ESP_OK) {
+        ESP_LOGW(TAG, "Start-up guard: could not note %s", path);
+    }
+}
+
+static void guard_clear(void) {
+    if (!_guard_nvs) return;
+    if (nvs_erase_key(_guard_nvs, GUARD_NVS_KEY) == ESP_OK) nvs_commit(_guard_nvs);
+}
+
+typedef enum { GUARD_OFF_RENAMED, GUARD_OFF_GONE, GUARD_OFF_FAILED } guard_off_t;
+
+// The file the last boot ended in turned off: renamed to .off as pluginRemove does.
+static guard_off_t guard_turn_off(const char* file) {
+    char off[PLUGIN_FILE_PATH_MAX], prev[PLUGIN_FILE_PATH_MAX];
+    struct stat st;
+    if (!plugin_file_swap_ext(off, sizeof(off), file, PLUGIN_FILE_JSON, PLUGIN_FILE_OFF) ||
+        !plugin_file_swap_ext(prev, sizeof(prev), file, PLUGIN_FILE_JSON, PLUGIN_FILE_PREV)) {
+        return GUARD_OFF_FAILED;
+    }
+    if (stat(file, &st) != 0) return GUARD_OFF_GONE;
+    // FAT cannot rename onto a file. The plugin.prev goes too, so the boot cannot put it back.
+    unlink(off);
+    if (rename(file, off) != 0) return GUARD_OFF_FAILED;
+    unlink(prev);
+    return GUARD_OFF_RENAMED;
+}
+
+static void guard_check(void) {
+    _guard_last.count = 0;
+    if (nvs_open(GUARD_NVS_NAMESPACE, NVS_READWRITE, &_guard_nvs) != ESP_OK) {
+        ESP_LOGW(TAG, "Start-up guard off: NVS not available");
+        _guard_nvs = 0;
+        return;
+    }
+    size_t size = sizeof(_guard_last);
+    if (nvs_get_blob(_guard_nvs, GUARD_NVS_KEY, &_guard_last, &size) != ESP_OK ||
+        size != sizeof(_guard_last)) {
+        _guard_last.count = 0;
+        return;
+    }
+    _guard_last.path[sizeof(_guard_last.path) - 1] = '\0';
+
+    esp_reset_reason_t reset = esp_reset_reason();
+    bool crashed = reset == ESP_RST_PANIC || reset == ESP_RST_INT_WDT ||
+                   reset == ESP_RST_TASK_WDT || reset == ESP_RST_WDT;
+    plugin_guard_action_t action = plugin_guard_action(
+        _guard_last.path, eom_hal_get_sd_mount_point(), crashed, _guard_last.count
+    );
+
+    if (action == PLUGIN_GUARD_RETRY) {
+        ESP_LOGW(
+            TAG, "The last boot was switched off while loading %s; loading it again", _guard_last.path
+        );
+        return;
+    }
+    guard_clear();
+    if (action != PLUGIN_GUARD_DISABLE) {
+        _guard_last.count = 0;
+        return;
+    }
+
+    guard_off_t off = guard_turn_off(_guard_last.path);
+    if (off == GUARD_OFF_GONE) {
+        ESP_LOGW(TAG, "The last boot ended while loading %s, which is gone now", _guard_last.path);
+        _guard_last.count = 0;
+        return;
+    }
+    strlcpy(_skipped_path, _guard_last.path, sizeof(_skipped_path));
+    _skipped_reason = crashed ? "crash" : "powerOff";
+    _skipped_off = off == GUARD_OFF_RENAMED;
+    _guard_last.count = 0;
+    ESP_LOGE(
+        TAG,
+        "The last boot %s while loading %s (reset reason %d): %s",
+        crashed ? "crashed" : "was switched off twice",
+        _skipped_path,
+        (int)reset,
+        _skipped_off ? "renamed to .off, not loaded" : "could not rename it, not loaded"
+    );
+    const char* shown = _skipped_path + strlen(eom_hal_get_sd_mount_point()) + strlen("/plugins/");
+    ui_toast(
+        "%s\n%s\n%s",
+        _("Boot failed in plugin:"),
+        shown,
+        _skipped_off ? _("Turned off.") : _("Skipped.")
+    );
+}
+
+const char* action_manager_get_skipped_plugin(const char** reason, bool* turned_off) {
+    if (_skipped_path[0] == '\0') return NULL;
+    if (reason) *reason = _skipped_reason;
+    if (turned_off) *turned_off = _skipped_off;
+    return _skipped_path;
+}
+
+static void load_guarded(const char* file) {
+    // Turned off at this boot but still there: the rename failed.
+    if (_skipped_path[0] != '\0' && !strcmp(file, _skipped_path)) return;
+    guard_set(file);
+    action_manager_load_plugin(file);
+    guard_clear();
+}
+
 void action_manager_load_all_plugins(void) {
     DIR* d;
     struct dirent* dir;
@@ -69,6 +204,7 @@ void action_manager_load_all_plugins(void) {
     asiprintf(&path, "%s/%s", eom_hal_get_sd_mount_point(), PLUGIN_DIR);
     if (path == NULL) return;
 
+    guard_check();
     d = opendir(path);
 
     if (d) {
@@ -80,7 +216,7 @@ void action_manager_load_all_plugins(void) {
                 asiprintf(&file, "%s/%s", path, dir->d_name);
                 if (file == NULL) break;
 
-                action_manager_load_plugin(file);
+                load_guarded(file);
                 free(file);
             }
 
@@ -93,7 +229,7 @@ void action_manager_load_all_plugins(void) {
                     FILE* probe = fopen(file, "r");
                     if (probe != NULL) {
                         fclose(probe);
-                        action_manager_load_plugin(file);
+                        load_guarded(file);
                     }
                     free(file);
                 }
@@ -103,6 +239,19 @@ void action_manager_load_all_plugins(void) {
         closedir(d);
     }
 
+    // Also an entry for a file that is gone now: nothing to blame at the next boot. But a file
+    // that could not be turned off stays noted as if switched off twice, so that every start
+    // skips it and tries the rename again, instead of crashing every other start.
+    guard_clear();
+    if (_skipped_path[0] != '\0' && !_skipped_off && _guard_nvs) {
+        guard_entry_t entry = { .count = PLUGIN_GUARD_POWER_OFFS };
+        strlcpy(entry.path, _skipped_path, sizeof(entry.path));
+        if (nvs_set_blob(_guard_nvs, GUARD_NVS_KEY, &entry, sizeof(entry)) == ESP_OK) {
+            nvs_commit(_guard_nvs);
+        }
+    }
+    if (_guard_nvs) nvs_close(_guard_nvs);
+    _guard_nvs = 0;
     free(path);
 }
 

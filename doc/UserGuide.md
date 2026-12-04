@@ -285,6 +285,16 @@ button (MENU on the main screen, BACK in menus) and the right button together fo
 This always works, whatever locked the device. Switching the device off and on also clears the
 lock.
 
+## A plugin that stops the device from starting
+
+If the device crashes while it loads a plugin at start-up, it turns that plugin off at the next
+start and shows "Boot failed in plugin:" with the plugin's file. The file on the SD card is
+renamed from `.json` to `.off`; nothing is deleted. It does the same if the device is switched off
+**twice in a row** while loading the same plugin (a plugin that hangs while loading). To have the
+plugin back, install it again or rename the file back. Only loading is watched: a plugin that
+crashes later, while it runs, is not turned off. Details: [WebSocket.md](WebSocket.md),
+`pluginList`.
+
 ## Apps and the WebSocket API
 
 If you use an app or script that talks to the device over Wi-Fi, the commands and events it can

@@ -83,3 +83,48 @@ void test_plugin_file_remove_action(void) {
     TEST_ASSERT_EQUAL(PLUGIN_REMOVE_ALREADY, plugin_file_remove_action(false, true));
     TEST_ASSERT_EQUAL(PLUGIN_REMOVE_NONE, plugin_file_remove_action(false, false));
 }
+
+void test_plugin_guard_action(void) {
+    const char* folder = "/sd/plugins/a/plugin.json";
+    const char* flat = "/sd/plugins/a.json";
+
+    // No entry: the last boot did not end while loading a plugin.
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_NONE, plugin_guard_action(NULL, "/sd", true, 1));
+
+    // A crash (panic or watchdog) while loading: turned off at once, whatever the count.
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_DISABLE, plugin_guard_action(folder, "/sd", true, 1));
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_DISABLE, plugin_guard_action(flat, "/sd", true, 1));
+
+    // A power-off while loading: loaded again once, turned off the second time in a row.
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_RETRY, plugin_guard_action(folder, "/sd", false, 1));
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_DISABLE, plugin_guard_action(folder, "/sd", false, 2));
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_DISABLE, plugin_guard_action(folder, "/sd", false, 200));
+
+    // Anything but a plugin file under <mount>/plugins is never renamed, crash or not.
+    static const char* const bad[] = {
+        "", "/sd/config.json", "/sd/plugins/.json", "/sd/plugins/a/plugin.off",
+        "/sd/plugins/../config.json", "/sd/plugins/a/../../config.json", "/other/plugins/a.json",
+        "/sdx/plugins/a.json", "/sd/pluginsx/a.json", "plugins/a.json", "/sd/plugins/a.JSON",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_ASSERT_EQUAL_MESSAGE(PLUGIN_GUARD_NONE, plugin_guard_action(bad[i], "/sd", true, 1), bad[i]);
+    }
+    char longpath[PLUGIN_FILE_PATH_MAX + 1];
+    memset(longpath, 'x', sizeof(longpath));
+    memcpy(longpath, "/sd/plugins/", 12);
+    strcpy(longpath + sizeof(longpath) - 6, ".json");
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_NONE, plugin_guard_action(longpath, "/sd", true, 1));
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_NONE, plugin_guard_action(folder, NULL, true, 1));
+}
+
+void test_plugin_guard_next_count(void) {
+    const char* a = "/sd/plugins/a/plugin.json";
+    const char* b = "/sd/plugins/b/plugin.json";
+    // The first boot to start loading a file, or the last boot ended in another file.
+    TEST_ASSERT_EQUAL(1, plugin_guard_next_count(a, NULL, 0));
+    TEST_ASSERT_EQUAL(1, plugin_guard_next_count(a, b, 1));
+    // The same file again: one more, never past the limit (no wrap in the stored byte).
+    TEST_ASSERT_EQUAL(2, plugin_guard_next_count(a, a, 1));
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_POWER_OFFS, plugin_guard_next_count(a, a, PLUGIN_GUARD_POWER_OFFS));
+    TEST_ASSERT_EQUAL(PLUGIN_GUARD_POWER_OFFS, plugin_guard_next_count(a, a, 255));
+}

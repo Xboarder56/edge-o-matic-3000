@@ -24,6 +24,17 @@ mta_plugin_t* action_manager_find_plugin(const char* name);
 const char* action_manager_get_plugin_path(const char* name);
 
 /**
+ * @brief The plugin file the start-up guard did not load at this boot, because the last boot
+ * ended while loading it (e.g. "/sdcard/plugins/foo/plugin.json").
+ *
+ * @param reason     "crash" (panic or watchdog) or "powerOff" (switched off twice while loading)
+ * @param turned_off true if it was renamed to .off; false if the rename failed: it is then
+ *                   skipped, and the rename tried again, at every start until it works
+ * @return NULL if none.
+ */
+const char* action_manager_get_skipped_plugin(const char** reason, bool* turned_off);
+
+/**
  * @brief Invoke one event on one loaded feature plugin, with that plugin's own scope.
  *
  * @return -2 if the plugin is not loaded (or is a ble_driver plugin, whose events go to driver

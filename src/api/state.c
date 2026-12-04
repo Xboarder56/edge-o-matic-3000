@@ -178,6 +178,23 @@ static command_err_t cmd_plugin_list(cJSON* command, cJSON* response, websocket_
         cJSON_AddItemToArray(plugins, entry);
     }
 
+    // The start-up guard's plugin, if it kept one from loading at this boot.
+    const char* reason = NULL;
+    bool turned_off = false;
+    const char* skipped = action_manager_get_skipped_plugin(&reason, &turned_off);
+    if (skipped != NULL) {
+        cJSON* list = cJSON_AddArrayToObject(response, "skipped");
+        cJSON* entry = cJSON_CreateObject();
+        if (list == NULL || entry == NULL) {
+            cJSON_Delete(entry);
+            return CMD_FAIL;
+        }
+        cJSON_AddStringToObject(entry, "path", skipped + strlen(eom_hal_get_sd_mount_point()));
+        cJSON_AddStringToObject(entry, "reason", reason);
+        cJSON_AddBoolToObject(entry, "turnedOff", turned_off);
+        cJSON_AddItemToArray(list, entry);
+    }
+
     return CMD_OK;
 }
 

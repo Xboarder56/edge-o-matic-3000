@@ -542,6 +542,27 @@ on the device always unlocks. Responds with the resulting `locked` and `reason`;
 ### `pluginList`
 Since 2.1.0-rc.5. Lists loaded plugins: `{"plugins": [{"name", "displayName", "type",
 "description"}]}`. `type` is `feature` or `ble_driver`.
+
+Since 2.1.1 the reply also has `skipped` when the start-up guard kept a plugin from loading at this
+boot: `[{"path": "/plugins/foo/plugin.json", "reason": "crash", "turnedOff": true}]`. Before each
+plugin file is loaded at start-up, the device notes its path in its own flash memory (NVS) and
+clears the note when the load returns. A note found at the next start means that start ended
+while loading that file:
+
+- `reason` `crash`: the last start ended in a crash or watchdog reset there. The file is turned
+  off at once.
+- `reason` `powerOff`: the last **two** starts in a row were switched off (or browned out, or
+  restarted) while loading that same file. One is not enough: that is just the power switch.
+  This also catches a plugin that hangs while loading: the device does not reset itself on a
+  hang, so it takes two power cycles.
+- `turnedOff`: the file was renamed to `.off`, as `pluginRemove` does (a `plugin.prev` next to it
+  is deleted). `false` if the rename failed: the file is then skipped, and the rename tried again,
+  at every start until it works.
+
+The device shows "Boot failed in plugin:" and the file. To have the plugin back, install it again
+(`pluginInstall`) or rename the `.off` file back. Only loading is guarded: a plugin that crashes
+later, while it runs, is not turned off, and the device may keep restarting into it; remove it with
+`pluginRemove` or from the card.
 ```json
 "pluginList": {}
 ```
