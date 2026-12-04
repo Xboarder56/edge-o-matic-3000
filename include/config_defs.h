@@ -94,13 +94,31 @@ void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
 #define CFG_FIELD_MAX(field)                                                                       \
     (CFG_FIELD_BITS(field) >= 31 ? INT_MAX : (int)((1u << (CFG_FIELD_BITS(field) % 31)) - 1u))
 
-#define CFG_SCHEMA_VISIT(name, ...)                                                                \
-    cfg_schema_visit(                                                                              \
-        (void*)out_val,                                                                            \
-        &(config_schema_item_t){ .key = #name,                                                     \
-                                 .offset = offsetof(config_t, name),                               \
-                                 .size = sizeof(cfg->name),                                        \
-                                 __VA_ARGS__ }                                                     \
+// Builds one schema entry and passes it to cfg_schema_visit(). Kept out of line on purpose: a
+// compound literal in each CFG_* expansion gave _config_defs a stack slot per setting (2.7 KB for
+// 61 settings), too much for the 4 KB plugin task stack. Here the entry lives in this small frame.
+static __attribute__((noinline, unused)) void cfg_schema_visit_entry(
+    void* visitor, const char* key, config_schema_type_t type, const char* default_str,
+    int default_int, int min, int max, size_t max_len, size_t offset, size_t size
+) {
+    const config_schema_item_t item = {
+        .key = key,
+        .type = type,
+        .default_str = default_str,
+        .default_int = default_int,
+        .min = min,
+        .max = max,
+        .max_len = max_len,
+        .offset = offset,
+        .size = size,
+    };
+    cfg_schema_visit(visitor, &item);
+}
+
+#define CFG_SCHEMA_VISIT(name, type, default_str, default_int, min, max, max_len)                 \
+    cfg_schema_visit_entry(                                                                        \
+        (void*)out_val, #name, (type), (default_str), (default_int), (min), (max), (max_len),      \
+        offsetof(config_t, name), sizeof(cfg->name)                                                \
     )
 
 // In CFG_SET from JSON, a missing or rejected key takes its default; CFG_MERGE leaves it alone.
@@ -131,8 +149,7 @@ void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
                 strlcpy(cfg->name, default, sizeof(cfg->name));                                    \
             } else if (operation == CFG_SCHEMA) {                                                  \
                 CFG_SCHEMA_VISIT(                                                                  \
-                    name, .type = CONFIG_SCHEMA_STRING, .default_str = default,                    \
-                    .max_len = sizeof(cfg->name) - 1                                               \
+                    name, CONFIG_SCHEMA_STRING, default, 0, 0, 0, sizeof(cfg->name) - 1            \
                 );                                                                                 \
             }                                                                                      \
         }                                                                                          \
@@ -160,7 +177,7 @@ void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
             if (operation == CFG_SET && key == NULL) {                                             \
                 cfg_reset_string_ptr(&cfg->name, default);                                         \
             } else if (operation == CFG_SCHEMA) {                                                  \
-                CFG_SCHEMA_VISIT(name, .type = CONFIG_SCHEMA_STRING, .default_str = default);      \
+                CFG_SCHEMA_VISIT(name, CONFIG_SCHEMA_STRING, default, 0, 0, 0, 0);                 \
             }                                                                                      \
         }                                                                                          \
     }
@@ -198,8 +215,8 @@ void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
                 cfg->name = default;                                                               \
             } else if (operation == CFG_SCHEMA) {                                                  \
                 CFG_SCHEMA_VISIT(                                                                  \
-                    name, .type = schema_type, .default_int = default,                             \
-                    .min = CFG_FIELD_MIN(cfg->name), .max = CFG_FIELD_MAX(cfg->name)               \
+                    name, schema_type, NULL, default, CFG_FIELD_MIN(cfg->name),                    \
+                    CFG_FIELD_MAX(cfg->name), 0                                                    \
                 );                                                                                 \
             }                                                                                      \
         }                                                                                          \
@@ -232,7 +249,7 @@ void cfg_schema_visit(void* visitor, const config_schema_item_t* item);
             if (operation == CFG_SET && key == NULL) {                                             \
                 cfg->name = default;                                                               \
             } else if (operation == CFG_SCHEMA) {                                                  \
-                CFG_SCHEMA_VISIT(name, .type = CONFIG_SCHEMA_BOOL, .default_int = default);        \
+                CFG_SCHEMA_VISIT(name, CONFIG_SCHEMA_BOOL, NULL, default, 0, 0, 0);                \
             }                                                                                      \
         }                                                                                          \
     }
