@@ -187,10 +187,13 @@ void action_manager_load_plugin(const char* path) {
     mta_plugin_set_config(plugin, user_config);
     if (user_config) cJSON_Delete(user_config);
 
-    // Reject duplicate plugin names (e.g. both flat file and subfolder present)
+    // Reject duplicate plugin names (e.g. both flat file and subfolder present). On the paths
+    // that drop the plugin, mta_plugin_free releases what it holds and free() the struct itself,
+    // as mt-actions does when a load fails (load_abandon).
     if (plugin_name && action_manager_find_plugin(plugin_name)) {
         ESP_LOGW(TAG, "Plugin '%s' already loaded, skipping duplicate from: %s", plugin_name, path);
         mta_plugin_free(plugin);
+        free(plugin);
         goto cleanup;
     }
 
@@ -208,6 +211,7 @@ void action_manager_load_plugin(const char* path) {
             TAG, "Largest free block: %zu", heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT)
         );
         mta_plugin_free(plugin);
+        free(plugin);
         goto cleanup;
     }
 
