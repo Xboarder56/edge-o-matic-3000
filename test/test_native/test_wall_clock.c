@@ -159,3 +159,18 @@ void test_wall_clock_iso_local(void) {
     TEST_ASSERT_EQUAL_STRING("", out);
     TEST_ASSERT_TRUE(wall_clock_iso_local(out, 26, 1764900000, &t));
 }
+
+#include <errno.h>
+
+void test_wall_clock_name_state(void) {
+    // stat() found a file: the name is taken, whatever errno holds from before.
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_TAKEN, wall_clock_name_state(0, 0));
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_TAKEN, wall_clock_name_state(0, ENOENT));
+    // No such file: free.
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_FREE, wall_clock_name_state(-1, ENOENT));
+    // Any other failure is not known to be free: "w+" would empty a file that is there.
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_ERROR, wall_clock_name_state(-1, EIO));
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_ERROR, wall_clock_name_state(-1, ENOMEM));
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_ERROR, wall_clock_name_state(-1, EINVAL));
+    TEST_ASSERT_EQUAL(WALL_CLOCK_NAME_ERROR, wall_clock_name_state(-1, 0));
+}

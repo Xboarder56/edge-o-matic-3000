@@ -265,6 +265,12 @@ void test_plugin_guard_next_count(void);
 void test_wall_clock_tz_valid(void);
 void test_wall_clock_iso_local(void);
 void test_restart_policy_check(void);
+void test_restart_policy_recheck(void);
+void test_wall_clock_name_state(void);
+// test_config_recovery.c
+void test_config_recovery_loads_the_backup_when_the_file_is_unusable(void);
+void test_config_recovery_without_a_backup_changes_nothing(void);
+void test_config_recovery_path(void);
 void test_reset_reason_name(void);
 void test_control_gap(void);
 void test_wall_clock_epoch_valid(void);
@@ -507,6 +513,11 @@ int main(void) {
     RUN_TEST(test_wall_clock_recording_name);
     RUN_TEST(test_wall_clock_iso_local);
     RUN_TEST(test_restart_policy_check);
+    RUN_TEST(test_restart_policy_recheck);
+    RUN_TEST(test_wall_clock_name_state);
+    RUN_TEST(test_config_recovery_loads_the_backup_when_the_file_is_unusable);
+    RUN_TEST(test_config_recovery_without_a_backup_changes_nothing);
+    RUN_TEST(test_config_recovery_path);
     RUN_TEST(test_reset_reason_name);
     RUN_TEST(test_control_gap);
     RUN_TEST(test_relax_gate_off_never_skips);
