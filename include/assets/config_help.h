@@ -31,6 +31,7 @@ extern "C" {
 #define WEBSOCKET_PORT_HELP _HELPSTR("Port to listen for incoming Websocket connections.")
 #define USE_SSL_HELP _HELPSTR("Enable SSL server, which will eat all your RAM!")
 #define HOSTNAME_HELP _HELPSTR("Local hostname for your device.")
+#define TIME_ZONE_HELP _HELPSTR("Time zone of the clock that names recordings, as a POSIX TZ string such as PST8PDT,M3.2.0,M11.1.0 (US Pacific) or CET-1CEST,M3.5.0,M10.5.0/3 (Central Europe). UTC0 is UTC.")
 #define REMOTE_CONSOLE_ENABLED_HELP _HELPSTR("Lets a program on your network run read-only console commands (serialCmd): list and read SD card files, show settings and tasks. It cannot change anything or read the WiFi password. Turn it on here or in config.json only.")
 #define MOTOR_MAX_SPEED_HELP _HELPSTR("Maximum speed for the motor in auto-ramp mode.")
 #define MOTOR_MIN_SPEED_HELP _HELPSTR("Floor speed for motor when ramping in automatic mode. Motor starts here and never drops below it while running.")

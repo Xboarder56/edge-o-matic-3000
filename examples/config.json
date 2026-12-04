@@ -13,6 +13,7 @@
   "use_ssl": false,
   "hostname": "eom3k",
   "mdns_enabled": true,
+  "time_zone": "UTC0",
   "remote_console_enabled": false,
   "led_brightness": 128,
   "screen_dim_seconds": 0,

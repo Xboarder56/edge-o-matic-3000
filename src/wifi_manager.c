@@ -24,6 +24,16 @@ static char s_wifi_ip_addr_str[20] = "";
 static bool s_initialized = false;
 static wifi_manager_status_t s_wifi_status = WIFI_MANAGER_DISCONNECTED;
 static bool s_mdns_running = false;
+// Set once SNTP has set the clock; it stays set (SNTP keeps it right from then on).
+static volatile bool s_time_synced = false;
+
+static void _on_time_sync(struct timeval* tv) {
+    s_time_synced = true;
+}
+
+bool wifi_manager_time_synced(void) {
+    return s_time_synced;
+}
 
 #define WIFI_MAX_CONNECTION_RETRY 5
 
@@ -108,6 +118,7 @@ void wifi_manager_init(void) {
     // Use Internet Time
     sntp_setoperatingmode(SNTP_OPMODE_POLL);
     sntp_setservername(0, "pool.ntp.org");
+    sntp_set_time_sync_notification_cb(_on_time_sync);
     sntp_init();
 
     s_initialized = true;

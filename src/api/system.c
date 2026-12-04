@@ -1,8 +1,18 @@
 #include "api/broadcast.h"
 #include "api/index.h"
+#include "config.h"
 #include "eom-hal.h"
+#include "esp_log.h"
 #include "system/websocket_handler.h"
+#include "util/wall_clock.h"
 #include "version.h"
+#include "wifi_manager.h"
+#include <math.h>
+#include <string.h>
+#include <sys/time.h>
+#include <time.h>
+
+static const char* TAG = "api:system";
 
 static command_err_t
 cmd_system_restart(cJSON* command, cJSON* response, websocket_client_t* client) {
@@ -25,6 +35,69 @@ static const websocket_command_t cmd_system_time_s = {
     .func = &cmd_system_time,
 };
 
+/**
+ * {"setTime": {"time": 1764900000, "timeZone": "PST8PDT,M3.2.0,M11.1.0"}} or {"setTime": 1764900000}:
+ * set the clock (seconds since 1970, UTC) and/or the time_zone setting, for a device that cannot
+ * reach a time server. The clock is set only until SNTP has set it: from then on SNTP is right and
+ * a LAN client cannot move it (there is no authentication). Before that any client can set any
+ * time from 2025 to 2038; a recording never overwrites another because of it (data_logger.c).
+ * The time zone is a setting like configSet's time_zone, saved and applied at once.
+ */
+static command_err_t cmd_system_set_time(cJSON* command, cJSON* response, websocket_client_t* client) {
+    const cJSON* time_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "time") : command;
+    const cJSON* tz_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "timeZone") : NULL;
+    int64_t epoch = 0;
+
+    if (time_item == NULL && tz_item == NULL) {
+        websocket_add_error(response, "Give time and/or timeZone", "invalid_argument");
+        return CMD_FAIL;
+    }
+    if (time_item != NULL) {
+        double value = cJSON_IsNumber(time_item) ? time_item->valuedouble : NAN;
+        if (!isfinite(value) || value != floor(value) || value < (double)WALL_CLOCK_VALID_FROM ||
+            value > (double)WALL_CLOCK_VALID_UNTIL) {
+            websocket_add_error(
+                response,
+                "time must be whole seconds since 1970 (UTC), from 2025 to 2038-01-19",
+                "invalid_argument"
+            );
+            return CMD_FAIL;
+        }
+        epoch = (int64_t)value;
+    }
+    if (tz_item != NULL && !(cJSON_IsString(tz_item) && wall_clock_tz_valid(tz_item->valuestring))) {
+        websocket_add_error(response, "timeZone must be a POSIX TZ string", "invalid_argument");
+        return CMD_FAIL;
+    }
+
+    // Nothing is changed until all of it is known to be good.
+    if (tz_item != NULL && strcmp(tz_item->valuestring, Config.time_zone) != 0) {
+        set_config_value("time_zone", tz_item->valuestring, NULL);
+        config_enqueue_save(1);
+    }
+
+    bool synced = wifi_manager_time_synced();
+    bool time_set = false;
+    if (time_item != NULL && !synced) {
+        struct timeval tv = { .tv_sec = (time_t)epoch, .tv_usec = 0 };
+        time_set = settimeofday(&tv, NULL) == 0;
+        if (time_set) ESP_LOGI(TAG, "Clock set by a client: %lld", (long long)epoch);
+    }
+
+    time_t now = time(NULL);
+    cJSON_AddBoolToObject(response, "timeSet", time_set);
+    cJSON_AddBoolToObject(response, "synced", synced);
+    cJSON_AddNumberToObject(response, "time", (double)now);
+    cJSON_AddBoolToObject(response, "timeValid", wall_clock_epoch_valid((int64_t)now));
+    cJSON_AddStringToObject(response, "timeZone", Config.time_zone);
+    return CMD_OK;
+}
+
+static const websocket_command_t cmd_system_set_time_s = {
+    .command = "setTime",
+    .func = &cmd_system_set_time,
+};
+
 static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_client_t* client) {
     char buf[64] = { 0 };
     eom_hal_get_device_serial(buf, 64);
@@ -44,7 +117,7 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
         "calibration", "configSchema", "readingsFull",   "denialReason",
         "pluginInstall", "logGet",       "serialCmd",      "readingsDropped",
         "recordingControl",
-        "clientList", "pluginRemove",
+        "clientList", "pluginRemove", "setTime",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));
@@ -147,6 +220,7 @@ static const websocket_command_t cmd_system_get_sd_status_s = {
 void api_register_system(void) {
     websocket_register_command(&cmd_system_restart_s);
     websocket_register_command(&cmd_system_time_s);
+    websocket_register_command(&cmd_system_set_time_s);
     websocket_register_command(&cmd_system_info_s);
     websocket_register_command(&cmd_system_stream_readings_s);
     websocket_register_command(&cmd_system_stream_events_s);

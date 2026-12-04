@@ -30,6 +30,7 @@ CONFIG_DEFS {
     CFG_STRING_PTR(ssl_prvtkey_path, NULL);
     CFG_STRING(hostname, "eom3k");
     CFG_BOOL(mdns_enabled, true);
+    CFG_STRING(time_zone, "UTC0");
     CFG_BOOL(remote_console_enabled, false);
 
     // UI Settings

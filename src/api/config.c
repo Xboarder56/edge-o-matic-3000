@@ -7,6 +7,7 @@
 #include "ui/ui.h"
 #include "util/config_schema.h"
 #include "util/json_print.h"
+#include "util/wall_clock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -112,6 +113,12 @@ static command_err_t cmd_config_set(cJSON* command, cJSON* response, websocket_c
             local->string
         );
         websocket_add_error(response, message, "local_only");
+        return CMD_FAIL;
+    }
+    // From a file the device would fall back to UTC0; a client is told instead.
+    const cJSON* tz = cJSON_GetObjectItem(command, "time_zone");
+    if (tz != NULL && !(cJSON_IsString(tz) && wall_clock_tz_valid(tz->valuestring))) {
+        websocket_add_error(response, "time_zone must be a POSIX TZ string", "invalid_argument");
         return CMD_FAIL;
     }
 

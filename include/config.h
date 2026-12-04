@@ -123,6 +123,9 @@ struct config {
     char hostname[64];
     // Enable mDNS (.local) advertising and service discovery
     bool mdns_enabled;
+    // POSIX TZ string for the local time of recording names, e.g. "PST8PDT,M3.2.0,M11.1.0".
+    // Checked by wall_clock_tz_valid(); anything else becomes "UTC0".
+    char time_zone[64];
     // Let a WebSocket client run read-only console commands (serialCmd). Changed only at the
     // device: the menu or config.json, never over the network (config_schema_is_local_only).
     bool remote_console_enabled;

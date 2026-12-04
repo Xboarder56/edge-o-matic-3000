@@ -262,8 +262,36 @@ of the other rows. `od_auto_rezero_before_orgasm` is not in the menu.
 |---|---|---|
 | `record_auto_sessions` | false | Start an SD-card recording (CSV, `log-<date>-<time>.csv` at the SD root) each time automatic mode starts from manual, and end it three minutes after the return to manual (see "Automatic recordings" below). A recording started or stopped by hand from the Edging menu is left alone. |
 | `record_knob_marks` | false | While a recording is running, a click of the knob on the main screen writes a mark into it (see below) instead of opening the main menu. Holding the knob for half a second opens the main menu. Without a recording, a click opens the menu as usual. |
+| `time_zone` | `UTC0` | The time zone of recording names, as a POSIX TZ string (see "Recording names" below). Not in the menu: `config.json`, `configSet` or the WebSocket `setTime`. |
 
 A recording holds up to 15 seconds of readings in memory between writes to the card.
+
+### Recording names
+
+A recording is named by the local time it starts: `log-YYYYMMDD-HHMMSS.csv`. The device's clock
+is set from the internet (SNTP) once Wi-Fi is connected, or by an app with the WebSocket `setTime`
+command if the network has no internet. Until then the clock reads 1970, and a recording is named
+`log-boot<N>-<SSSSSS>.csv` instead: `N` counts the device's starts, `SSSSSS` is the seconds since
+this start (`log-boot12-000345.csv`). If a name is already on the card, `-1` to `-9` is added
+(`log-20261204-184909-1.csv`), so a recording never replaces another.
+
+`time_zone` is a POSIX TZ string: the standard zone's name and its offset **west** of UTC, then
+optionally the summer-time name and the rules for when it starts and ends. Examples:
+
+| Where | `time_zone` |
+|---|---|
+| UTC (the default) | `UTC0` |
+| US Pacific | `PST8PDT,M3.2.0,M11.1.0` |
+| US Eastern | `EST5EDT,M3.2.0,M11.1.0` |
+| UK | `GMT0BST,M3.5.0/1,M10.5.0` |
+| Central Europe | `CET-1CEST,M3.5.0,M10.5.0/3` |
+| India | `IST-5:30` |
+| Sydney | `AEST-10AEDT,M10.1.0,M4.1.0/3` |
+
+Names are 3 to 10 letters, or 3 to 10 letters, digits, `+` and `-` in `<...>` (`<+0530>-5:30`).
+Offsets are `[+-]hh[:mm[:ss]]`, hours up to 24; a rule's time after `/` has no sign, hours up
+to 167. At most 63 characters. A `configSet` or `setTime` with anything else is refused; in
+`config.json` or from the console it is replaced by `UTC0`, with a warning in the serial log.
 
 ### Automatic recordings
 

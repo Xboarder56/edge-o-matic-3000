@@ -49,7 +49,7 @@ build supports (since 2.1.1):
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
-                 "clientList", "pluginRemove"],
+                 "clientList", "pluginRemove", "setTime"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -113,6 +113,9 @@ A `configSet` that would change it is refused as a whole, with `"code": "local_o
 of its other values are applied. Sending the value it already has (as `true` or `false`) is
 accepted, so a client that sends back everything `configList` gave it keeps working.
 `configSchema` marks such a setting with `"localOnly": true`.
+
+A `time_zone` that is not a POSIX TZ string is refused the same way, with `"code":
+"invalid_argument"` (since 2.1.1; see `setTime`).
  
 
 ### `configList`
@@ -324,6 +327,39 @@ Supports `nonce`.
 **Reply:**
 ```json
 "getSDStatus": { "size": 7948, "sizeBytes": 7948206080, "type": "" }
+```
+ 
+
+### `setTime`
+Since 2.1.1 (`info.features` has `setTime`). Sets the device's clock and/or its time zone, for a
+device on a network without internet (it sets its clock from a time server otherwise). Recordings
+are named by this clock (`log-YYYYMMDD-HHMMSS.csv` in local time; `log-boot<N>-<seconds>.csv`
+before the clock is set).
+
+|Argument|Type|Description|
+|---|---|---|
+|time|Numeric|Seconds since 1970-01-01 UTC, whole, from 2025-01-01 to 2038-01-19 (the device's clock ends there)|
+|timeZone|String|Optional. A POSIX TZ string, stored as the `time_zone` setting ([Configuration.md](Configuration.md), "Recording names")|
+
+`{"setTime": 1764900000}` is short for `{"setTime": {"time": 1764900000}}`. Either argument may be
+left out, not both.
+
+The clock is set **only until the device has set it from a time server (SNTP)** in this start:
+from then on that time is right, and `timeSet` is `false` with `synced: true`. Until then any
+client on the network can set any time in the range, as with every command (there is no
+password). A wrong time cannot make a recording replace another: a name already on the card gets
+`-1` to `-9`. The time zone is applied and saved whether or not the clock is set.
+
+The reply has `timeSet`, `synced`, `time` (the clock now, seconds since 1970 UTC), `timeValid`
+(the clock reads 2025 or later) and `timeZone`. Refused with `code` `invalid_argument` if `time`
+is not a whole number in the range or `timeZone` is not a TZ string; nothing is changed then.
+```json
+"setTime": {"time": 1764900000, "timeZone": "PST8PDT,M3.2.0,M11.1.0"}
+```
+**Reply:**
+```json
+"setTime": {"timeSet": true, "synced": false, "time": 1764900000, "timeValid": true,
+            "timeZone": "PST8PDT,M3.2.0,M11.1.0"}
 ```
  
 

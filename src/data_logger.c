@@ -4,6 +4,7 @@
 #include "eom-hal.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "orgasm_control.h"
@@ -18,9 +19,12 @@
 #include "util/record_request.h"
 #include "util/recording_csv.h"
 #include "util/sample_ring.h"
+#include "util/transfer.h"
+#include "util/wall_clock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -274,7 +278,23 @@ static bool close_recording(bool quiet) {
     return ok;
 }
 
+// This start's number, counted in NVS: recordings made before the clock is set are named by it.
+static uint32_t boot_number = 0;
+
+static void count_boot(void) {
+    nvs_handle_t nvs;
+    if (nvs_open("eom_boot", NVS_READWRITE, &nvs) != ESP_OK) return;
+    uint32_t boots = 0;
+    nvs_get_u32(nvs, "boots", &boots);
+    boot_number = boots + 1;
+    if (nvs_set_u32(nvs, "boots", boot_number) != ESP_OK || nvs_commit(nvs) != ESP_OK) {
+        ESP_LOGW(TAG, "Could not count this start");
+    }
+    nvs_close(nvs);
+}
+
 void data_logger_init(void) {
+    count_boot();
     logger_state.active = false;
     logger_state.recording_start_ms = 0;
     sd_display_bus_init();
@@ -305,20 +325,35 @@ static void start_recording(bool quiet) {
 
     if (!quiet) ui_toast_blocking("%s", _("Preapring recording..."));
 
-    time_t now;
+    // Named by the local time once the clock is set (SNTP or WebSocket setTime), before that by
+    // the start's number and the seconds since it, never 1970. A name already on the card gets
+    // "-1" to "-9": "w+" below would empty that file (the same second twice, the hour that
+    // repeats when summer time ends, a clock set back).
+    time_t now = time(NULL);
     struct tm timeinfo;
-    char filename_date[32];
-    time(&now);
-
-    if (!localtime_r(&now, &timeinfo)) {
-        ESP_LOGE(TAG, "Failed to obtain time");
-        sniprintf(filename_date, 32, "%lld", (esp_timer_get_time() / 1000UL));
-    } else {
-        strftime(filename_date, 32, "%Y%m%d-%H%M%S", &timeinfo);
-    }
-
+    const struct tm* local =
+        wall_clock_epoch_valid((int64_t)now) && localtime_r(&now, &timeinfo) ? &timeinfo : NULL;
+    uint32_t uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
     char* logfile_name = NULL;
-    asiprintf(&logfile_name, "%s/log-%s.csv", eom_hal_get_sd_mount_point(), filename_date);
+    char name_buf[TRANSFER_LOG_NAME_MAX + 1];
+    struct stat st;
+
+    for (unsigned attempt = 0; attempt <= 9; attempt++) {
+        free(logfile_name);
+        logfile_name = NULL;
+        if (!wall_clock_recording_name(
+                name_buf, sizeof(name_buf), local, boot_number, uptime_s, attempt
+            )) {
+            break;
+        }
+        asiprintf(&logfile_name, "%s/%s", eom_hal_get_sd_mount_point(), name_buf);
+        if (logfile_name == NULL || stat(logfile_name, &st) != 0) break;
+    }
+    if (logfile_name != NULL && stat(logfile_name, &st) == 0) {
+        ESP_LOGE(TAG, "Every name for this recording is taken: %s", logfile_name);
+        free(logfile_name);
+        logfile_name = NULL;
+    }
 
     if (!logfile_name) {
         ESP_LOGE(TAG, "Logfile filename buffer issues.");

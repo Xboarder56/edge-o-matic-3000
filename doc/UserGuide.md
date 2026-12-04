@@ -231,7 +231,10 @@ If a message is on screen, the first click only closes the message and no mark i
 
 - The **record icon** in the status bar shows while any recording is running.
 - Files go in the top folder of the SD card, named by the date and time they started, as the
-  device's clock has it: `log-YYYYMMDD-HHMMSS.csv`.
+  device's clock has it: `log-YYYYMMDD-HHMMSS.csv`. The clock is set from the internet once
+  Wi-Fi connects (or by an app); it is UTC unless you set `time_zone` (see
+  [Configuration.md](Configuration.md), "Recording names"). Before the clock is set, a file is
+  named `log-boot<N>-<seconds>.csv`: the device's start number and the seconds since that start.
 - The device keeps up to 15 seconds of readings in memory between writes to the card. **Before
   switching off**, wait for the record icon to go out, or use Stop Recording.
 
@@ -319,6 +322,7 @@ restarting and the internal I2C commands are all refused.
 Some settings have no menu item. Change them in `config.json` on the SD card (then restart), or
 with the WebSocket `configSet` command. Each is described in [Configuration.md](Configuration.md):
 
+- `time_zone`: the time zone of recording names, such as `PST8PDT,M3.2.0,M11.1.0`.
 - `remote_update_url`: the update channel (see [Updates](#update-channels-joining-or-leaving-the-test-channel)).
 - `calibrate_limit_percent`: how high Calibrate Limit sets the suggestion, as a percentage of
   your squeeze (default 100).
