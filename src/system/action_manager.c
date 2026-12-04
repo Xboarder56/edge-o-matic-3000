@@ -97,8 +97,17 @@ static char _skipped_path[PLUGIN_FILE_PATH_MAX]; // turned off at this boot, "" 
 static const char* _skipped_reason = NULL;
 static bool _skipped_off = false;
 
+static void guard_clear(void);
+
 static void guard_set(const char* path) {
     if (!_guard_nvs) return;
+    if (strlen(path) >= sizeof(((guard_entry_t*)0)->path)) {
+        // A shortened path would name another file, or none. This plugin goes unguarded, and the
+        // entry of the one before goes, so that a crash here is not put down to that one.
+        ESP_LOGW(TAG, "Start-up guard: path too long, not guarded: %s", path);
+        guard_clear();
+        return;
+    }
     guard_entry_t entry = { 0 };
     entry.count = plugin_guard_next_count(
         path, _guard_last.count > 0 ? _guard_last.path : NULL, _guard_last.count
