@@ -14,9 +14,11 @@
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
 #include "system/action_manager.h"
+#include "system/diagnostics.h"
 #include "system/websocket_handler.h"
 #include "ui/control_lock.h"
 #include "version.h"
+#include "wifi_manager.h"
 #include <ctype.h>
 #include <string.h>
 
@@ -74,6 +76,31 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(
         response, "freeHeap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
     );
+    // Health (2.1.1-dev.15): the least free heap since power-on, the largest block one allocation
+    // can get (the heap walks its free list for it, under its lock, for some microseconds), the
+    // Wi-Fi signal (null unless connected) and why the device last started.
+    cJSON_AddNumberToObject(
+        response,
+        "minFreeHeap",
+        heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+    );
+    cJSON_AddNumberToObject(
+        response,
+        "largestFreeBlock",
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+    );
+    if (wifi_manager_get_status() == WIFI_MANAGER_CONNECTED) {
+        int8_t rssi = wifi_manager_get_rssi();
+        // -1 is wifi_manager_get_rssi()'s answer when the link has just dropped.
+        if (rssi < 0 && rssi != -1) {
+            cJSON_AddNumberToObject(response, "wifiRssi", rssi);
+        } else {
+            cJSON_AddNullToObject(response, "wifiRssi");
+        }
+    } else {
+        cJSON_AddNullToObject(response, "wifiRssi");
+    }
+    cJSON_AddStringToObject(response, "resetReason", diagnostics_reset_reason());
     // Readings this connection missed because it or the device could not keep up (2.1.1).
     if (client != NULL) cJSON_AddNumberToObject(response, "readingsDropped", client->readings_dropped);
     cJSON_AddNumberToObject(response, "readingsSkipped", websocket_readings_skipped());

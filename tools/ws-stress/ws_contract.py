@@ -60,6 +60,9 @@ restarts the device or touches files (the feature checks below say where they do
   that restart is refused; otherwise it restarts the device only with --restart, and then waits for
   it to come back.
     python ws_contract.py <device-ip> --system [--restart]
+  getState diagnostics check (2.1.1-dev.15): the health fields have the documented types and sane
+  values, also asked from three connections at once. Read-only.
+    python ws_contract.py <device-ip> --diag
 """
 
 import argparse
@@ -1212,6 +1215,43 @@ async def system_cmds(url, do_restart):
     return check.ok
 
 
+RESET_REASONS = {"unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt", "wdt",
+                 "deepsleep", "brownout", "sdio"}
+
+
+def check_diag_state(check, st, label=""):
+    """The getState diagnostics fields of one reply."""
+    num = (int, float)
+    free, low, big = st.get("freeHeap"), st.get("minFreeHeap"), st.get("largestFreeBlock")
+    check(f"{label}minFreeHeap <= freeHeap, largestFreeBlock <= freeHeap",
+          all(isinstance(v, num) for v in (free, low, big)) and 0 < low <= free and
+          0 < big <= free, {"freeHeap": free, "minFreeHeap": low, "largestFreeBlock": big})
+    rssi = st.get("wifiRssi", "missing")
+    check(f"{label}wifiRssi is null or dBm", rssi is None or
+          (isinstance(rssi, int) and -127 <= rssi < 0), rssi)
+    check(f"{label}resetReason is a known name", st.get("resetReason") in RESET_REASONS,
+          st.get("resetReason"))
+
+
+async def diag(url):
+    check = Checks()
+    connect = dict(open_timeout=5, max_size=2**20)
+    async with websockets.connect(url, **connect) as ws:
+        st = await ask(ws, "getState")
+        check_diag_state(check, st)
+        print(f"  getState reply: {len(json.dumps({'getState': st}, separators=(',', ':')))} bytes")
+
+    # Several clients asking at once.
+    async with websockets.connect(url, **connect) as a, websockets.connect(url, **connect) as b, \
+            websockets.connect(url, **connect) as c:
+        async def three(w):
+            return [await ask(w, "getState") for _ in range(3)]
+        replies = await asyncio.gather(three(a), three(b), three(c))
+        for i, st in enumerate(r for per in replies for r in per):
+            check_diag_state(check, st, f"[{i}] ")
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -1230,6 +1270,7 @@ def main():
     g.add_argument("--recording", action="store_true")
     g.add_argument("--clients", action="store_true")
     g.add_argument("--system", action="store_true")
+    g.add_argument("--diag", action="store_true")
     ap.add_argument("--restart", action="store_true", help="with --system: restart the device")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
@@ -1254,6 +1295,8 @@ def main():
         sys.exit(0 if asyncio.run(recording(url)) else 1)
     if a.clients:
         sys.exit(0 if asyncio.run(clients(url)) else 1)
+    if a.diag:
+        sys.exit(0 if asyncio.run(diag(url)) else 1)
     if a.system:
         sys.exit(0 if asyncio.run(system_cmds(url, a.restart)) else 1)
 
