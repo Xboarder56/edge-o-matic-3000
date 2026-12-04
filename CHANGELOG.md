@@ -126,6 +126,15 @@ boost now follow real time instead of the number of control-loop passes, at the 
   makes that less likely. Leave it off if a plugin counts those events.
   `od_auto_rezero_before_orgasm` also applies it before an orgasm has been reported.
 
+Settings renamed during the test builds keep their values. A config file from an earlier
+2.1.1-dev build that still uses an old name is read as the new one: `arousal_peak_gate` is
+now `arousal_peak_min_amplitude`, `arousal_trough_relax_s` is `arousal_drift_follow_s`,
+`arousal_count_rising` is `arousal_early_stop`, `od_rebaseline_ms` is `od_auto_rezero_ms` and
+`od_rebaseline_all_states` is `od_auto_rezero_before_orgasm`. The value gets the same range
+checks as under the new name; if a file has both names, the new one is used. The old name
+leaves the file at the next save. Before, an old name was ignored and the setting went back to
+its default (off).
+
 Documentation: [`doc/Configuration.md`](doc/Configuration.md) explains every setting, how
 edging and the orgasm detector relate, what the timing settings mean in practice and the stuck
 detector. [`examples/config.json`](examples/config.json) now lists every setting at its default. The
