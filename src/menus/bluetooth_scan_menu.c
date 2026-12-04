@@ -16,14 +16,24 @@ static const char* TAG = "bluetooth_scan_menu";
 static void update_scan_item(const ui_menu_t* m);
 
 static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MENU_ARG_TYPE arg) {
-    peer_t* peer = (peer_t*)item->arg;
-    if (m == NULL || item == NULL || peer == NULL) return;
+    if (m == NULL || item == NULL || item->arg == NULL) return;
+    const peer_t* listed = (const peer_t*)item->arg;
 
-    // Transfer peer ownership from the menu item to the BLE connection.
-    // The peer_t must outlive the menu: NimBLE stores it as the GAP callback
-    // arg, and the driver instance references it via ble_conn_ctx_t.
-    // It is freed on the plugin task once the connection has ended (or below if it never starts).
-    ((ui_menu_item_t*)item)->freer = NULL;
+    // Each attempt connects a fresh peer; the item keeps its own copy, which only the menu frees
+    // (item->freer). The attempt's peer must outlive the menu: NimBLE stores it as the GAP
+    // callback arg, and the driver instance references it via ble_conn_ctx_t. Once handed to
+    // bluetooth_manager_connect() it is freed below, or on the plugin task once its link has
+    // ended, or (no result from the stack) never. The item never points at it, so selecting the
+    // item again after any outcome only reads the menu's copy.
+    peer_t* peer = (peer_t*)calloc(1, sizeof(peer_t));
+    if (peer == NULL) {
+        ESP_LOGE(TAG, "No memory for a connection attempt");
+        ui_toast("%s", _("Failed to connect."));
+        return;
+    }
+    peer->addr = listed->addr;
+    memcpy(peer->name, listed->name, sizeof(peer->name));
+    peer->conn_handle = BLE_HS_CONN_HANDLE_NONE;
 
     int rc;
     ui_toast_blocking("%s", _("Connecting..."));
@@ -48,7 +58,8 @@ static void on_pair_start(const ui_menu_t* m, const ui_menu_item_t* item, UI_MEN
         free(peer); // No GAP events — we must free
         ui_toast("%s", _("Already connected."));
     } else if (rc == BLUETOOTH_CONNECT_NO_RESULT) {
-        // NimBLE never reported the outcome and may still reference peer: leave it allocated.
+        // NimBLE never reported the outcome and may still reference peer: leave it allocated
+        // (bluetooth_manager drops a link that still comes up; its release frees peer).
         plugin_driver_claim_end();
         ESP_LOGE(TAG, "Failed to connect: no result from the Bluetooth stack");
         ui_toast("%s", _("Failed to connect."));
