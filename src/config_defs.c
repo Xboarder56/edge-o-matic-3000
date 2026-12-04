@@ -167,9 +167,58 @@ cleanup:
     return err;
 }
 
+// What config_load_from_sd()'s answer means for the backup (util/config_recovery.h).
+static config_load_result_t _load_result(esp_err_t err) {
+    if (err == ESP_OK) return CONFIG_LOAD_OK;
+    if (err == ESP_ERR_NOT_FOUND) return CONFIG_LOAD_MISSING;
+    // config_deserialize(): not a JSON object (empty, cut short, not JSON).
+    if (err == ESP_ERR_INVALID_ARG) return CONFIG_LOAD_CORRUPT;
+    return CONFIG_LOAD_ERROR;
+}
+
+/**
+ * The settings file `file` could not be loaded (err): load its backup, file.bak, if there is one.
+ * A save renames the file to .bak before it writes the new one, so a restart or power cut in
+ * between leaves only the backup. The settings keep `file` as their file name (config_load_from_sd
+ * would make it the .bak), so the next save writes config.json again. Returns err if nothing was
+ * loaded.
+ */
+static esp_err_t _load_backup(const char* file, esp_err_t err) {
+    char path[CONFIG_PATH_MAX + 1], bak[CONFIG_PATH_MAX + 8], bad[CONFIG_PATH_MAX + 8];
+    struct stat st;
+    // A copy: loading the backup changes Config._filename, which `file` may be.
+    strlcpy(path, file, sizeof(path));
+    if (!config_recovery_path(bak, sizeof(bak), path, ".bak") ||
+        !config_recovery_path(bad, sizeof(bad), path, ".bad")) {
+        return err;
+    }
+    config_recovery_t plan = config_recovery_plan(_load_result(err), stat(bak, &st) == 0);
+    if (!plan.load_bak) return err;
+
+    esp_err_t bak_err = config_load_from_sd(bak, &Config);
+    if (bak_err != ESP_OK) {
+        ESP_LOGE(TAG, "The backup %s cannot be loaded either: %s", bak, esp_err_to_name(bak_err));
+        return err;
+    }
+    ESP_LOGW(TAG, "%s cannot be loaded (%s): loaded its backup %s", path, esp_err_to_name(err), bak);
+
+    if (plan.set_aside) {
+        unlink(bad);
+        if (rename(path, bad) == 0) {
+            ESP_LOGW(TAG, "The unusable settings file is kept as %s", bad);
+        } else if (unlink(path) != 0) {
+            ESP_LOGE(TAG, "Cannot move %s aside: the next save makes it the backup", path);
+        }
+    }
+    strlcpy(Config._filename, path, CONFIG_PATH_MAX);
+    _store_last_filename();
+    ui_toast("%s", _("Settings restored from config.json.bak."));
+    return ESP_OK;
+}
+
 esp_err_t config_init(void) {
     esp_err_t err;
-    nvs_handle_t nvs;
+    nvs_handle_t nvs = 0;
 
     ESP_LOGI(TAG, "Initializing Config access.");
 
@@ -184,6 +233,7 @@ esp_err_t config_init(void) {
     if (err != ESP_OK) goto defaults;
 
     err = config_load_from_sd(Config._filename, &Config);
+    if (err != ESP_OK) err = _load_backup(Config._filename, err);
     if (err != ESP_OK) goto defaults;
 
     nvs_close(nvs);
@@ -197,6 +247,7 @@ defaults:
         char path[CONFIG_PATH_MAX + 1] = { 0 };
         SDHelper_getAbsolutePath(path, CONFIG_PATH_MAX, CONFIG_FILENAME);
         err = config_load_from_sd(path, &Config);
+        if (err != ESP_OK) err = _load_backup(path, err);
     }
 
     if (err != ESP_OK) {
