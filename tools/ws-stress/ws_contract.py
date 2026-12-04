@@ -7,7 +7,7 @@ The golden file stores only the *shape* of each reply (keys and JSON types, neve
 holds no device data. Additions are allowed; a key that disappears or changes type is a failure.
 
 Only side-effect-free commands are sent: nothing here moves the motor, changes settings or mode,
-restarts the device or touches files.
+restarts the device or touches files (the feature checks below say where they do).
 
   Record a baseline (run against the firmware you want to stay compatible with):
     python ws_contract.py <device-ip> --record golden/v1.json
@@ -53,6 +53,13 @@ restarts the device or touches files.
   second connection and finds it in clientList and the getState counts; then checks what
   pluginRemove refuses. No plugin is removed (it asks for one that is not on the card).
     python ws_contract.py <device-ip> --clients
+  Settings file, clock and restart check (firmware with "configSave", "timeQuery" and
+  "restartReply"): time and getState.sdCard; configLoad is gone; configSave writes the settings
+  file (side effect: config.json is rewritten with the same settings, the old one becomes
+  config.json.bak). restart: during a session (automatic or plugin mode, or the motor on) it checks
+  that restart is refused; otherwise it restarts the device only with --restart, and then waits for
+  it to come back.
+    python ws_contract.py <device-ip> --system [--restart]
 """
 
 import argparse
@@ -1123,6 +1130,85 @@ async def clients(url):
     return check.ok
 
 
+async def system_cmds(url, do_restart):
+    import datetime
+    import re
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        features = (await ask(ws, "info")).get("features", [])
+        wanted = {"configSave", "timeQuery", "restartReply"}
+        if not check("info.features has " + ", ".join(sorted(wanted)), wanted <= set(features),
+                     features):
+            return False
+
+        t = await ask(ws, "time", {"nonce": 41})
+        types = {"time": (int, float), "timeValid": bool, "synced": bool, "timeZone": str,
+                 "local": str}
+        check("time has time, timeValid, synced, timeZone, local",
+              all(isinstance(t.get(k), v) for k, v in types.items()) and t.get("nonce") == 41,
+              sorted(t))
+        tz = (await ask(ws, "configList")).get("time_zone")
+        check("time.timeZone is the time_zone setting", t.get("timeZone") == tz, t.get("timeZone"))
+        iso = t.get("local", "")
+        if check("time.local is ISO 8601 with an offset",
+                 re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", iso), iso):
+            at = datetime.datetime.fromisoformat(iso).timestamp()
+            check("time.local is the same instant as time", abs(at - t.get("time", 0)) < 1,
+                  f"{at} vs {t.get('time')}")
+        print(f"  clock valid: {t.get('timeValid')}, synced: {t.get('synced')}")
+
+        reply = await ask(ws, "configLoad", {"nonce": 42})
+        check("configLoad is gone: unknown_command", reply.get("code") == "unknown_command", reply)
+
+        state = await ask(ws, "getState")
+        sd = (await ask(ws, "getSDStatus")).get("sizeBytes", 0)
+        check("getState.sdCard is a boolean matching getSDStatus",
+              isinstance(state.get("sdCard"), bool) and state.get("sdCard") == (sd > 0),
+              f"sdCard {state.get('sdCard')}, sizeBytes {sd}")
+        reply = await ask(ws, "configSave", {"nonce": 43})
+        if state.get("sdCard"):
+            check("configSave writes the settings file",
+                  reply.get("saved") is True and reply.get("path") == "/config.json" and
+                  reply.get("nonce") == 43, reply)
+        else:
+            check("configSave without a card: no_sd", reply.get("code") == "no_sd", reply)
+
+        session = state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0
+        if session:
+            reply = await ask(ws, "restart", {"nonce": 44})
+            check(f"restart refused in {state.get('runMode')} with the motor at "
+                  f"{state.get('motor')}", reply.get("code") == "session_active", reply)
+            return check.ok
+        if not do_restart:
+            print("  restart: not sent (pass --restart to restart the device)")
+            return check.ok
+
+        reply = await ask(ws, "restart", {"nonce": 45})
+        check("restart replies first",
+              reply.get("restarting") is True and isinstance(reply.get("recording"), bool) and
+              reply.get("nonce") == 45, reply)
+        again = await ask(ws, "restart", {"nonce": 46})
+        check("a second restart gets the same reply", again.get("restarting") is True, again)
+        try:
+            await asyncio.wait_for(ws.wait_closed(), 10)
+            check("the connection drops", True)
+        except asyncio.TimeoutError:
+            check("the connection drops within 10 s", False)
+
+    start = time.monotonic()
+    while time.monotonic() - start < 60:
+        await asyncio.sleep(2)
+        try:
+            async with websockets.connect(url, open_timeout=3, max_size=2**20) as ws:
+                fw = (await ask(ws, "info")).get("fwVersion")
+            check("the device is back", True, f"{fw} after {time.monotonic() - start:.0f} s")
+            return check.ok
+        except (OSError, asyncio.TimeoutError, websockets.exceptions.WebSocketException):
+            pass
+    check("the device is back within 60 s", False)
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -1140,6 +1226,8 @@ def main():
     g.add_argument("--serial", action="store_true")
     g.add_argument("--recording", action="store_true")
     g.add_argument("--clients", action="store_true")
+    g.add_argument("--system", action="store_true")
+    ap.add_argument("--restart", action="store_true", help="with --system: restart the device")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -1163,6 +1251,8 @@ def main():
         sys.exit(0 if asyncio.run(recording(url)) else 1)
     if a.clients:
         sys.exit(0 if asyncio.run(clients(url)) else 1)
+    if a.system:
+        sys.exit(0 if asyncio.run(system_cmds(url, a.restart)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:
