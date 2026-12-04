@@ -21,6 +21,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import zlib
 
@@ -40,20 +41,55 @@ def failed(reply):
     return isinstance(reply, dict) and ("error" in reply or "code" in reply)
 
 
+# The names the firmware itself accepts for a recording (transfer_valid_log_name): 5 to 64
+# letters, digits, "-", "_" and ".", not starting with a dot, ending in ".csv". A name becomes a
+# file name here, so whatever else a device sends is not trusted: no folders, no "..".
+LOG_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,59}\.[cC][sS][vV]")
+
+
+def safe_name(name):
+    return isinstance(name, str) and LOG_NAME.fullmatch(name) is not None \
+        and os.path.basename(name) == name
+
+
+def target_path(folder, name):
+    """Where a recording is written: directly inside the folder, or None."""
+    if not safe_name(name):
+        return None
+    folder = os.path.realpath(folder)
+    path = os.path.realpath(os.path.join(folder, name))
+    return path if os.path.dirname(path) == folder else None
+
+
 async def list_logs(ws):
-    logs, offset = [], 0
+    logs, offset, skipped = [], 0, 0
     while offset is not None:
+        asked = offset
         reply = await ask(ws, "logList", {"offset": offset})
         if failed(reply):
             sys.exit(f"logList: {reply.get('error')} ({reply.get('code')})")
-        logs += reply["logs"]
+        for log in reply["logs"]:
+            size = log.get("size") if isinstance(log, dict) else None
+            if safe_name(log.get("name") if isinstance(log, dict) else None) \
+                    and isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+                logs.append(log)
+            else:
+                skipped += 1
         offset = reply.get("next")
+        if offset is not None and (not isinstance(offset, int) or offset <= asked):
+            sys.exit("logList: the list does not advance")
+    if skipped:
+        print(f"skipped {skipped} entr{'y' if skipped == 1 else 'ies'} with a name or size "
+              "that is not a recording's", file=sys.stderr)
     return logs
 
 
 async def download(ws, log, folder):
     name, size = log["name"], log["size"]
-    path = os.path.join(folder, name)
+    path = target_path(folder, name)
+    if path is None:
+        print(f"{name!r}: not a name this tool writes, skipped")
+        return False
     if os.path.exists(path) and os.path.getsize(path) == size:
         print(f"{name}: already here ({size} bytes)")
         return True
@@ -69,8 +105,13 @@ async def download(ws, log, folder):
                 problem = f"{reply.get('error')} ({reply.get('code')})"
                 break
             piece = base64.b64decode(reply["data"], validate=True)
-            if len(piece) != reply["length"] or zlib.crc32(piece) != reply["crc32"]:
+            if len(piece) != reply["length"] or zlib.crc32(piece) != reply["crc32"] \
+                    or reply["next"] != offset + len(piece):
                 problem = "damaged piece"
+                break
+            if offset + len(piece) > size or (not piece and not reply["eof"]):
+                # The list gave the size: a device cannot make the file grow without end.
+                problem = "more data than the listed size"
                 break
             f.write(piece)
             crc = zlib.crc32(piece, crc)
