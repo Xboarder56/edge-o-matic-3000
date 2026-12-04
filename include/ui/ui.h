@@ -29,6 +29,7 @@ void ui_close_input(void);
 
 void ui_close_all(void);
 void ui_reset_idle_timer(void);
+/** Fade the screen out over 400 ms, waiting meanwhile. Not for the control loop: boot only. */
 void ui_fade_to(uint8_t color);
 
 #ifdef __cplusplus

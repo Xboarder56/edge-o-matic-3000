@@ -59,10 +59,15 @@ static void set_contrast(uint8_t value) {
     send_contrast();
 }
 
+static void fade_cancel(void);
+
 void ui_reset_idle_timer(void) {
     UI.last_input_ms = esp_timer_get_time() / 1000UL;
 
     if (UI.idle_state != UI_ACTIVE) {
+        // The buffer holds the fade, the black screen or the screensaver: draw the screen anew.
+        if (UI.idle_state == UI_SCREENSAVER) UI.force_rerender = RENDER;
+        fade_cancel();
         set_contrast(255);
         UI.idle_state = UI_ACTIVE;
         ui_tick();
@@ -431,6 +436,45 @@ static void render_screen_off_frame(void) {
     send_frame(display);
 }
 
+/**
+ * The screen-timeout fade: four ever darker patterns over the last frame, 100 ms apart. ui_tick
+ * steps it, so the main loop never waits for it; frames go through send_frame's hold-back like
+ * any other. `step` counts down from FADE_STEPS: a pattern at each step above 1, the end at 1.
+ * 0: no fade.
+ */
+enum { FADE_STEPS = 5, FADE_STEP_MS = 100 };
+static struct {
+    uint8_t step;
+    uint32_t next_ms;
+} fade;
+
+static void fade_start(uint32_t millis) {
+    fade.step = FADE_STEPS;
+    fade.next_ms = millis;
+}
+
+static void fade_cancel(void) {
+    fade.step = 0;
+}
+
+// One step of the fade when it is due. True while it runs: nothing else is drawn meanwhile.
+static bool fade_tick(uint32_t millis) {
+    if (fade.step == 0) return false;
+    if ((int32_t)(millis - fade.next_ms) < 0) return true;
+    if (fade.step > 1) {
+        ui_draw_pattern_fill(
+            eom_hal_get_display_ptr(), 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, fade.step - 1
+        );
+        ui_send_buffer();
+    }
+    fade.step--;
+    fade.next_ms = millis + FADE_STEP_MS;
+    if (fade.step != 0) return true;
+    screen_off_shown = 0;
+    return false;
+}
+
+// Blocks for 400 ms: only for the end of the boot, before the control loop starts (main.c).
 void ui_fade_to(uint8_t color) {
     u8g2_t* d = eom_hal_get_display_ptr();
     for (int i = 4; i > 0; i--) {
@@ -465,11 +509,11 @@ void ui_tick(void) {
         millis - UI.last_input_ms > ((uint32_t)Config.screen_timeout_seconds * 1000UL)) {
         UI.idle_state = UI_SCREENSAVER;
         set_contrast(0);
-        ui_fade_to(0);
-        screen_off_shown = 0;
+        fade_start(millis);
     }
 
     if (UI.idle_state == UI_SCREENSAVER) {
+        if (fade_tick(millis)) return;
         if (Config.enable_screensaver == true) {
             render_screensaver_frame();
         } else {
