@@ -5,13 +5,16 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "orgasm_control.h"
 #include "orgasm_detection.h"
 #include "system/event_manager.h"
 #include "ui/toast.h"
 #include "ui/ui.h"
+#include "update_mode.h"
 #include "util/auto_record.h"
 #include "util/i18n.h"
+#include "util/record_request.h"
 #include "util/recording_csv.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +50,9 @@ static struct {
     unsigned long recording_start_ms;
     FILE* logfile;
 } logger_state;
+
+// Under marker_lock: start and stop requests from other tasks (data_logger_request).
+static record_request_t record_request = RECORD_REQUEST_INIT;
 
 // record_auto_sessions: whether the current recording was started by it, and its post-roll.
 static auto_record_t auto_record = AUTO_RECORD_INIT;
@@ -298,7 +304,74 @@ static void auto_record_tick(unsigned long tick_ms) {
     }
 }
 
+static bool sd_present(void) {
+    return eom_hal_get_sd_size_bytes() > 0;
+}
+
+/**
+ * Carry out a start or stop that another task asked for (data_logger_request). Quiet, like the
+ * automatic start and finish: a message would take the next button press, and the client that
+ * asked gets the result. A start while a recording is open, or a stop while none is, changes
+ * nothing.
+ */
+static void request_tick(void) {
+    portENTER_CRITICAL(&marker_lock);
+    record_request_action_t action = record_request_take(&record_request);
+    portEXIT_CRITICAL(&marker_lock);
+    if (action == RECORD_REQUEST_NONE) return;
+
+    record_result_t result = RECORD_RESULT_OK;
+    if (action == RECORD_REQUEST_START) {
+        if (logger_state.logfile) {
+            // Already recording.
+        } else if (!sd_present()) {
+            result = RECORD_RESULT_NO_SD;
+        } else {
+            start_recording(true);
+            if (!logger_state.logfile) result = RECORD_RESULT_OPEN_FAILED;
+        }
+    } else if (logger_state.logfile && !finish_recording(true)) {
+        result = RECORD_RESULT_SAVE_FAILED;
+    }
+
+    portENTER_CRITICAL(&marker_lock);
+    record_request_report(&record_request, result);
+    portEXIT_CRITICAL(&marker_lock);
+}
+
+data_logger_result_t data_logger_request(bool start, uint32_t timeout_ms) {
+    if (start && !sd_present()) return DATA_LOGGER_NO_SD;
+
+    portENTER_CRITICAL(&marker_lock);
+    uint32_t id =
+        record_request_post(&record_request, start ? RECORD_REQUEST_START : RECORD_REQUEST_STOP);
+    portEXIT_CRITICAL(&marker_lock);
+
+    TickType_t begin = xTaskGetTickCount();
+    for (;;) {
+        record_result_t result;
+        portENTER_CRITICAL(&marker_lock);
+        bool done = record_request_done(&record_request, id, &result);
+        portEXIT_CRITICAL(&marker_lock);
+        if (done) {
+            switch (result) {
+            case RECORD_RESULT_OK: return DATA_LOGGER_OK;
+            case RECORD_RESULT_NO_SD: return DATA_LOGGER_NO_SD;
+            case RECORD_RESULT_OPEN_FAILED: return DATA_LOGGER_OPEN_FAILED;
+            case RECORD_RESULT_SAVE_FAILED: return DATA_LOGGER_SAVE_FAILED;
+            }
+            return DATA_LOGGER_OPEN_FAILED;
+        }
+        // An update that the control task starts waits for this command to end.
+        if (update_mode_active() || xTaskGetTickCount() - begin >= pdMS_TO_TICKS(timeout_ms)) {
+            return DATA_LOGGER_TIMEOUT;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 void data_logger_tick(unsigned long tick_ms) {
+    request_tick();
     auto_record_tick(tick_ms);
     if (!logger_state.logfile && !Config.classic_serial) return;
 

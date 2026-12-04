@@ -227,6 +227,14 @@ void test_ws_stall_starts_on_the_first_miss_and_expires_at_the_timeout(void);
 void test_ws_stall_clock_restarts_after_a_frame_goes_out(void);
 // end of test_ws_backpressure.c
 
+// test_record_request.c
+void test_rr_nothing_waits_at_first(void);
+void test_rr_request_is_done_only_when_reported(void);
+void test_rr_last_word_counts(void);
+void test_rr_request_posted_while_one_runs_waits_for_its_own_report(void);
+void test_rr_numbers_wrap_and_skip_zero(void);
+// end of test_record_request.c
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -350,6 +358,12 @@ int main(void) {
     RUN_TEST(test_ar_setting_turned_off_in_the_session_still_gives_the_post_roll);
     RUN_TEST(test_ar_clock_wrap_in_the_post_roll);
     RUN_TEST(test_ar_post_roll_is_three_minutes);
+    // test_record_request.c
+    RUN_TEST(test_rr_nothing_waits_at_first);
+    RUN_TEST(test_rr_request_is_done_only_when_reported);
+    RUN_TEST(test_rr_last_word_counts);
+    RUN_TEST(test_rr_request_posted_while_one_runs_waits_for_its_own_report);
+    RUN_TEST(test_rr_numbers_wrap_and_skip_zero);
     RUN_TEST(test_cal_rest_gives_median_and_spread);
     RUN_TEST(test_cal_rest_lasts_eight_seconds);
     RUN_TEST(test_cal_rest_ignores_a_stray_reading);

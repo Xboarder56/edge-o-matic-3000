@@ -189,6 +189,65 @@ static const websocket_command_t cmd_mark_s = {
     .func = &cmd_mark,
 };
 
+// The control task carries a request out at its next step. Starting includes opening the file and
+// stopping the last save, each a few hundred milliseconds on a slow card.
+#define RECORDING_REQUEST_TIMEOUT_MS 3000
+
+/**
+ * {"recordingStart": {}} and {"recordingStop": {}}: start or stop the SD-card recording, like
+ * "Start Recording" and "Stop Recording" in the Edging Menu but without a message on the screen.
+ * Replies {"recording": bool} and the recording's "name": the one now open after a start, the one
+ * closed by a stop. Starting while recording, or stopping while not, changes nothing.
+ */
+static command_err_t recording_request(bool start, cJSON* response) {
+    char name[48];
+    // A stop names the recording it closes.
+    if (!start) data_logger_get_recording_name(name, sizeof(name));
+
+    data_logger_result_t result = data_logger_request(start, RECORDING_REQUEST_TIMEOUT_MS);
+    if (start) data_logger_get_recording_name(name, sizeof(name));
+
+    cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
+    if (name[0] != '\0') cJSON_AddStringToObject(response, "name", name);
+
+    switch (result) {
+    case DATA_LOGGER_OK: return CMD_OK;
+    case DATA_LOGGER_NO_SD: websocket_add_error(response, "No SD card", "no_sd"); break;
+    case DATA_LOGGER_OPEN_FAILED:
+        websocket_add_error(response, "Cannot open a recording file", "open_failed");
+        break;
+    case DATA_LOGGER_SAVE_FAILED:
+        websocket_add_error(response, "The recording could not be saved completely", "save_failed");
+        break;
+    case DATA_LOGGER_TIMEOUT:
+        websocket_add_error(
+            response, "The device is busy; the request is carried out later", "timeout"
+        );
+        break;
+    }
+    return CMD_FAIL;
+}
+
+static command_err_t
+cmd_recording_start(cJSON* command, cJSON* response, websocket_client_t* client) {
+    return recording_request(true, response);
+}
+
+static const websocket_command_t cmd_recording_start_s = {
+    .command = "recordingStart",
+    .func = &cmd_recording_start,
+};
+
+static command_err_t
+cmd_recording_stop(cJSON* command, cJSON* response, websocket_client_t* client) {
+    return recording_request(false, response);
+}
+
+static const websocket_command_t cmd_recording_stop_s = {
+    .command = "recordingStop",
+    .func = &cmd_recording_stop,
+};
+
 static bool _valid_event_suffix(const char* s) {
     size_t len = strlen(s);
     if (len == 0 || len > REMOTE_EVENT_NAME_MAX) return false;
@@ -270,6 +329,8 @@ void api_register_state(void) {
     websocket_register_command(&cmd_get_state_s);
     websocket_register_command(&cmd_reset_denials_s);
     websocket_register_command(&cmd_mark_s);
+    websocket_register_command(&cmd_recording_start_s);
+    websocket_register_command(&cmd_recording_stop_s);
     websocket_register_command(&cmd_set_lock_s);
     websocket_register_command(&cmd_plugin_list_s);
     websocket_register_command(&cmd_plugin_event_s);

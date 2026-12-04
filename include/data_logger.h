@@ -8,6 +8,7 @@ extern "C" {
 #include "orgasm_control.h"
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * Data logger module — handles CSV recording to SD card and classic serial output.
@@ -27,6 +28,24 @@ void data_logger_stop_recording(void);
 /** Stop and report whether the final batch reached storage. */
 bool data_logger_finish_recording(void);
 bool data_logger_is_recording(void);
+
+typedef enum {
+    DATA_LOGGER_OK,
+    DATA_LOGGER_NO_SD,
+    DATA_LOGGER_OPEN_FAILED,
+    DATA_LOGGER_SAVE_FAILED,
+    // The control task did not get to the request in time. It is still carried out.
+    DATA_LOGGER_TIMEOUT,
+} data_logger_result_t;
+
+/**
+ * @brief Start or stop the recording from a task other than the control task (the WebSocket).
+ *
+ * The control task carries the request out at its next step, quietly (no message on the screen);
+ * this waits for it, up to `timeout_ms`. A start while a recording is open, or a stop while none
+ * is, changes nothing and returns DATA_LOGGER_OK. Never call it on the control task.
+ */
+data_logger_result_t data_logger_request(bool start, uint32_t timeout_ms);
 /**
  * @brief File name of the recording that is open, without the folder ("log-20261204-101500.csv").
  *

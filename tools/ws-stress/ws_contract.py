@@ -39,6 +39,12 @@ restarts the device or touches files.
   read-only commands answer, that the Wi-Fi password is not in their output and that every
   other console command is refused. It reports the least free stack a command left.
     python ws_contract.py <device-ip> --serial
+  Recording control check (firmware with the "recordingControl" feature). Side effect: unless a
+  recording is already running (then it only checks that a start changes nothing), it starts a
+  recording, checks getState and logList, writes mark9 into it, stops it and checks that a second
+  stop changes nothing: one short recording file is left on the card. With no SD card it checks
+  that the start is refused with no_sd.
+    python ws_contract.py <device-ip> --recording
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
@@ -997,6 +1003,56 @@ async def schema(url):
     return check.ok
 
 
+async def recording(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has recordingControl",
+                     "recordingControl" in info.get("features", []), info.get("features")):
+            return False
+        before = (await ask(ws, "getState")).get("recording")
+        print(f"  recording running: {before}")
+
+        if before:
+            reply = await ask(ws, "recordingStart", {"nonce": 31})
+            check("start while recording changes nothing", reply.get("recording") is True and
+                  "code" not in reply and reply.get("nonce") == 31 and
+                  isinstance(reply.get("name"), str), reply)
+            return check.ok
+
+        reply = await ask(ws, "recordingStart", {"nonce": 32})
+        if reply.get("code") == "no_sd":
+            check("no SD card: start refused, not recording", reply.get("recording") is False, reply)
+            return check.ok
+        name = reply.get("name")
+        if not check("start", reply.get("recording") is True and "code" not in reply and
+                     reply.get("nonce") == 32 and isinstance(name, str) and
+                     name.endswith(".csv"), reply):
+            return False
+        reply = await ask(ws, "recordingStart")
+        check("second start changes nothing", reply.get("recording") is True and
+              reply.get("name") == name and "code" not in reply, reply)
+        check("getState says recording", (await ask(ws, "getState")).get("recording") is True)
+        logs = (await ask(ws, "logList")).get("logs", [])
+        check("logList marks it as being written",
+              any(log.get("name") == name and log.get("recording") is True for log in logs), name)
+        check("logGet is refused while recording", (await ask(ws, "logGet", {"name": name}))
+              .get("code") in ("recording_active", "session_active"))
+        check("mark9 goes into it", (await ask(ws, "mark", 9)).get("recording") is True)
+        await asyncio.sleep(1.0)
+
+        reply = await ask(ws, "recordingStop", {"nonce": 33})
+        check("stop", reply.get("recording") is False and "code" not in reply and
+              reply.get("nonce") == 33 and reply.get("name") == name, reply)
+        reply = await ask(ws, "recordingStop")
+        check("second stop changes nothing", reply.get("recording") is False and
+              "code" not in reply and "name" not in reply, reply)
+        check("getState says not recording",
+              (await ask(ws, "getState")).get("recording") is False)
+        print(f"  left on the card: {name}")
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -1012,6 +1068,7 @@ def main():
     g.add_argument("--plugin-install", action="store_true")
     g.add_argument("--logs", action="store_true")
     g.add_argument("--serial", action="store_true")
+    g.add_argument("--recording", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -1031,6 +1088,8 @@ def main():
         sys.exit(0 if asyncio.run(logs(url)) else 1)
     if a.serial:
         sys.exit(0 if asyncio.run(serial(url)) else 1)
+    if a.recording:
+        sys.exit(0 if asyncio.run(recording(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

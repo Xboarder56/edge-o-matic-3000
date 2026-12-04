@@ -27,6 +27,9 @@ python3 ws_contract.py <device-ip> --plugin-install               # what pluginI
 python3 ws_contract.py <device-ip> --logs                         # logList / logGet (read-only;
                                          #   reads one recording twice in manual mode, motor off,
                                          #   no recording running; otherwise checks the refusal)
+python3 ws_contract.py <device-ip> --recording                    # recordingStart / recordingStop
+                                         #   (leaves one short recording on the card; with a
+                                         #   recording already running only checks a start)
 python3 ws_contract.py <device-ip> --schema                       # configSchema against configList
                                          #   (read-only)
 python3 ws_contract.py <device-ip> --serial                       # serialCmd and Remote Console

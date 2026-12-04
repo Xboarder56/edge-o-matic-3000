@@ -48,7 +48,7 @@ build supports (since 2.1.1):
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
-                 "pluginInstall", "logGet", "serialCmd", "readingsDropped"],
+                 "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -451,6 +451,39 @@ event for every valid request, and for every mark set with the knob (`record_kno
 **Reply:**
 ```json
 "mark": { "nonce": 7, "id": 2, "recording": true }
+```
+
+### `recordingStart` and `recordingStop`
+Since 2.1.1 (feature `recordingControl`). Start or stop the SD-card recording, like "Start
+Recording" and "Stop Recording" in the Edging Menu, but without a message on the device's screen
+(the recording mark on the screen shows it). Both take `{}` and support `nonce`. Starting while a
+recording runs, or stopping while none does, changes nothing and is not an error: the reply
+reports the current state.
+
+The device carries the request out at the next step of its control loop and then replies, usually
+within a few hundred milliseconds (opening the file, or the last save of a stop). The reply has
+`recording` (whether a recording is running now) and `name`: the recording now running after a
+start, the one just closed after a stop (absent if there is none).
+
+A recording started here is like one started from the menu: `record_auto_sessions` never finishes
+it. While it runs, `logGet` and `serialCmd cat` are refused with `recording_active`; stop it
+first.
+
+Refused with `code`: `no_sd` (no SD card), `open_failed` (the file could not be opened),
+`save_failed` (stopped, but the last rows did not all reach the card), `timeout` (the control loop
+did not get to it within 3 seconds, or a firmware update is starting; the request is still
+carried out if the loop gets to it, so read `getState` before asking again), `busy` (firmware update).
+```json
+"recordingStart": { "nonce": 3 }
+```
+```json
+"recordingStart": { "nonce": 3, "recording": true, "name": "log-20261204-101500.csv" }
+```
+```json
+"recordingStop": {}
+```
+```json
+"recordingStop": { "recording": false, "name": "log-20261204-101500.csv" }
 ```
 
 ### `setLock`
