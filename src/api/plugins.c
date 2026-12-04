@@ -350,7 +350,9 @@ cmd_plugin_install(cJSON* command, cJSON* response, websocket_client_t* client) 
             "invalid_argument"
         );
     }
-    cJSON_AddStringToObject(response, "name", name);
+    if (cJSON_AddStringToObject(response, "name", name) == NULL) {
+        return _fail(response, "Out of memory", "no_memory");
+    }
 
     if (cJSON_IsTrue(cJSON_GetObjectItem(command, "abort"))) {
         bool mine = install.active && !strcmp(install.name, name);
