@@ -102,6 +102,13 @@ def shape(value):
     return "string"
 
 
+# Fields documented as "<type> or null": null in one snapshot and a value in another is no change.
+NULLABLE = {
+    "getState.wifiRssi", "getState.recordingName", "getState.recordingElapsedMs",
+    "getState.stacks.main", "getState.stacks.plugin", "getState.stacks.httpd",
+}
+
+
 def compare(golden, actual, path, problems, additions):
     if isinstance(golden, dict):
         if not isinstance(actual, dict):
@@ -120,7 +127,7 @@ def compare(golden, actual, path, problems, additions):
             problems.append(f"{path}: was array, now {actual!r}")
         elif golden and actual:
             compare(golden[0], actual[0], f"{path}[0]", problems, additions)
-    elif golden != actual:
+    elif golden != actual and not (path in NULLABLE and "null" in (golden, actual)):
         problems.append(f"{path}: was {golden}, now {actual}")
 
 
