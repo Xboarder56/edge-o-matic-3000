@@ -73,3 +73,33 @@ void test_rr_numbers_wrap_and_skip_zero(void) {
     record_request_report(&rr, RECORD_RESULT_OK);
     TEST_ASSERT_TRUE(record_request_done(&rr, b, &result));
 }
+
+void test_rr_withdrawn_request_never_runs(void) {
+    rr_reset();
+    record_result_t result;
+    uint32_t id = record_request_post(&rr, RECORD_REQUEST_START);
+    TEST_ASSERT_TRUE(record_request_withdraw(&rr, id));
+    TEST_ASSERT_EQUAL(RECORD_REQUEST_NONE, record_request_take(&rr));
+    TEST_ASSERT_FALSE(record_request_done(&rr, id, &result));
+    TEST_ASSERT_FALSE(record_request_withdraw(&rr, id)); // once
+}
+
+void test_rr_taken_request_cannot_be_withdrawn(void) {
+    rr_reset();
+    record_result_t result;
+    uint32_t id = record_request_post(&rr, RECORD_REQUEST_STOP);
+    TEST_ASSERT_EQUAL(RECORD_REQUEST_STOP, record_request_take(&rr));
+    TEST_ASSERT_FALSE(record_request_withdraw(&rr, id));
+    record_request_report(&rr, RECORD_RESULT_OK);
+    TEST_ASSERT_TRUE(record_request_done(&rr, id, &result));
+}
+
+void test_rr_withdraw_leaves_a_later_request_alone(void) {
+    rr_reset();
+    uint32_t first = record_request_post(&rr, RECORD_REQUEST_START);
+    uint32_t second = record_request_post(&rr, RECORD_REQUEST_STOP);
+    // The first was replaced: the waiting request is the second requester's.
+    TEST_ASSERT_FALSE(record_request_withdraw(&rr, first));
+    TEST_ASSERT_EQUAL(RECORD_REQUEST_STOP, record_request_take(&rr));
+    TEST_ASSERT_FALSE(record_request_withdraw(&rr, second));
+}

@@ -21,6 +21,12 @@ void record_request_report(record_request_t* rr, record_result_t result) {
     rr->done = rr->taken;
 }
 
+bool record_request_withdraw(record_request_t* rr, uint32_t id) {
+    if (rr->action == RECORD_REQUEST_NONE || rr->posted != id) return false;
+    rr->action = RECORD_REQUEST_NONE;
+    return true;
+}
+
 bool record_request_done(const record_request_t* rr, uint32_t id, record_result_t* result) {
     // Wrap-safe "done >= id". A request replaced before it was taken is done when the one that
     // replaced it is.

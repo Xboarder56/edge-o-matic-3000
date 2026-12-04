@@ -236,6 +236,9 @@ void test_rr_request_is_done_only_when_reported(void);
 void test_rr_last_word_counts(void);
 void test_rr_request_posted_while_one_runs_waits_for_its_own_report(void);
 void test_rr_numbers_wrap_and_skip_zero(void);
+void test_rr_withdrawn_request_never_runs(void);
+void test_rr_taken_request_cannot_be_withdrawn(void);
+void test_rr_withdraw_leaves_a_later_request_alone(void);
 // end of test_record_request.c
 
 // test_sample_ring.c
@@ -389,6 +392,9 @@ int main(void) {
     RUN_TEST(test_rr_last_word_counts);
     RUN_TEST(test_rr_request_posted_while_one_runs_waits_for_its_own_report);
     RUN_TEST(test_rr_numbers_wrap_and_skip_zero);
+    RUN_TEST(test_rr_withdrawn_request_never_runs);
+    RUN_TEST(test_rr_taken_request_cannot_be_withdrawn);
+    RUN_TEST(test_rr_withdraw_leaves_a_later_request_alone);
     // test_sample_ring.c
     RUN_TEST(test_ring_capacity_must_be_a_power_of_two);
     RUN_TEST(test_ring_keeps_order_and_drops_only_when_full);
