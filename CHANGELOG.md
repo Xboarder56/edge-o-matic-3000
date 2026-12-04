@@ -38,6 +38,12 @@ with the new contract test against reply shapes recorded from 2.1.0).
   plugin installed before stays. The device shows a message and sends a `plugin_installed`
   event; the plugin loads at the next restart. Refused while automatic or plugin mode is
   running or the motor is on, and during a firmware update. There is no prompt on the device.
+- **New commands `logList` and `logGet`**: list the recordings on the SD card and download
+  them over the WebSocket, 2 KB at a time with a checksum on every piece, so a recording can be
+  fetched without taking the card out (`tools/recording_download.py <device-ip> --latest`).
+  Only `.csv` files in the card's top folder can be read. Downloads wait until the card is not
+  needed: refused while automatic or plugin mode is running, the motor is on, or a recording
+  is being written. The list works at any time.
 - **New command `configSchema`**: describes every setting (key, type, default, smallest and
   largest value, choices, unit, help text), so an app can build its settings screen from the
   device instead of from a list of its own. It is generated from the definitions the firmware
@@ -57,7 +63,8 @@ with the new contract test against reply shapes recorded from 2.1.0).
 - `tools/ws-stress/ws_contract.py`: API contract and readings-rate test; `--marks` checks the
   `mark` command, `--limits` the frame-size and nesting limits, `--readings` the new readings
   fields (and the denial reason, if a denial happens while it runs), `--plugin-install` what
-  `pluginInstall` refuses (it installs nothing).
+  `pluginInstall` refuses (it installs nothing), `--logs` the recording list and download
+  (read-only).
 
 Edging. **Early Stop: new setting `arousal_early_stop`, off by default** (Edging Settings:
 "Early Stop"): stop the motor as soon as the squeeze in progress would take arousal over the

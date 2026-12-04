@@ -7,6 +7,7 @@ extern "C" {
 
 #include "orgasm_control.h"
 #include <stdbool.h>
+#include <stddef.h>
 
 /**
  * Data logger module — handles CSV recording to SD card and classic serial output.
@@ -26,6 +27,14 @@ void data_logger_stop_recording(void);
 /** Stop and report whether the final batch reached storage. */
 bool data_logger_finish_recording(void);
 bool data_logger_is_recording(void);
+/**
+ * @brief File name of the recording that is open, without the folder ("log-20261204-101500.csv").
+ *
+ * Safe from any task.
+ *
+ * @return false, and an empty string, if no recording is open or `size` is too small for it.
+ */
+bool data_logger_get_recording_name(char* out, size_t size);
 
 /**
  * @brief Write a mark into the open recording: the next row gets "mark<id>" in its events column.

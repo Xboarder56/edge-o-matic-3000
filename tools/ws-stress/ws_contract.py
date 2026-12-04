@@ -29,6 +29,10 @@ restarts the device or touches files.
   /plugins/ws-contract-test on the card. Run it in manual mode with the motor off: otherwise it
   only checks that the device refuses.
     python ws_contract.py <device-ip> --plugin-install
+  Recording download check (firmware with the "logGet" feature). Read-only. In manual mode with
+  the motor off and no recording running it reads the smallest recording on the card twice and
+  compares; otherwise it only checks that the device refuses.
+    python ws_contract.py <device-ip> --logs
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
   described, and its current value fits the description.
     python ws_contract.py <device-ip> --schema
@@ -563,6 +567,119 @@ async def plugin_install(url):
     return check.ok
 
 
+async def logs(url):
+    check = Checks()
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has logGet", "logGet" in info.get("features", []),
+                     info.get("features")):
+            return False
+
+        listed, offset, pages = [], 0, 0
+        while offset is not None:
+            reply = await ask(ws, "logList", {"offset": offset})
+            if not check(f"logList from {offset}", isinstance(reply.get("logs"), list) and
+                         reply.get("offset") == offset and reply.get("count") == len(reply["logs"])
+                         and (reply.get("next") is None or reply["next"] == offset + reply["count"]),
+                         {k: v for k, v in reply.items() if k != "logs"}):
+                return False
+            listed += reply["logs"]
+            offset = reply.get("next")
+            pages += 1
+        names = [log.get("name") for log in listed]
+        bad = [log for log in listed if not (
+            isinstance(log.get("name"), str) and log["name"].lower().endswith(".csv") and
+            "/" not in log["name"] and isinstance(log.get("size"), int) and log["size"] >= 0)]
+        check(f"{len(listed)} recording(s) in {pages} page(s), each with a name and a size",
+              not bad and len(set(names)) == len(names), bad[:2] or "ok")
+        reply = await ask(ws, "logList", {"offset": len(listed) + 5})
+        check("a page past the end is empty", reply.get("logs") == [] and "next" not in reply, reply)
+        for bad in (-1, 1.5, "0"):
+            reply = await ask(ws, "logList", {"offset": bad})
+            check(f"logList offset {bad!r} is refused", reply.get("code") == "invalid_argument",
+                  reply.get("code"))
+        open_now = [log["name"] for log in listed if log.get("recording")]
+
+        for bad in ("", "config.json", "../config.json", "/config.json", "a/b.csv", "..csv/x",
+                    ".csv", "log.csv/", "log .csv", "x" * 70 + ".csv", 5, None):
+            reply = await ask(ws, "logGet", {"name": bad})
+            check(f"logGet name {bad!r} is refused", reply.get("code") == "invalid_argument" and
+                  "data" not in reply, reply.get("code"))
+
+        state = await ask(ws, "getState")
+        busy = (state.get("runMode") != "MANUAL_CONTROL" or state.get("motor", 0) > 0
+                or state.get("recording") or open_now)
+        if busy:
+            want = ("session_active" if state.get("runMode") != "MANUAL_CONTROL"
+                    or state.get("motor", 0) > 0 else "recording_active")
+            name = names[0] if names else "log-none.csv"
+            reply = await ask(ws, "logGet", {"name": name})
+            check(f"logGet is refused ({state.get('runMode')}, motor {state.get('motor')}, "
+                  f"recording {bool(state.get('recording') or open_now)})",
+                  reply.get("code") == want and "data" not in reply, reply)
+            print("  the rest needs manual mode, the motor off and no recording running")
+            return check.ok
+
+        reply = await ask(ws, "logGet", {"name": "log-no-such-recording.csv"})
+        check("a recording that is not there", reply.get("code") == "not_found", reply)
+        if not listed:
+            print("  no recording on the card: nothing to read")
+            return check.ok
+
+        # The smallest one that takes several pieces, or else the largest there is.
+        log = min(listed, key=lambda item: (item["size"] < 5000, abs(item["size"] - 5000)))
+        name, size = log["name"], log["size"]
+        for bad in ({"offset": -1}, {"offset": 0.5}, {"length": 0}, {"length": 4097},
+                    {"length": "all"}):
+            reply = await ask(ws, "logGet", {"name": name, **bad})
+            check(f"logGet {bad} is refused", reply.get("code") == "invalid_argument" and
+                  "data" not in reply, reply.get("code"))
+        reply = await ask(ws, "logGet", {"name": name, "offset": size + 1})
+        check("an offset past the end is refused", reply.get("code") == "bad_offset" and
+              reply.get("size") == size, reply)
+        reply = await ask(ws, "logGet", {"name": name, "offset": size})
+        check("the offset at the end gives nothing and says so", reply.get("data") == "" and
+              reply.get("eof") is True and reply.get("length") == 0, reply)
+
+        async def read(length):
+            data, offset, pieces = b"", 0, 0
+            while True:
+                args = {"name": name, "offset": offset}
+                if length:
+                    args["length"] = length
+                reply = await ask(ws, "logGet", args)
+                piece = base64.b64decode(reply.get("data", "!"), validate=True)
+                good = ("code" not in reply and reply.get("size") == size and
+                        reply.get("offset") == offset and reply.get("length") == len(piece) and
+                        len(piece) <= (length or 2048) and reply.get("crc32") == zlib.crc32(piece)
+                        and reply.get("next") == offset + len(piece) and
+                        reply.get("eof") == (offset + len(piece) >= size) and
+                        (len(piece) > 0 or reply.get("eof")))
+                if not good:
+                    check(f"piece at {offset}", False, {k: v for k, v in reply.items() if k != "data"})
+                    return None
+                data += piece
+                offset = reply["next"]
+                pieces += 1
+                if reply["eof"]:
+                    return data, pieces
+
+        whole = await read(None)
+        if whole is None:
+            return False
+        check(f"{name} read in {whole[1]} piece(s)", len(whole[0]) == size, f"{len(whole[0])} of {size}")
+        if size <= 400_000:
+            again = await read(777)
+            check("read again in pieces of 777 bytes it is the same",
+                  again is not None and again[0] == whole[0], again[1] if again else "failed")
+        check("it starts with the recording's column names",
+              size == 0 or whole[0].split(b"\n", 1)[0].startswith(b"millis,"),
+              whole[0][:60].decode("ascii", "replace"))
+        reply = await ask(ws, "info", {"nonce": 80})
+        check("the connection is still usable", reply.get("nonce") == 80, reply.get("nonce"))
+    return check.ok
+
+
 async def read_schema(ws, help_texts=True):
     """All of configSchema: (items, replies, bytes of the largest reply)."""
     items, replies, largest, offset = [], 0, 0, 0
@@ -719,6 +836,7 @@ def main():
     g.add_argument("--schema", action="store_true")
     g.add_argument("--readings", action="store_true")
     g.add_argument("--plugin-install", action="store_true")
+    g.add_argument("--logs", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -734,6 +852,8 @@ def main():
         sys.exit(0 if asyncio.run(readings(url)) else 1)
     if a.plugin_install:
         sys.exit(0 if asyncio.run(plugin_install(url)) else 1)
+    if a.logs:
+        sys.exit(0 if asyncio.run(logs(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

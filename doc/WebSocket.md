@@ -48,7 +48,7 @@ build supports (since 2.1.1):
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
-                 "pluginInstall"],
+                 "pluginInstall", "logGet"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -448,6 +448,53 @@ with the permissions it asks for, as one copied to the card does.
 "pluginInstall": {"name": "smart-lock", "next": 28713, "version": "0.2.0",
                   "path": "/plugins/smart-lock/plugin.json", "replaced": true,
                   "restartNeeded": true, "installed": true}
+```
+
+### `logList`
+Since 2.1.1 (`info.features` has `logGet`). Lists the recordings on the SD card: the `.csv`
+files in its top folder, where the device writes them. Works at any time except during a
+firmware update.
+
+|Argument|Type|Description|
+|---|---|---|
+|offset|Numeric|Optional: how many recordings to skip (default 0). Use the `next` of the reply before.|
+
+The reply has `logs`, an array of `{"name", "size"}` (bytes) in the order the card lists them,
+with `"recording": true` on the one being written now; `offset` and `count`; and `next` if there
+are more (a reply carries about 60). Names sort by date when the device's clock was set.
+```json
+"logList": {"offset": 0, "count": 2, "logs": [
+    {"name": "log-20261203-220000.csv", "size": 133826},
+    {"name": "log-20261204-093000.csv", "size": 684545, "recording": true}]}
+```
+
+### `logGet`
+Since 2.1.1. Reads a piece of a recording. `tools/recording_download.py <device-ip>` lists the
+recordings and downloads them with this command.
+
+|Argument|Type|Description|
+|---|---|---|
+|name|String|The file's name as `logList` gives it. A plain `.csv` name: no folders.|
+|offset|Numeric|Optional: where to start, in bytes (default 0)|
+|length|Numeric|Optional: the most bytes to send, 1 to 2048 (default 2048)|
+
+The reply has `data` (the bytes in base64), `length` (how many bytes that is), `crc32` (their
+CRC-32, as zlib computes it), `size` (the file's size), `offset`, `next` (the offset to ask for
+next) and `eof` (true when this piece reaches the end). Each request stands alone: the device
+keeps nothing between them, so a download can stop and go on at any offset. A megabyte takes
+about 490 requests.
+
+Refused with `code`: `session_active` (automatic or plugin mode is running or the motor is on),
+`recording_active` (a recording is being written, this one or another; wait until it has
+ended), `updating`, `no_sd`, `invalid_argument` (the name is not a plain `.csv` name, or a bad
+offset or length), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
+`read_failed`.
+```json
+"logGet": {"name": "log-20261203-220000.csv", "offset": 0}
+```
+```json
+"logGet": {"name": "log-20261203-220000.csv", "size": 133826, "offset": 0, "length": 2048,
+           "crc32": 1140678851, "next": 2048, "eof": false, "data": "bWlsbGlzLHByZXNzdXJlLGF2…"}
 ```
 
 ### `getDevices`

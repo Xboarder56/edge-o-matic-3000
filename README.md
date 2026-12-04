@@ -59,8 +59,8 @@ The full list, with details, is in [CHANGELOG.md](CHANGELOG.md). The main points
   after it peaks) and Calibrate Limit (measures your rest level and squeezes and suggests an Arousal
   Limit; nothing changes without your OK).
 * **Recordings:** optional automatic recording of every automatic session (with three minutes
-  after it ends), marks set with a knob click or over WebSocket, and `recording` in the WebSocket
-  state.
+  after it ends), marks set with a knob click or over WebSocket, `recording` in the WebSocket
+  state, and download over the network (`python3 tools/recording_download.py <device-ip>`).
 * **Bluetooth:** an accessory disconnecting no longer crashes the device, and turning Bluetooth
   off or checking for updates disconnects accessories first.
 * **Safety:** the stop button on the main screen works even while a message is showing.

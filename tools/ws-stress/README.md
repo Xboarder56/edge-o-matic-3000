@@ -24,6 +24,9 @@ python3 ws_contract.py <device-ip> --readings                     # seq, sampleM
 python3 ws_contract.py <device-ip> --plugin-install               # what pluginInstall refuses
                                          #   (installs nothing; leaves an empty folder
                                          #   /plugins/ws-contract-test; needs manual mode, motor off)
+python3 ws_contract.py <device-ip> --logs                         # logList / logGet (read-only;
+                                         #   reads one recording twice in manual mode, motor off,
+                                         #   no recording running; otherwise checks the refusal)
 python3 ws_contract.py <device-ip> --schema                       # configSchema against configList
                                          #   (read-only)
 ```
