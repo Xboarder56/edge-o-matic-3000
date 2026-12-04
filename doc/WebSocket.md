@@ -57,7 +57,7 @@ build supports (since 2.1.1):
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
-                 "clientList", "pluginRemove", "setTime"],
+                 "clientList", "pluginRemove", "setTime", "configSave"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -142,10 +142,32 @@ and every setting by its key, side by side (see `configList` under Server Respon
 ```
 
 
-### `configLoad` and `configSave`
-Since 1.0.2. **They do nothing**: the code that would load or save a settings file is commented
-out in the firmware. They take any value and reply only with the `nonce`, if one was given. Use
-`configSet` (it saves by itself) or the console's `config load` / `config save` on the device.
+### `configSave`
+Since 1.0.2; does something since 2.1.1-dev.15 (`info.features` has `configSave`; before that it
+did nothing and replied only with the `nonce`). Writes the settings to their file on the SD card
+now: the file they were loaded from (`_filename` in `configList`, normally `/config.json`). The
+old file is kept as `config.json.bak`. `configSet` saves by itself a moment later, so this is only
+needed by a client that wants to know the file is written. Takes any value (`{}`; an object may
+carry a `nonce`); there is no path argument. Not refused during a session (`configSet` is not
+either). No `configList` message or `config_changed` event follows: the settings did not change.
+
+The reply has `saved: true` and `path`, the file on the card. Refused with `code` `no_sd` (no SD
+card) or `save_failed` (the file could not be written; `error` says why).
+
+```json
+"configSave": {}
+```
+**Reply:**
+```json
+"configSave": {"saved": true, "path": "/config.json"}
+```
+
+`configLoad` (since 1.0.2, never did anything) was removed in 2.1.1-dev.15 and is now an unknown
+command (`unknown_command`). The file cannot change while the device runs: the card is mounted
+once at power-on (a card taken out and put back is not used again until a restart), and only the
+device's own saves write `config.json`. Re-reading it would at best undo a `configSet` not yet
+saved.
+Settings from a card edited on a computer are read at power-on.
  
 
 ### `configSchema`

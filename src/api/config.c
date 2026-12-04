@@ -3,6 +3,7 @@
 #include "api/index.h"
 #include "config_defs.h"
 #include "eom-hal.h"
+#include "esp_err.h"
 #include "system/websocket_handler.h"
 #include "ui/ui.h"
 #include "util/config_schema.h"
@@ -24,50 +25,48 @@ static const websocket_command_t cmd_config_list_s = {
     .func = &cmd_config_list,
 };
 
-static command_err_t cmd_config_load(cJSON* command, cJSON* response, websocket_client_t* client) {
-    // if (argc == 0) {
-    //     return CMD_ARG_ERR;
-    // }
-
-    // char path[PATH_MAX + 1] = { 0 };
-    // SDHelper_getRelativePath(path, PATH_MAX, argv[0], console);
-
-    // esp_err_t err = config_load_from_sd(path, &Config);
-    // if (err != ESP_OK) {
-    //     fprintf(console->out, "Failed to load config: %d\n", err);
-    //     return CMD_FAIL;
-    // }
-
-    // fprintf(console->out, "Config loaded from: %s\n", Config._filename);
-    return CMD_OK;
-}
-
-static const websocket_command_t cmd_config_load_s = {
-    .command = "configLoad",
-    .func = &cmd_config_load,
-};
-
+/**
+ * {"configSave": {}}: write the settings to their file on the card now (Config._filename, the
+ * file they were loaded from). configSet already saves by itself, a moment later on the control
+ * task; this is for a client that wants to know the file is written. Takes no path: the settings
+ * go only to the file the device reads them from. Written here on the WebSocket task, like a
+ * pluginInstall piece, so the control loop never waits for the card; the file lock in
+ * config_save_to_sd() keeps it apart from a queued save. No event is sent: the settings did not
+ * change.
+ *
+ * Reply {"saved": true, "path": "/config.json"}; refused with no_sd or save_failed.
+ */
 static command_err_t cmd_config_save(cJSON* command, cJSON* response, websocket_client_t* client) {
-    // if (argc >= 2) {
-    //     return CMD_ARG_ERR;
-    // }
+    if (eom_hal_get_sd_size_bytes() <= 0) {
+        websocket_add_error(response, "No SD card", "no_sd");
+        return CMD_FAIL;
+    }
+    if (Config._filename[0] == '\0') {
+        websocket_add_error(response, "No settings file name", "save_failed");
+        return CMD_FAIL;
+    }
 
-    // esp_err_t err;
+    esp_err_t err = config_save_to_sd(Config._filename, &Config);
+    if (err == ESP_ERR_NO_MEM) {
+        // config_save_to_sd()'s answer when there is no card.
+        websocket_add_error(response, "No SD card", "no_sd");
+        return CMD_FAIL;
+    }
+    if (err != ESP_OK) {
+        char message[64];
+        snprintf(
+            message, sizeof(message), "Could not write the settings file (%s)", esp_err_to_name(err)
+        );
+        websocket_add_error(response, message, "save_failed");
+        return CMD_FAIL;
+    }
 
-    // if (argc == 0) {
-    //     err = config_save_to_sd(Config._filename, &Config);
-    // } else {
-    //     char path[PATH_MAX + 1] = { 0 };
-    //     SDHelper_getRelativePath(path, PATH_MAX, argv[0], console);
-    //     err = config_save_to_sd(path, &Config);
-    // }
-
-    // if (err != ESP_OK) {
-    //     fprintf(console->out, "Failed to store config: %d\n", err);
-    //     return CMD_FAIL;
-    // }
-
-    // fprintf(console->out, "Config stored to: %s\n", Config._filename);
+    // The path on the card, as pluginList and logList give it (without the mount point).
+    const char* path = Config._filename;
+    size_t mount_len = strlen(eom_hal_get_sd_mount_point());
+    if (strncmp(path, eom_hal_get_sd_mount_point(), mount_len) == 0) path += mount_len;
+    cJSON_AddBoolToObject(response, "saved", true);
+    cJSON_AddStringToObject(response, "path", path);
     return CMD_OK;
 }
 
@@ -246,7 +245,6 @@ static const websocket_command_t cmd_config_schema_s = {
 void api_register_config(void) {
     websocket_register_command(&cmd_config_schema_s);
     websocket_register_command(&cmd_config_list_s);
-    websocket_register_command(&cmd_config_load_s);
     websocket_register_command(&cmd_config_save_s);
     websocket_register_command(&cmd_config_set_s);
 }
