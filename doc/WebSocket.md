@@ -47,7 +47,7 @@ build supports (since 2.1.1):
     "device": "Edge-o-Matic 3000", "serial": "…", "hwVersion": "2.4.1", "fwVersion": "2.1.1",
     "apiLevel": 1,
     "features": ["readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
-                 "recordingState", "mark", "calibration"],
+                 "recordingState", "mark", "calibration", "configSchema"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -109,6 +109,80 @@ Requests all config values to be sent.
 "configList": null
 ```
  
+
+### `configSchema`
+Describes every setting: its key, type, default, limits, unit and help text, so a client can
+build a settings form without a list of its own (check `info.features` for `configSchema`). The
+descriptions are generated from the same definitions the firmware loads and saves settings with.
+Current values are not included; `configList` has those.
+
+The whole description is about 11 KB, more than the device should hold in memory at once, so
+it comes in pages of at most 3 KB. Ask for the first page, then for the page at `next` until a
+reply has no `next`.
+
+**Arguments** (all optional):
+
+|Argument|Type|Description|
+|---|---|---|
+|offset|Numeric|Number of the first setting wanted (default 0)|
+|key|String|Describe this one setting only (any letter case)|
+|help|Boolean|`false` leaves the help texts out: the whole schema then fits two pages|
+|nonce|Numeric|Returned in response|
+
+**Example:**
+```json
+"configSchema": { "offset": 0, "nonce": 5 }
+```
+
+**Response:**
+
+|Parameter|Type|Description|
+|---|---|---|
+|total|Numeric|Number of settings|
+|offset|Numeric|Number of the first setting in `items`|
+|count|Numeric|Number of settings in `items`|
+|next|Numeric|`offset` to ask for next; absent on the last page|
+|items|Array|One object per setting, in `configList` order|
+
+Each item:
+
+|Field|Type|Description|
+|---|---|---|
+|key|String|Name of the setting, as in `configList` and `configSet`|
+|type|String|`"int"`, `"bool"`, `"string"` or `"enum"` (a number that stands for one of a few choices)|
+|default|\<any>|Value after a factory reset; `null` for a string that has none|
+|min, max|Numeric|Smallest and largest value the firmware accepts. Absent where there is no limit of its own (a time in ms may be any positive number)|
+|minNonZero|Numeric|The setting is either 0 (off) or at least this|
+|maxLen|Numeric|Longest string kept, in bytes|
+|values|Array|Names of an enum's choices, for the numbers 0 upwards|
+|unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
+|secret|Boolean|`true` for the Wi-Fi password: do not display its value|
+|help|String|Help text, as shown on the device. Nine settings have none|
+
+`min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few
+depend on another setting (`motor_min_speed` cannot exceed `motor_max_speed`,
+`od_rhythmic_interval_max_ms` cannot be below `od_rhythmic_interval_min_ms`), so read the schema
+again after changing those. `configSet` corrects an out-of-range value instead of refusing it.
+
+```json
+"configSchema": {
+    "nonce": 5, "total": 60, "offset": 0, "count": 26, "next": 26,
+    "items": [
+        {"key": "wifi_ssid", "type": "string", "default": "", "maxLen": 64, "help": "Your WiFi SSID."},
+        {"key": "wifi_key", "type": "string", "default": "", "maxLen": 64, "secret": true, "help": "…"},
+        {"key": "motor_max_speed", "type": "int", "default": 128, "min": 0, "max": 255, "help": "…"},
+        {"key": "update_frequency_hz", "type": "int", "default": 50, "min": 1, "max": 100, "unit": "Hz", "help": "…"},
+        {"key": "od_mode", "type": "enum", "default": 0, "min": 0, "max": 2,
+         "values": ["auto", "rhythmic", "sustained"], "help": "…"},
+        {"key": "od_auto_rezero_ms", "type": "int", "default": 0, "min": 0, "minNonZero": 30000, "unit": "ms", "help": "…"}
+    ]
+}
+```
+
+Errors: `invalid_argument` (an `offset` that is not a whole number from 0 to `total`, a `key` that
+is not a string, a `help` that is not a boolean), `not_found` (no setting with that `key`),
+`no_memory`. A reply with an error has no `items`.
+
 
 ### `serialCmd`	
 Execute a string as a serial command.

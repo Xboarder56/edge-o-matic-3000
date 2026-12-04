@@ -20,6 +20,13 @@ with the new contract test against reply shapes recorded from 2.1.0).
   (previously any size was allocated).
 - **`getState`** reports `recording` (true while an SD-card recording runs; feature
   `recordingState`).
+- **New command `configSchema`**: describes every setting (key, type, default, smallest and
+  largest value, choices, unit, help text), so an app can build its settings screen from the
+  device instead of from a list of its own. It is generated from the definitions the firmware
+  itself uses, so it cannot fall behind when a setting is added. It comes in pages of at most
+  3 KB (four with help texts, two without). It never contains the value of a setting; the Wi-Fi
+  password is marked `"secret": true`. `tools/ws-stress/ws_contract.py --schema` checks it
+  against `configList`.
 - **Deeply nested messages are refused** (`"code": "nesting_too_deep"`) instead of parsed.
   More than 8 levels of `{`/`[` in one message never happens in a real command (they use two),
   but by the size of the parser's stack frames about 25 levels would overflow the server task's

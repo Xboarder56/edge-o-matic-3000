@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -229,15 +230,18 @@ void config_to_json(cJSON* root, config_t* cfg) {
 }
 
 // Keep a numeric setting inside the range the firmware can use, logging any correction.
-static void _clamp(int* value, int min, int max, const char* name) {
+// quiet: no log line, for config_schema_get(), which only asks what the limits are.
+static void _clamp(int* value, int min, int max, const char* name, bool quiet) {
     int clamped = *value < min ? min : (*value > max ? max : *value);
     if (clamped != *value) {
-        ESP_LOGW(TAG, "%s %d out of range (%d-%d), using %d", name, *value, min, max, clamped);
+        if (!quiet) {
+            ESP_LOGW(TAG, "%s %d out of range (%d-%d), using %d", name, *value, min, max, clamped);
+        }
         *value = clamped;
     }
 }
 
-#define CLAMP(field, min, max) _clamp(&cfg->field, min, max, #field)
+#define CLAMP(field, min, max) _clamp(&cfg->field, min, max, #field, quiet)
 
 // Shortest od_auto_rezero_ms other than 0 (off). Anything shorter than 30 s could end DETECTED
 // while an orgasm is still going on. With od_auto_rezero_before_orgasm it must also leave the
@@ -252,7 +256,7 @@ int config_od_auto_rezero_min_ms(const config_t* cfg) {
     return min_ms;
 }
 
-static void _validate_ranges(config_t* cfg) {
+static void _validate_ranges(config_t* cfg, bool quiet) {
     // Matches orgasm_control_set_arousal_threshold(); arousal is a 16-bit value.
     CLAMP(sensitivity_threshold, 10, 65535);
     // 0 stops the control loop entirely; above the 100 Hz system tick it cannot run faster.
@@ -275,11 +279,13 @@ static void _validate_ranges(config_t* cfg) {
 
     // pressure_smoothing is a sample count; 0 would leave the running average unallocated.
     if (cfg->pressure_smoothing < 1) {
-        ESP_LOGW(TAG, "pressure_smoothing 0 out of range, using 1");
+        if (!quiet) ESP_LOGW(TAG, "pressure_smoothing 0 out of range, using 1");
         cfg->pressure_smoothing = 1;
     }
     if (cfg->motor_min_speed > cfg->motor_max_speed) {
-        ESP_LOGW(TAG, "motor_min_speed above motor_max_speed, using %d", cfg->motor_max_speed);
+        if (!quiet) {
+            ESP_LOGW(TAG, "motor_min_speed above motor_max_speed, using %d", cfg->motor_max_speed);
+        }
         cfg->motor_min_speed = cfg->motor_max_speed;
     }
 
@@ -309,8 +315,83 @@ static void _validate_ranges(config_t* cfg) {
     CLAMP(od_clench_arousal_boost_amount, 0, 50);
 }
 
+// The setting schema (WebSocket configSchema). CFG_SCHEMA walks the CFG_* list in config.c and
+// calls cfg_schema_visit() for every entry; the visitor counts them and keeps the one asked for.
+typedef struct {
+    size_t wanted;
+    size_t count;
+    config_schema_item_t* item;
+    bool found;
+} schema_visitor_t;
+
+void cfg_schema_visit(void* visitor, const config_schema_item_t* item) {
+    schema_visitor_t* v = (schema_visitor_t*)visitor;
+    if (v->count++ == v->wanted && v->item != NULL) {
+        *v->item = *item;
+        v->found = true;
+    }
+}
+
+size_t config_schema_count(void) {
+    schema_visitor_t visitor = { .wanted = SIZE_MAX };
+    _config_defs(CFG_SCHEMA, NULL, NULL, NULL, NULL, (char*)&visitor, 0, NULL);
+    return visitor.count;
+}
+
+// What the range check turns `value` into for one numeric field, the other settings being as they
+// are in `cfg`. Works on `scratch`, a buffer the size of a config_t: the range check may also
+// adjust a setting that depends on the one being asked about, so every question starts from a
+// fresh copy. The copy shares the string pointers of cfg, which the range check does not touch.
+static int _probe_range(
+    const config_t* cfg, config_t* scratch, const config_schema_item_t* item, int value
+) {
+    memcpy(scratch, cfg, sizeof(config_t));
+    void* field = (char*)scratch + item->offset;
+
+    if (item->size == sizeof(uint8_t)) {
+        *(uint8_t*)field = (uint8_t)value;
+        _validate_ranges(scratch, true);
+        return *(uint8_t*)field;
+    }
+
+    *(int*)field = value;
+    _validate_ranges(scratch, true);
+    return *(int*)field;
+}
+
+bool config_schema_get(size_t index, const config_t* cfg, config_schema_item_t* item) {
+    schema_visitor_t visitor = { .wanted = index, .item = item };
+    _config_defs(CFG_SCHEMA, NULL, NULL, NULL, NULL, (char*)&visitor, 0, NULL);
+    if (!visitor.found) return false;
+
+    if (item->type != CONFIG_SCHEMA_INT && item->type != CONFIG_SCHEMA_ENUM) return true;
+    // CFG_NUMBER fields are uint8_t or int; anything else would need its own case above.
+    if (item->size != sizeof(uint8_t) && item->size != sizeof(int)) return true;
+
+    // Ask the range check itself: what it makes of the smallest and largest value the field can
+    // hold is the range it enforces.
+    config_t* scratch = malloc(sizeof(config_t));
+    if (scratch == NULL) return false;
+
+    int type_min = item->min, type_max = item->max;
+    item->min = _probe_range(cfg, scratch, item, type_min);
+    item->max = _probe_range(cfg, scratch, item, type_max);
+    // INT_MIN / INT_MAX mean "no limit of its own".
+    item->has_min = item->min != INT_MIN;
+    item->has_max = item->max != INT_MAX;
+
+    // "0 is off, otherwise at least N": 1 is then not accepted as it is.
+    if (item->min == 0 && item->max > 1) {
+        int one = _probe_range(cfg, scratch, item, 1);
+        if (one > 1) item->min_nonzero = one;
+    }
+
+    free(scratch);
+    return true;
+}
+
 static void _validate_config(config_t* cfg) {
-    _validate_ranges(cfg);
+    _validate_ranges(cfg, false);
 
     // Bluetooth and WiFi cannot operate at the same time.
     if (cfg->wifi_on && cfg->bt_on && !cfg->force_bt_coex) {

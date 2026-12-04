@@ -39,6 +39,22 @@ void test_redact_password_cut_off_by_the_size_limit(void);
 void test_redact_mentions_secret_in_any_form(void);
 // end of test_redact.c
 
+// test_config_schema.c
+void test_schema_lists_every_setting_once(void);
+void test_schema_types_and_defaults_come_from_the_list(void);
+void test_schema_storage_matches_the_config_struct(void);
+void test_schema_units_come_from_the_key(void);
+void test_schema_only_the_wifi_password_is_secret(void);
+void test_schema_every_help_text_belongs_to_a_setting(void);
+void test_schema_no_help_text_is_left_out(void);
+void test_schema_json_for_each_type(void);
+void test_schema_json_never_shows_a_value_for_the_password(void);
+void test_schema_json_names_enum_values_only_when_they_fit_the_range(void);
+void test_schema_json_help_is_included_and_escaped(void);
+void test_schema_json_reports_a_buffer_that_is_too_small(void);
+void test_schema_every_setting_fits_one_page_with_its_help(void);
+// end of test_config_schema.c
+
 // test_recording_csv.c
 void test_header_is_unchanged(void);
 void test_row_without_events(void);
@@ -107,6 +123,21 @@ void test_cal_clock_wrap(void);
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
+    // test_config_schema.c
+    RUN_TEST(test_schema_lists_every_setting_once);
+    RUN_TEST(test_schema_types_and_defaults_come_from_the_list);
+    RUN_TEST(test_schema_storage_matches_the_config_struct);
+    RUN_TEST(test_schema_units_come_from_the_key);
+    RUN_TEST(test_schema_only_the_wifi_password_is_secret);
+    RUN_TEST(test_schema_every_help_text_belongs_to_a_setting);
+    RUN_TEST(test_schema_no_help_text_is_left_out);
+    RUN_TEST(test_schema_json_for_each_type);
+    RUN_TEST(test_schema_json_never_shows_a_value_for_the_password);
+    RUN_TEST(test_schema_json_names_enum_values_only_when_they_fit_the_range);
+    RUN_TEST(test_schema_json_help_is_included_and_escaped);
+    RUN_TEST(test_schema_json_reports_a_buffer_that_is_too_small);
+    RUN_TEST(test_schema_every_setting_fits_one_page_with_its_help);
+    // end of test_config_schema.c
     // test_redact.c
     RUN_TEST(test_redact_config_get_prints_stars);
     RUN_TEST(test_redact_every_occurrence);

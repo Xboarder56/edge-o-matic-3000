@@ -20,6 +20,9 @@ restarts the device or touches files.
     python ws_contract.py <device-ip> --marks
   Limits check (firmware that reports maxDepth in info): nesting, invalid JSON, frame size.
     python ws_contract.py <device-ip> --limits
+  Setting schema check (firmware with the "configSchema" feature): every setting of configList is
+  described, and its current value fits the description.
+    python ws_contract.py <device-ip> --schema
 """
 
 import argparse
@@ -336,6 +339,149 @@ async def limits(url):
     return check.ok
 
 
+async def read_schema(ws, help_texts=True):
+    """All of configSchema: (items, replies, bytes of the largest reply)."""
+    items, replies, largest, offset = [], 0, 0, 0
+    while offset is not None:
+        await ws.send(json.dumps({"configSchema": {"offset": offset, "help": help_texts}}))
+        deadline = time.monotonic() + 5
+        while True:
+            text = await asyncio.wait_for(ws.recv(), deadline - time.monotonic())
+            if "configSchema" in json.loads(text):
+                break
+        page = json.loads(text)["configSchema"]
+        if "items" not in page or page.get("offset") != offset:
+            raise RuntimeError(f"bad configSchema page at {offset}: {text[:200]}")
+        replies += 1
+        largest = max(largest, len(text.encode()))
+        items += page["items"]
+        if page.get("count") != len(page["items"]):
+            raise RuntimeError(f"count {page.get('count')} but {len(page['items'])} items")
+        offset = page.get("next")
+        if offset is None and len(items) != page.get("total"):
+            raise RuntimeError(f"{len(items)} items but total {page.get('total')}")
+    return items, replies, largest
+
+
+async def schema(url):
+    check = Checks()
+    types = {"string": str, "int": int, "enum": int, "bool": bool}
+    async with websockets.connect(url, open_timeout=5, max_size=2**20) as ws:
+        info = await ask(ws, "info")
+        if not check("info.features has configSchema",
+                     "configSchema" in info.get("features", []), info.get("features")):
+            return False
+        config = await ask(ws, "configList")
+        # configList also carries the file name and the config version, which are not settings.
+        settings = {k: v for k, v in config.items()
+                    if k not in ("_filename", "$version", "nonce")}
+
+        items, replies, largest = await read_schema(ws)
+        print(f"  {len(items)} settings in {replies} replies, largest {largest} bytes")
+        by_key = {i["key"]: i for i in items}
+        # configList leaves out a string setting that has no value (the two SSL file paths).
+        unset = [k for k, i in by_key.items() if k not in settings]
+        check("every setting is described once, in configList order",
+              len(by_key) == len(items) and [k for k in by_key if k in settings] == list(settings)
+              and all(by_key[k].get("type") == "string" for k in unset),
+              sorted(set(settings) - set(by_key)) or f"same keys, {len(unset)} unset")
+        check("replies fit a frame", largest <= info.get("maxFrame", 4096), largest)
+
+        bad = []
+        for item in items:
+            key, kind = item["key"], item.get("type")
+            value = settings.get(key)
+            py = types.get(kind)
+            if py is None:
+                bad.append(f"{key}: type {kind!r}")
+                continue
+            default = item.get("default", "missing")
+            if not (isinstance(default, py) or (kind == "string" and default is None)):
+                bad.append(f"{key}: default {default!r} is not {kind}")
+            if kind in ("int", "enum") and isinstance(default, bool):
+                bad.append(f"{key}: default {default!r} is not a number")
+            if key not in settings:
+                continue
+            if not isinstance(value, py) or (py is int and isinstance(value, bool)):
+                bad.append(f"{key}: value {value!r} is not {kind}")
+                continue
+            if "min" in item and value < item["min"] or "max" in item and value > item["max"]:
+                bad.append(f"{key}: value {value} outside {item.get('min')}..{item.get('max')}")
+            if "minNonZero" in item and 0 < value < item["minNonZero"]:
+                bad.append(f"{key}: value {value} below minNonZero {item['minNonZero']}")
+            if "maxLen" in item and len(value.encode()) > item["maxLen"]:
+                bad.append(f"{key}: {len(value.encode())} bytes, maxLen {item['maxLen']}")
+            if "values" in item and len(item["values"]) != item.get("max", -1) + 1:
+                bad.append(f"{key}: {len(item['values'])} names for 0..{item.get('max')}")
+        check("types, defaults and current values fit the descriptions", not bad, bad or "all")
+
+        def has(key, **want):
+            item = by_key.get(key, {})
+            check(f"{key} {want}", all(item.get(k) == v for k, v in want.items()),
+                  {k: v for k, v in item.items() if k != "help"})
+
+        has("update_frequency_hz", type="int", min=1, max=100, unit="Hz", default=50)
+        has("sensitivity_threshold", min=10, max=65535)
+        has("od_rhythmic_min_peaks", min=1, max=8)
+        has("calibrate_limit_percent", min=25, max=300, unit="%")
+        has("arousal_drift_follow_s", min=0, max=3600, minNonZero=5, unit="s")
+        has("od_mode", type="enum", min=0, max=2, values=["auto", "rhythmic", "sustained"])
+        has("wifi_on", type="bool")
+        has("hostname", type="string", maxLen=63)
+        has("wifi_key", type="string", secret=True)
+        # Limits that depend on another setting follow its current value.
+        has("motor_min_speed", min=0, max=settings.get("motor_max_speed"))
+        has("od_rhythmic_interval_max_ms", min=settings.get("od_rhythmic_interval_min_ms"))
+        rezero = by_key.get("od_auto_rezero_ms", {})
+        check("od_auto_rezero_ms minNonZero is at least 30000",
+              rezero.get("minNonZero", 0) >= 30000 and rezero.get("unit") == "ms",
+              {k: v for k, v in rezero.items() if k != "help"})
+        check("only wifi_key is secret", [i["key"] for i in items if i.get("secret")] == ["wifi_key"],
+              [i["key"] for i in items if i.get("secret")])
+        with_help = [i["key"] for i in items if i.get("help")]
+        check("most settings have a help text", len(with_help) >= 51, len(with_help))
+
+        plain, replies, largest = await read_schema(ws, help_texts=False)
+        print(f"  without help: {replies} replies, largest {largest} bytes")
+        check("help: false leaves only the help out",
+              plain == [{k: v for k, v in i.items() if k != "help"} for i in items],
+              len(plain))
+
+        # The password never appears in a schema reply (checked only if one is set and long
+        # enough not to match by accident).
+        password = settings.get("wifi_key") or ""
+        if len(password) >= 8:
+            check("the Wi-Fi password is not in the schema", password not in json.dumps(items), "")
+
+        one = await ask(ws, "configSchema", {"key": "motor_max_speed", "nonce": 31})
+        check("one setting by key",
+              one.get("count") == 1 and one.get("nonce") == 31 and "next" not in one
+              and one.get("items") == [by_key.get("motor_max_speed")]
+              and one.get("offset") == list(by_key).index("motor_max_speed"), one)
+        one = await ask(ws, "configSchema", {"key": "Motor_Max_Speed"})
+        check("keys match in any letter case", one.get("count") == 1, one.get("count"))
+        end = await ask(ws, "configSchema", {"offset": len(items)})
+        check("offset at the end is an empty page",
+              end.get("items") == [] and end.get("count") == 0 and "next" not in end, end)
+        reply = await ask(ws, "configSchema", {"key": "no_such_setting"})
+        check("unknown key", reply.get("code") == "not_found" and "items" not in reply, reply)
+        for args in ({"offset": -1}, {"offset": len(items) + 1}, {"offset": 1.5},
+                     {"offset": "0"}, {"offset": 1e300}, {"key": 5}, {"help": "yes"},
+                     {"offset": None}):
+            reply = await ask(ws, "configSchema", args)
+            check(f"{args} refused",
+                  reply.get("code") == "invalid_argument" and "items" not in reply, reply)
+        for args in (None, True, [1], "x", 5):
+            await ws.send(json.dumps({"configSchema": args}))
+            reply = (await recv_until(ws, "configSchema"))["configSchema"]
+            check(f"argument {args!r} means the first page",
+                  reply.get("offset") == 0 and reply.get("count", 0) > 0, reply.get("count"))
+
+        after = await ask(ws, "configList")
+        check("asking changed no setting", after == config, "same" if after == config else "differs")
+    return check.ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("host")
@@ -346,6 +492,7 @@ def main():
     g.add_argument("--rates", action="store_true")
     g.add_argument("--marks", action="store_true")
     g.add_argument("--limits", action="store_true")
+    g.add_argument("--schema", action="store_true")
     a = ap.parse_args()
     url = f"ws://{a.host}:{a.port}/"
 
@@ -355,6 +502,8 @@ def main():
         sys.exit(0 if asyncio.run(marks(url)) else 1)
     if a.limits:
         sys.exit(0 if asyncio.run(limits(url)) else 1)
+    if a.schema:
+        sys.exit(0 if asyncio.run(schema(url)) else 1)
 
     snap = asyncio.run(snapshot(url))
     if a.record:

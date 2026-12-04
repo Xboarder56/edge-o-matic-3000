@@ -41,7 +41,7 @@ static command_err_t cmd_system_info(cJSON* command, cJSON* response, websocket_
     static const char* const feature_list[] = {
         "readingsHz",  "errorCodes",   "getWiFiStatus", "getSDStatus",
         "getState",    "streamEvents", "recordingState", "mark",
-        "calibration",
+        "calibration", "configSchema",
     };
     for (size_t i = 0; i < sizeof(feature_list) / sizeof(feature_list[0]); i++) {
         cJSON_AddItemToArray(features, cJSON_CreateString(feature_list[i]));
