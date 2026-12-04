@@ -20,7 +20,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The native unit tests (pio test -e native), as in build.yml. A failure stops the test build:
+  # nothing is published to the test channel.
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      # The native tests need only WAMR's cJSON (test_config_rename.c); no ESP-IDF, no eom-hal.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Fetch the submodule the native tests use
+        run: git submodule update --init components/wamr
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio
+          key: ${{ runner.os }}-pio-native-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-native-
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          pip install platformio
+
+      - name: Run native tests
+        run: pio test -e native -v
+
   test-build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
