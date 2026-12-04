@@ -123,7 +123,8 @@ written. Now each waits its turn: a message stays until you dismiss it, and one 
 meanwhile from somewhere else is shown next. The message of an operation in progress
 ("Connecting...") still appears at once; a message it covers comes back afterwards. A message
 with a word longer than 40 characters (a long name in a plugin error, for example) wrote past
-the end of its line buffer; long words are now split over lines.
+the end of its line buffer; long words are now split over lines. A message sent with the TS-code
+display command is shown as it is; a `%` in it used to be read as a format instruction.
 
 Stop button. The stop button on the main screen now always stops the motor, even while a message
 is showing. Before, the first press only closed the message and the motor kept running. Other
