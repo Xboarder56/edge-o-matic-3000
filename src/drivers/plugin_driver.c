@@ -475,37 +475,6 @@ void plugin_driver_peer_disconnected(peer_t* peer) {
     portEXIT_CRITICAL(&_release_lock);
 }
 
-static void stopped_cb(mta_driver_instance_t* instance, void* arg) {
-    (void)arg;
-    ble_conn_ctx_t* ctx = (ble_conn_ctx_t*)mta_driver_instance_get_device(instance);
-    if (ctx == NULL) return;
-
-    // Pinned by the walk, so ctx and its peer are not freed meanwhile. A peer whose DISCONNECT
-    // was delivered is already marked and queued; leave it.
-    portENTER_CRITICAL(&_release_lock);
-    peer_t* peer = ctx->peer;
-    if (peer != NULL && peer->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-        queue_released_locked(peer);
-    } else {
-        peer = NULL;
-    }
-    portEXIT_CRITICAL(&_release_lock);
-
-    if (peer != NULL) ESP_LOGW(TAG, "'%s' got no disconnect from the stack; releasing", peer->name);
-}
-
-// Main task, after nimble_port_stop().
-void plugin_driver_bluetooth_stopped(void) {
-    mta_driver_instance_foreach(stopped_cb, NULL);
-}
-
-bool plugin_driver_release_pending(void) {
-    portENTER_CRITICAL(&_release_lock);
-    bool pending = _released != NULL;
-    portEXIT_CRITICAL(&_release_lock);
-    return pending;
-}
-
 static peer_t* take_released(void) {
     peer_t* peer = NULL;
 

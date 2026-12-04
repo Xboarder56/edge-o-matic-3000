@@ -110,6 +110,11 @@ because edging control pauses while it waits. Check for Updates still stops the 
 switches to manual once the update screen opens.
 In 2.1.0, turning Bluetooth off stopped it under the running plugins, which could crash, and the
 Update menu asked you to disconnect them yourself.
+Two rare cases after a pairing that got no answer from the Bluetooth stack are closed as well.
+A connection that came up late, after the device had stopped waiting for it, could stay counted
+as connected, so that Bluetooth would not turn off and Check for Updates refused until a restart;
+connections are now tracked one by one and each ends exactly once. And the 64 bytes kept for
+such an attempt were never returned.
 
 Stop button. The stop button on the main screen now always stops the motor, even while a message
 is showing. Before, the first press only closed the message and the motor kept running. Other

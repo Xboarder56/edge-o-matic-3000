@@ -128,19 +128,6 @@ void plugin_driver_claim_end(void);
 void plugin_driver_peer_disconnected(peer_t* peer);
 
 /**
- * @brief After nimble_port_stop() (main task): hand every peer still bound to a driver to the
- * plugin task as disconnected. Covers connections whose DISCONNECT was never delivered (the
- * stack's terminate timeout); those already disconnected are left alone.
- */
-void plugin_driver_bluetooth_stopped(void);
-
-/**
- * @brief Whether ended connections are queued for the plugin task to release (each still counts
- * in bluetooth_manager_has_connections() until then).
- */
-bool plugin_driver_release_pending(void);
-
-/**
  * @brief Request disconnection of a peer obtained from plugin_driver_enumerate().
  *
  * Safe even if the peer has gone away since it was enumerated: does nothing then.

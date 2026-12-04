@@ -78,6 +78,21 @@ void test_cal_begin_needs_the_first_screen_and_a_buffer(void);
 void test_cal_remaining_time(void);
 void test_cal_clock_wrap(void);
 
+// test_ble_links.c
+void test_bl_normal_connection_counts_until_released(void);
+void test_bl_failed_attempts_leave_nothing(void);
+void test_bl_given_up_then_late_error_frees_the_peer(void);
+void test_bl_given_up_then_late_link_is_counted_until_released(void);
+void test_bl_given_up_without_any_result_is_freed_at_stop(void);
+void test_bl_result_just_before_giving_up_wins(void);
+void test_bl_late_result_while_another_attempt_is_awaited(void);
+void test_bl_stop_with_a_queued_release_and_a_link_without_disconnect(void);
+void test_bl_late_release_does_not_uncount_a_new_link(void);
+void test_bl_repeated_or_unknown_disconnect_is_not_counted(void);
+void test_bl_link_without_a_peer_just_ends(void);
+void test_bl_only_the_latest_abandoned_peer_is_tracked(void);
+void test_bl_table_holds_the_stack_maximum(void);
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_add);
@@ -140,5 +155,18 @@ int main(void) {
     RUN_TEST(test_cal_begin_needs_the_first_screen_and_a_buffer);
     RUN_TEST(test_cal_remaining_time);
     RUN_TEST(test_cal_clock_wrap);
+    RUN_TEST(test_bl_normal_connection_counts_until_released);
+    RUN_TEST(test_bl_failed_attempts_leave_nothing);
+    RUN_TEST(test_bl_given_up_then_late_error_frees_the_peer);
+    RUN_TEST(test_bl_given_up_then_late_link_is_counted_until_released);
+    RUN_TEST(test_bl_given_up_without_any_result_is_freed_at_stop);
+    RUN_TEST(test_bl_result_just_before_giving_up_wins);
+    RUN_TEST(test_bl_late_result_while_another_attempt_is_awaited);
+    RUN_TEST(test_bl_stop_with_a_queued_release_and_a_link_without_disconnect);
+    RUN_TEST(test_bl_late_release_does_not_uncount_a_new_link);
+    RUN_TEST(test_bl_repeated_or_unknown_disconnect_is_not_counted);
+    RUN_TEST(test_bl_link_without_a_peer_just_ends);
+    RUN_TEST(test_bl_only_the_latest_abandoned_peer_is_tracked);
+    RUN_TEST(test_bl_table_holds_the_stack_maximum);
     return UNITY_END();
 }
