@@ -100,6 +100,14 @@ Sets one or more configuration values.
     "motor_max_speed": 255 
 }
 ```
+
+One setting cannot be changed this way: `remote_console_enabled`, the switch that lets
+`serialCmd` run (since 2.1.1). It is changed only at the device, in its menu or in `config.json`
+on the SD card; otherwise anyone on the network could turn it on, and it would protect nothing.
+A `configSet` that would change it is refused as a whole, with `"code": "local_only"`, and none
+of its other values are applied. Sending the value it already has (as `true` or `false`) is
+accepted, so a client that sends back everything `configList` gave it keeps working.
+`configSchema` marks such a setting with `"localOnly": true`.
  
 
 ### `configList`
@@ -158,6 +166,7 @@ Each item:
 |values|Array|Names of an enum's choices, for the numbers 0 upwards|
 |unit|String|`"ms"`, `"s"`, `"Hz"` or `"%"`|
 |secret|Boolean|`true` for the Wi-Fi password: do not display its value|
+|localOnly|Boolean|`true` for a setting `configSet` refuses to change (`remote_console_enabled`): show it read-only|
 |help|String|Help text, as shown on the device. Nine settings have none|
 
 `min`, `max` and `minNonZero` are what the firmware would correct a value to **now**: a few

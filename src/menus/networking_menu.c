@@ -138,6 +138,13 @@ const ui_input_toggle_t WIFI_ON_INPUT = {
     .input.help = WIFI_ON_HELP,
 };
 
+// Read-only console commands for WebSocket clients (serialCmd). This menu and config.json are
+// the only ways to change it: configSet and plugins are refused (config_schema_is_local_only).
+static const ui_input_toggle_t REMOTE_CONSOLE_INPUT = {
+    ToggleInputValues("Remote Console", &Config.remote_console_enabled, on_config_save),
+    .input.help = REMOTE_CONSOLE_ENABLED_HELP,
+};
+
 static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     ui_menu_item_t* bt_item = ui_menu_add_input(m, (ui_input_t*)&BLUETOOTH_ON_INPUT);
     ui_menu_item_t* wifi_item = ui_menu_add_input(m, (ui_input_t*)&WIFI_ON_INPUT);
@@ -181,6 +188,7 @@ static void on_open(const ui_menu_t* m, UI_MENU_ARG_TYPE arg) {
     }
 
     ui_menu_add_item(m, _("Connection Status"), on_connection_status, NULL);
+    ui_menu_add_input(m, (ui_input_t*)&REMOTE_CONSOLE_INPUT);
     ui_menu_add_menu(m, &ACCESSORY_PORT_MENU);
     ui_menu_add_menu(m, &CONNECTED_ACCESSORIES_MENU);
 }

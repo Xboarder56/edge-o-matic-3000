@@ -13,6 +13,7 @@
   "use_ssl": false,
   "hostname": "eom3k",
   "mdns_enabled": true,
+  "remote_console_enabled": false,
   "led_brightness": 128,
   "screen_dim_seconds": 0,
   "screen_timeout_seconds": 0,

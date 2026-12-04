@@ -54,6 +54,8 @@ void test_schema_only_the_wifi_password_is_secret(void);
 void test_schema_every_help_text_belongs_to_a_setting(void);
 void test_schema_no_help_text_is_left_out(void);
 void test_schema_json_for_each_type(void);
+void test_schema_only_the_remote_console_switch_is_local_only(void);
+void test_schema_remote_console_is_off_unless_set(void);
 void test_schema_json_never_shows_a_value_for_the_password(void);
 void test_schema_json_names_enum_values_only_when_they_fit_the_range(void);
 void test_schema_json_help_is_included_and_escaped(void);
@@ -184,6 +186,8 @@ int main(void) {
     RUN_TEST(test_schema_every_help_text_belongs_to_a_setting);
     RUN_TEST(test_schema_no_help_text_is_left_out);
     RUN_TEST(test_schema_json_for_each_type);
+    RUN_TEST(test_schema_only_the_remote_console_switch_is_local_only);
+    RUN_TEST(test_schema_remote_console_is_off_unless_set);
     RUN_TEST(test_schema_json_never_shows_a_value_for_the_password);
     RUN_TEST(test_schema_json_names_enum_values_only_when_they_fit_the_range);
     RUN_TEST(test_schema_json_help_is_included_and_escaped);

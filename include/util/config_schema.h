@@ -59,6 +59,14 @@ const char* config_schema_help_key(size_t index);
 bool config_schema_is_secret(const char* key);
 
 /**
+ * True for settings that can be changed only at the device (its menu, the USB console or
+ * config.json on the card) and never by a WebSocket client or a plugin: the ones that decide what
+ * the network may do. Any letter case, as the settings code reads keys. configSet and the plugin
+ * function set_system_config ask this before they change anything.
+ */
+bool config_schema_is_local_only(const char* key);
+
+/**
  * Names of an enum setting's values, as one comma-separated string in value order starting at 0,
  * or NULL. `count` receives the number of names.
  */

@@ -7,6 +7,7 @@
 #include "ui/ui.h"
 #include "util/config_schema.h"
 #include "util/json_print.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -74,8 +75,45 @@ static const websocket_command_t cmd_config_save_s = {
     .func = &cmd_config_save,
 };
 
+/**
+ * The first member of a configSet that would change a setting only someone at the device may
+ * change (config_schema_is_local_only), or NULL. Every member is looked at, so a second member
+ * of the same name or one in other letter case does not get past. A member that repeats the
+ * value the setting already has is not a change: a client that sends back everything configList
+ * gave it keeps working.
+ */
+static const cJSON* _local_only_change(const cJSON* command) {
+    for (const cJSON* member = command->child; member != NULL; member = member->next) {
+        if (member->string == NULL || !config_schema_is_local_only(member->string)) continue;
+
+        // The settings of this kind are booleans, which read as "true" or "false". Only a JSON
+        // true or false can repeat one: a number or a string is refused even where the settings
+        // code would take it. (A setting of another type would need its comparison added here.)
+        char current[8] = "";
+        if (!cJSON_IsBool(member) || !get_config_value(member->string, current, sizeof(current)) ||
+            strcmp(current, cJSON_IsTrue(member) ? "true" : "false") != 0) {
+            return member;
+        }
+    }
+    return NULL;
+}
+
 static command_err_t cmd_config_set(cJSON* command, cJSON* response, websocket_client_t* client) {
     if (!cJSON_IsObject(command)) return CMD_ARG_ERR;
+
+    // Nothing of the command is applied if any part of it is refused.
+    const cJSON* local = _local_only_change(command);
+    if (local != NULL) {
+        char message[112];
+        snprintf(
+            message,
+            sizeof(message),
+            "%s can be changed only on the device: its menu or config.json on the SD card",
+            local->string
+        );
+        websocket_add_error(response, message, "local_only");
+        return CMD_FAIL;
+    }
 
     json_to_config_merge(command, &Config);
     config_enqueue_save(1);
