@@ -498,19 +498,27 @@ reports the current state.
 The device carries the request out at the next step of its control loop and then replies, usually
 within a few hundred milliseconds (opening the file, or the last save of a stop). The reply has
 `recording` (whether a recording is running now) and `name`: the recording now running after a
-start, the one just closed after a stop (absent if there is none). A stop that closed a recording
-also has `dropped` (its rows lost because the card fell behind, normally 0; see `getState`,
-`recordingDropped`) and `writerStackFree` (the least free stack its writer task had, bytes; a
-diagnostic).
+start, the one just stopped after a stop (absent if there is none).
+
+A stop ends the recording at once: `recording` is `false` from then on (in `getState` too), and
+the device saves and closes the file in the background, which a slow card can make take a while.
+The reply waits up to a second for that. If it is done, the reply has `dropped` (the recording's
+rows lost because the card fell behind, normally 0; see `getState`, `recordingDropped`) and
+`writerStackFree` (the least free stack its writer task had, bytes; a diagnostic), or the error
+`save_failed`. If not, it has `"saving": true` instead and no error: the result is not known yet.
+Until the file is closed, `logList` shows it with `"recording": true`, `logGet` and `serialCmd cat`
+are refused with `recording_active`, and a start is refused with `saving`.
 
 A recording started here is like one started from the menu: `record_auto_sessions` never finishes
 it. While it runs, `logGet` and `serialCmd cat` are refused with `recording_active`; stop it
 first.
 
 Refused with `code`: `no_sd` (no SD card), `open_failed` (the file could not be opened),
-`save_failed` (stopped, but the last rows did not all reach the card), `timeout` (the control loop
-did not get to it within 3 seconds, or a firmware update is starting; the request is still
-carried out if the loop gets to it, so read `getState` before asking again), `busy` (firmware update).
+`save_failed` (stopped, but the last rows did not all reach the card), `saving` (a start while the
+last recording is still being saved; try again shortly), `timeout` (the control loop did not get
+to it within 3 seconds, or a firmware update is starting; the request is withdrawn and not carried
+out later, unless the loop had already begun it, so read `getState` before asking again), `busy`
+(firmware update).
 ```json
 "recordingStart": { "nonce": 3 }
 ```
@@ -522,7 +530,11 @@ carried out if the loop gets to it, so read `getState` before asking again), `bu
 ```
 ```json
 "recordingStop": { "recording": false, "name": "log-20261204-101500.csv", "dropped": 0,
-                   "writerStackFree": 1700 }
+                   "writerStackFree": 3500 }
+```
+With a card that is slow to finish:
+```json
+"recordingStop": { "recording": false, "name": "log-20261204-101500.csv", "saving": true }
 ```
 
 ### `setLock`
@@ -661,7 +673,7 @@ firmware update.
 |offset|Numeric|Optional: how many recordings to skip (default 0). Use the `next` of the reply before.|
 
 The reply has `logs`, an array of `{"name", "size"}` (bytes) in the order the card lists them,
-with `"recording": true` on the one being written now; `offset` and `count`; and `next` if there
+with `"recording": true` on the one being written now (or, after a stop, still being saved); `offset` and `count`; and `next` if there
 are more (a reply carries about 60). Names sort by date when the device's clock was set.
 ```json
 "logList": {"offset": 0, "count": 2, "logs": [
@@ -686,8 +698,8 @@ keeps nothing between them, so a download can stop and go on at any offset. A me
 about 490 requests.
 
 Refused with `code`: `session_active` (automatic or plugin mode is running or the motor is on),
-`recording_active` (a recording is being written, this one or another; wait until it has
-ended), `updating`, `no_sd`, `invalid_argument` (the name is not a plain `.csv` name, or a bad
+`recording_active` (a recording is being written, this one or another, or a stopped one is still
+being saved; wait until it has ended), `updating`, `no_sd`, `invalid_argument` (the name is not a plain `.csv` name, or a bad
 offset or length), `not_found` (`errno` 255), `bad_offset` (past the end; the reply has `size`),
 `read_failed`.
 ```json

@@ -215,30 +215,31 @@ static const websocket_command_t cmd_mark_s = {
     .func = &cmd_mark,
 };
 
-// The control task carries a request out at its next step. Starting includes opening the file and
-// stopping the last save, each a few hundred milliseconds on a slow card.
+// The control task carries a request out at its next step, within a control step unless the card
+// is slow to open a new file. A stop then waits for the writer to save, up to 1 s of this.
 #define RECORDING_REQUEST_TIMEOUT_MS 3000
 
 /**
  * {"recordingStart": {}} and {"recordingStop": {}}: start or stop the SD-card recording, like
  * "Start Recording" and "Stop Recording" in the Edging Menu but without a message on the screen.
  * Replies {"recording": bool} and the recording's "name": the one now open after a start, the one
- * closed by a stop. Starting while recording, or stopping while not, changes nothing.
+ * closed by a stop. Starting while recording, or stopping while not, changes nothing. A stop that
+ * closed a recording adds "dropped" and "writerStackFree" once its writer has saved, or else
+ * "saving": true.
  */
 static command_err_t recording_request(bool start, cJSON* response) {
-    char name[48];
-    // A stop names the recording it closes.
-    if (!start) data_logger_get_recording_name(name, sizeof(name));
-
-    data_logger_result_t result = data_logger_request(start, RECORDING_REQUEST_TIMEOUT_MS);
-    if (start) data_logger_get_recording_name(name, sizeof(name));
+    data_logger_reply_t reply;
+    data_logger_result_t result =
+        data_logger_request(start, RECORDING_REQUEST_TIMEOUT_MS, &reply);
 
     cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
-    if (name[0] != '\0') cJSON_AddStringToObject(response, "name", name);
-    if (!start && name[0] != '\0') {
-        // About the recording just closed.
-        cJSON_AddNumberToObject(response, "dropped", data_logger_get_dropped());
-        cJSON_AddNumberToObject(response, "writerStackFree", data_logger_get_writer_stack_free());
+    if (reply.name[0] != '\0') cJSON_AddStringToObject(response, "name", reply.name);
+    if (reply.closed && reply.saving) {
+        cJSON_AddBoolToObject(response, "saving", true);
+    } else if (reply.closed) {
+        // About the recording just closed, now that its writer has ended.
+        cJSON_AddNumberToObject(response, "dropped", reply.dropped);
+        cJSON_AddNumberToObject(response, "writerStackFree", reply.writer_stack_free);
     }
 
     switch (result) {
@@ -250,9 +251,15 @@ static command_err_t recording_request(bool start, cJSON* response) {
     case DATA_LOGGER_SAVE_FAILED:
         websocket_add_error(response, "The recording could not be saved completely", "save_failed");
         break;
+    case DATA_LOGGER_SAVING:
+        websocket_add_error(
+            response, "The last recording is still being saved; try again shortly", "saving"
+        );
+        break;
     case DATA_LOGGER_TIMEOUT:
         websocket_add_error(
-            response, "The device is busy; the request is carried out later", "timeout"
+            response, "The device did not get to the request in time; it is not carried out",
+            "timeout"
         );
         break;
     }

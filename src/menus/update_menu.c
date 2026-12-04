@@ -105,7 +105,13 @@ static void prepare_update(const ui_menu_t* m, const ui_menu_item_t* item, UI_ME
         ui_toast("%s", _("Accessory stop failed. Retry or BACK to resume."));
         return;
     }
-    if (!data_logger_finish_recording()) return;
+    // The stop returns at once and the file is saved behind it: the update waits until it is
+    // closed, without holding up the main loop. The message that it stopped shows when it has.
+    data_logger_stop_recording();
+    if (data_logger_file_open()) {
+        ui_toast("%s", _("Saving the recording.\nTry again shortly."));
+        return;
+    }
 
     // HTTPS needs more memory than is free while Bluetooth runs alongside plugins. No accessory
     // is connected (checked above), so stop Bluetooth for the update and start it again on close.

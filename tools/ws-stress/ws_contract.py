@@ -42,7 +42,8 @@ restarts the device or touches files.
   Recording control check (firmware with the "recordingControl" feature). Side effect: unless a
   recording is already running (then it only checks that a start changes nothing), it starts a
   recording, checks getState and logList, writes mark9 into it, stops it and checks that a second
-  stop changes nothing: one short recording file is left on the card. With no SD card it checks
+  stop changes nothing: one short recording file is left on the card. A stop whose reply says
+  "saving" (a slow card) is followed until logList shows the file closed. With no SD card it checks
   that the start is refused with no_sd.
     python ws_contract.py <device-ip> --recording
   Setting schema check (firmware with the "configSchema" feature): every setting of configList is
@@ -1051,10 +1052,23 @@ async def recording(url):
         reply = await ask(ws, "recordingStop", {"nonce": 33})
         check("stop", reply.get("recording") is False and "code" not in reply and
               reply.get("nonce") == 33 and reply.get("name") == name, reply)
-        check("stop: no rows dropped", reply.get("dropped") == 0, reply.get("dropped"))
-        stack = reply.get("writerStackFree")
-        check("stop: writer stack margin at least 512 bytes",
-              isinstance(stack, int) and stack >= 512, stack)
+        if reply.get("saving") is True:
+            # The card had not finished saving within the reply's wait (up to 1 s): no figures.
+            check("stop while saving has no dropped or writerStackFree",
+                  "dropped" not in reply and "writerStackFree" not in reply, reply)
+            print("  the card was slow: waiting for the file to close")
+            for _ in range(20):
+                await asyncio.sleep(0.5)
+                logs = (await ask(ws, "logList")).get("logs", [])
+                if not any(log.get("name") == name and log.get("recording") for log in logs):
+                    break
+            check("the file closes after a stop that replied saving",
+                  not any(log.get("name") == name and log.get("recording") for log in logs), name)
+        else:
+            check("stop: no rows dropped", reply.get("dropped") == 0, reply.get("dropped"))
+            stack = reply.get("writerStackFree")
+            check("stop: writer stack margin at least 512 bytes",
+                  isinstance(stack, int) and stack >= 512, stack)
         reply = await ask(ws, "recordingStop")
         check("second stop changes nothing", reply.get("recording") is False and
               "code" not in reply and "name" not in reply, reply)

@@ -142,7 +142,8 @@ static bool _get_refused(cJSON* response) {
         );
         return true;
     }
-    if (data_logger_is_recording()) {
+    // Also while a stopped recording is still being saved.
+    if (data_logger_file_open()) {
         websocket_add_error(response, "Not while a recording is running", "recording_active");
         return true;
     }

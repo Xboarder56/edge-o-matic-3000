@@ -23,11 +23,24 @@ void data_logger_init(void);
  */
 void data_logger_tick(unsigned long millis_offset);
 
+/**
+ * @brief Open a recording. Refused, with a message, while the last one is still being saved
+ *        (data_logger_file_open()); never waits for the card.
+ */
 void data_logger_start_recording(void);
+/**
+ * @brief Stop the recording. Returns at once: from here on nothing is recording, and the writer
+ *        task saves and closes the file on its own. "Recording stopped." (or the save error)
+ *        shows when it has.
+ */
 void data_logger_stop_recording(void);
-/** Stop and report whether the final batch reached storage. */
-bool data_logger_finish_recording(void);
+/** A recording is running: rows and marks go into it. False from the moment it is stopped. */
 bool data_logger_is_recording(void);
+/**
+ * @brief A recording file is open: one is running, or a stopped one is still being saved. Nobody
+ *        else may read or write the card's recordings until this is false. Safe from any task.
+ */
+bool data_logger_file_open(void);
 
 /**
  * @brief Rows lost because the card fell behind (the writer's ring was full): in the open
@@ -46,18 +59,36 @@ typedef enum {
     DATA_LOGGER_NO_SD,
     DATA_LOGGER_OPEN_FAILED,
     DATA_LOGGER_SAVE_FAILED,
-    // The control task did not get to the request in time. It is still carried out.
+    // The control task did not get to the request in time (or a firmware update began). The
+    // request is withdrawn and never carried out, unless the control task had begun it already.
     DATA_LOGGER_TIMEOUT,
+    // A start: refused, the last recording is still being saved.
+    DATA_LOGGER_SAVING,
 } data_logger_result_t;
+
+typedef struct {
+    // A start: the recording now open. A stop: the one it stopped. "" if none.
+    char name[48];
+    // A stop: it stopped a recording; `dropped` is that recording's rows lost.
+    bool closed;
+    // Stopped, but the writer had not finished saving when the wait ended: the result is not
+    // known (`writer_stack_free` 0). DATA_LOGGER_OK is returned.
+    bool saving;
+    uint32_t dropped;
+    // Stopped and saved (or not): least free stack its writer had, in bytes.
+    uint32_t writer_stack_free;
+} data_logger_reply_t;
 
 /**
  * @brief Start or stop the recording from a task other than the control task (the WebSocket).
  *
  * The control task carries the request out at its next step, quietly (no message on the screen);
- * this waits for it, up to `timeout_ms`. A start while a recording is open, or a stop while none
- * is, changes nothing and returns DATA_LOGGER_OK. Never call it on the control task.
+ * this waits for it, and after a stop for the writer to save, all within `timeout_ms` (the writer
+ * at most 1 s). A start while a recording is open, or a stop while none is, changes nothing and
+ * returns DATA_LOGGER_OK. Never call it on the control task.
  */
-data_logger_result_t data_logger_request(bool start, uint32_t timeout_ms);
+data_logger_result_t
+data_logger_request(bool start, uint32_t timeout_ms, data_logger_reply_t* reply);
 /**
  * @brief File name of the recording that is open, without the folder ("log-20261204-101500.csv").
  *

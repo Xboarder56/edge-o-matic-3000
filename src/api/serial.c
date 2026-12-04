@@ -237,7 +237,8 @@ static command_err_t cmd_serial_cmd(cJSON* command, cJSON* response, websocket_c
                 "session_active"
             );
         }
-        if (data_logger_is_recording()) {
+        // Also while a stopped recording is still being saved.
+        if (data_logger_file_open()) {
             return _fail(response, "Not while a recording is running", "recording_active");
         }
     }
