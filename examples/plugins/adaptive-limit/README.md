@@ -30,7 +30,8 @@ Times are counted in whole seconds, so a window is right to about one second.
 ## Before you turn it on: set a Limit Floor
 
 Set **Edging Settings > Limit Floor** on the device (`arousal_limit_floor_percent`, see
-[doc/Configuration.md](../../../doc/Configuration.md)), for example to 80 %. The floor is kept by
+[doc/Configuration.md](../../../doc/Configuration.md)) to 100 minus **Max Lower %**: 90 % with
+the defaults. The floor is kept by
 the firmware, whatever this or any other plugin asks for: the limit in use never goes below that
 share of your Arousal Limit. **Max Lower %** is only this plugin's own bound.
 
@@ -38,6 +39,12 @@ That matters for a rule like this one, because it feeds itself: a lower limit ma
 come sooner, which counts as another quick edge. With a wide bound the motor can end up hardly
 running. That is why the steps are small and the default bound is 10 %. If the motor hardly runs,
 lower **Max Lower %**, raise the Limit Floor or turn the plugin off.
+
+Keep **Max Lower %** at 10 or below unless you have set the floor. In a simulation with model persons
+(assumptions, not measurements) a Max Lower of 25 left one model person's motor running a fifth of the
+time, and even a floor of 80 % only partly helped. When edges come often (within **Quick Edge Secs** of
+each other) the rule sits at its bound most of the session, so it then acts much like an Arousal Limit
+set **Max Lower %** lower; in the simulation its gain over such a fixed setting was within noise.
 
 ## What has been checked, and what has not
 
