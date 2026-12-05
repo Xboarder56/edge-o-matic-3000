@@ -13,8 +13,8 @@ before ([WebSocket.md](WebSocket.md)); nothing changes for them. There is no oth
 `/ui`).
 
 The page is built into the firmware: it needs no internet, no app and no install. It works on a
-phone and on a computer. It is always dark, whatever the phone or computer is set to (there is
-no light theme since 2.1.1-dev.15).
+phone and on a computer. It follows the phone or computer's own light or dark setting, and is
+dark when there is no setting.
 
 ## Pages
 
@@ -124,9 +124,9 @@ loop.
 The structure and behaviour are meant to stay; the look is meant to change.
 
 - Colours, sizes and fonts are CSS variables at the top of `style.css` (`--bg`, `--card`,
-  `--accent`, `--danger`, the chart colours `--c-*`, `--stop-h`, `--nav-h`, `--tap`). The page
-  is always dark: there is no `prefers-color-scheme` rule, and `color-scheme: dark` keeps the
-  browser's own controls (scroll bars, the slider, form fields) dark too. Keep it that way.
+  `--accent`, `--danger`, the chart colours `--c-*`, `--stop-h`, `--nav-h`, `--tap`). Dark is the
+  default; a `prefers-color-scheme: light` rule overrides some of them when the phone or computer
+  is set to light. Keep following that setting.
 - Elements are built in JavaScript with `h('tag.class', attrs, ...children)` (`js/util.js`); each
   page is one object in its own file with `build` and `show`. Classes are plain and few (`card`,
   `row`, `field`, `badge`, `banner`, `seg`, `stat`).
