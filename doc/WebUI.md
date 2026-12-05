@@ -143,6 +143,16 @@ and an `ETag` made of the firmware version and the page's CRC-32, so a browser g
 `304 Not Modified` until the page changes. It runs on the web server task, like every WebSocket command; nothing touches the control
 loop.
 
+Memory: the page needs no buffer of its own, but lwIP copies it into the connection's send queue
+and the Wi-Fi driver copies each segment again until it is sent. The server turns Nagle's algorithm
+off for every connection (for the WebSocket), and with it off each small write of the chunked
+framing left as a segment of its own, each holding a full 1.5 KB block: a page load took 26-28 KB
+of heap for about 0.2 s, and the free heap fell to 9.5 KB in a test with a recording and a 10 Hz
+readings stream. The page's connection now turns Nagle's algorithm back on (it closes after the
+response, so nothing else is affected): about 5 full segments plus the driver's copies, 11-15 KB
+measured, which is bounded by lwIP's 5.7 KB send buffer rather than by the page's size. In the same
+test the lowest free heap was 25-27 KB.
+
 ## Notes for restyling
 
 The structure and behaviour are meant to stay; the look is meant to change.

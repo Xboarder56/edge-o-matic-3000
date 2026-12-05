@@ -4,7 +4,9 @@
  *
  * - A plain GET / gets it (websocket_handler calls web_ui_send_page; there is no route of its
  *   own), straight from flash, a slice at a time: no heap buffer, whatever its size.
- *   lwIP copies what fits into the connection's send buffer (5.7 KB) and no more.
+ * - Heap: lwIP copies the page into its send queue, and the Wi-Fi driver copies each segment
+ *   again until it is on air. With Nagle's algorithm on for the page's connection
+ *   (_coalesce_writes) that is 11-15 KB, held for the 0.1-0.3 s of the send.
  * - The entity tag is the firmware version and the CRC-32 the gzip trailer holds, so a browser
  *   revalidates (Cache-Control: no-cache) and gets 304 until the page changes.
  * - Every response here closes its connection: the server has four sockets, and a browser keeps
@@ -21,11 +23,13 @@
 #include "eom-hal.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "lwip/sockets.h"
 #include "orgasm_control.h"
 #include "update_mode.h"
 #include "util/fs.h"
 #include "util/web_ui_http.h"
 #include "version.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
@@ -164,8 +168,27 @@ static esp_err_t _send_sd(httpd_req_t* req, int64_t deadline_ms) {
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
 }
 
+/**
+ * Turn Nagle's algorithm back on for this connection; websocket_open_fd turns it off for every
+ * one. Without it each small write of the chunked framing (the size line, the CRLF after each
+ * slice) left as a segment of its own, and with TCP_OVERSIZE each segment is a full-MSS block
+ * (about 1.5 KB) however little it carries: the send queue's 16 segments then held about 25 KB of
+ * heap for a few bytes each (measured: the free heap fell by 26-28 KB per page). With Nagle the
+ * segments are full and the 5.7 KB send buffer holds about 5 of them: 11-15 KB measured, the
+ * queued segments plus the Wi-Fi driver's copies. The connection closes after the response, so
+ * nothing else sees the change.
+ */
+static void _coalesce_writes(httpd_req_t* req) {
+    int nodelay = 0;
+    if (setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) !=
+        0) {
+        ESP_LOGW(TAG, "Could not turn Nagle's algorithm on: %d", errno);
+    }
+}
+
 esp_err_t web_ui_send_page(httpd_req_t* req) {
     int64_t deadline_ms = _now_ms() + WEB_UI_DEADLINE_MS;
+    _coalesce_writes(req);
 
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
