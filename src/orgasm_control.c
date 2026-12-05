@@ -935,7 +935,8 @@ void orgasm_control_user_input(stop_input_t input, int value) {
  * Does what orgasm_control_set_output_mode(OC_MANUAL_CONTROL) and the STOP button do, whatever
  * the mode was: the vibration mode (ramp, pattern, edging) is stopped, the motor written 0, and
  * EVT_SPEED_CHANGE 0 (accessories, Bluetooth driver plugins) and EVT_MODE_SET sent, here on the
- * control task. The recording carries on.
+ * control task. The recording carries on. If a user action ended the stop before this pass, the
+ * effects that would undo it are left out (see the first branch).
  */
 static void _apply_stop(void) {
     portENTER_CRITICAL(&stop_lock);
@@ -945,9 +946,26 @@ static void _apply_stop(void) {
 
     bool fresh = seq != stop_applied_seq;
     if (fresh && !latched) {
-        // A user action cleared the latch before this pass (stop, then setMotor 100 at once):
-        // what the user did last stands. The motor was written 0 by the stop itself.
+        // A user action cleared the latch before this pass (stop, then a button, the knob,
+        // setMotor 100 or setMode automatic at once): what the user did last stands. The stop
+        // itself wrote manual mode and motor 0; its other effects are applied here, once, as far
+        // as they do not undo that action. The motor is not written: in manual mode the control
+        // step passes the device's speed (0, or what the user set since) to the accessories.
         stop_applied_seq = seq;
+        if (output_state.output_mode == OC_MANUAL_CONTROL) {
+            // Still manual (a button, the knob, setMotor): the stop's end of the session. After
+            // setMode automatic or plugin control, set_output_mode has started the new mode and
+            // sent its own EVT_MODE_SET; stopping the vibration mode now would undo it.
+            orgasm_control_getVibrationMode()->stop();
+            threshold_offset = 0;
+        }
+        orgasm_control_refresh_led();
+        arousal_state.update_flag = ocTRUE;
+        ui_redraw_all();
+        ESP_LOGI(TAG, "Stop applied (stop %u), already ended by a user action", (unsigned)seq);
+        if (output_state.output_mode == OC_MANUAL_CONTROL) {
+            event_manager_dispatch(EVT_MODE_SET, NULL, OC_MANUAL_CONTROL);
+        }
         return;
     }
     bool drifted = latched && (output_state.output_mode != OC_MANUAL_CONTROL ||
