@@ -606,8 +606,10 @@ for every client, so a `stop` waits for whatever the server is doing when it arr
   loop is held up;
 - `configSave`: up to 4 s, waiting for the settings saver to write the card (a card that takes
   longer is answered `save_failed` while the save goes on);
-- a browser loading the web page (`GET /`, [WebUI.md](WebUI.md)): at most about 2 s per load, as
-  the page is cut off then; several loads queued one after another add up.
+- a browser loading the web page (`GET /`, [WebUI.md](WebUI.md)): about 2 s at most once its
+  request has arrived, as the page is cut off then; several loads queued one after another add up;
+- any connection whose request or frame arrives only in part: the server waits up to 5 s for each
+  further piece (its receive timeout) before it gives up on it.
 
 Commands from **different** clients are not run in the order they arrived. After the server has
 been busy, ESP-IDF 4.4 serves the connections with something waiting in the order of their slots

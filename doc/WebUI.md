@@ -63,9 +63,10 @@ What it cannot do:
 - The device runs one WebSocket command at a time, for every connection. A STOP that arrives while
   the device is busy runs right after: opening or closing a recording on a slow card (about a
   second, at most 3 seconds), a settings save (`configSave`, at most 4 seconds), or a browser
-  loading this page (at most about 2 seconds per load; several loads in a row add up). Commands from
-  other pages or apps are not run in arrival order after such a wait, so a speed another client
-  set just before your STOP can run after it and end the hold (doc/WebSocket.md, "stop").
+  loading this page (about 2 seconds at most once its request has arrived; several loads in a row
+  add up). Commands from other pages or apps are not run in arrival order after such a wait, so a
+  speed another client set just before your STOP can run after it and end the hold
+  (doc/WebSocket.md, "stop").
 - With older firmware (`setMotor 0`) a plugin can take control back, and an automatic step already
   under way can write its speed just after it. The resends and the check above catch the second; a
   plugin that keeps taking control back is shown as not confirmed.
@@ -134,8 +135,10 @@ and an `ETag` made of the firmware version and the page's CRC-32, so a browser g
 command; nothing touches the control loop.
 
 Time: while the server sends the page it runs no WebSocket command from any client, `stop`
-included, so a page load is cut off after 2 seconds (`WEB_UI_DEADLINE_MS`), whatever the browser
-does: one that reads slowly, stops reading, or vanishes. The response (head included, with
+included, so a page load is cut off 2 seconds after its request has arrived (`WEB_UI_DEADLINE_MS`),
+whatever the browser does: one that reads slowly, stops reading, or vanishes. (Reading the request
+itself is the server's: it waits up to 5 seconds for each piece of a request that arrives in part,
+as for any connection.) The response (head included, with
 `Content-Length`; no chunked encoding) is written by `web_ui.c` itself, 2 KB at a time, each write
 only once `select()` reports room for all of it, waiting at most until the deadline; lwIP reports
 room only while more than its low-water mark (about 2.9 KB) of the send buffer is free, so the write
