@@ -209,7 +209,9 @@ static const websocket_command_t cmd_system_time_s = {
  * reach a time server. The clock is set only until SNTP has set it: from then on SNTP is right and
  * a LAN client cannot move it (there is no authentication). Before that any client can set any
  * time from 2025 to 2038; a recording never overwrites another because of it (data_logger.c).
- * The time zone is a setting like configSet's time_zone, saved and applied at once.
+ * The time zone is a setting like configSet's time_zone: saved, and applied to local time at the
+ * control loop's next pass (about 30 ms later; config_defs.c, _apply_pending_time_zone),
+ * so a getTime sent right after may still show the old one.
  */
 static command_err_t cmd_system_set_time(cJSON* command, cJSON* response, websocket_client_t* client) {
     const cJSON* time_item = cJSON_IsObject(command) ? cJSON_GetObjectItem(command, "time") : command;
