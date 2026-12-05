@@ -15,10 +15,16 @@ extern "C" {
  * screen skips an update or a contrast change (and sends it at the next tick) instead of waiting
  * while the writer has it.
  *
- * Other users of the card do not take it, because they are not periodic: menus and settings run
- * on the main loop itself, and the WebSocket file commands (logList, logGet, pluginInstall,
- * pluginRemove) on the HTTP server task. While one of those uses the card, a screen update on the
- * main loop can still wait for the bus inside the HAL.
+ * Settings saves take it too: every save runs on the settings saver's task (CFGSAVE,
+ * system/config_saver.h; config_save_to_sd), never on the main loop.
+ *
+ * Other users of the card do not take it, because they are not periodic: menus run on the main
+ * loop itself, and on the HTTP server task the WebSocket file commands (logList, logGet,
+ * pluginInstall, pluginRemove) and the web page's development override (system/web_ui.c: only if
+ * /sdcard/www/index.html.gz was there at boot; otherwise page loads never touch the card). While
+ * one of those uses the card, a screen update on the main loop can still wait for the bus inside
+ * the HAL. The HTTP server task must not take this lock: it would then wait on the recording
+ * writer, and every client's commands, a stop included, with it.
  */
 
 void sd_display_bus_init(void);

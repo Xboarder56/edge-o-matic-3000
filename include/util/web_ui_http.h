@@ -61,6 +61,48 @@ bool web_ui_etag(char* out, size_t out_len, const char* version, uint32_t crc);
  */
 bool web_ui_etag_matches(const char* if_none_match, const char* etag);
 
+/**
+ * Writes the page's response head: status line and headers, ending in the empty line.
+ * - Not modified: "304 Not Modified", Cache-Control, the ETag, Connection: close; no body.
+ * - Otherwise: "200 OK", text/html in gzip, Content-Length `content_length`, Cache-Control, the
+ *   ETag (left out if NULL or empty), Connection: close.
+ * `cache_control` is "no-cache" for the built-in page, "no-store" for the card's.
+ * @return its length, or 0 (with `out` empty) if `out` has no room.
+ */
+size_t web_ui_response_head(
+    char* out, size_t out_len, bool not_modified, const char* cache_control, const char* etag,
+    size_t content_length
+);
+
+/**
+ * How the page's bytes reach the network: web_ui_send_all's view of a connection, so the native
+ * tests can run it against a simulated peer.
+ */
+typedef struct {
+    void* ctx;
+    // Milliseconds on a monotonic clock.
+    int64_t (*now_ms)(void* ctx);
+    // Waits, for at most timeout_ms (> 0), until a write of up to `slice` bytes will not block.
+    // 1: it will; 0: the time ran out; < 0: the connection failed.
+    int (*wait_writable)(void* ctx, int64_t timeout_ms);
+    // Writes up to len bytes: the number taken (> 0), or < 0 on an error.
+    int (*send)(void* ctx, const uint8_t* buf, size_t len);
+} web_ui_tx_t;
+
+typedef enum {
+    WEB_UI_TX_OK,
+    WEB_UI_TX_TIMEOUT,
+    WEB_UI_TX_FAIL,
+} web_ui_tx_result_t;
+
+/**
+ * Sends all of buf, at most `slice` bytes per write, each write only after wait_writable allowed
+ * it, never once `deadline_ms` has passed. A write taking nothing (0) counts as a failure.
+ */
+web_ui_tx_result_t web_ui_send_all(
+    const web_ui_tx_t* tx, const uint8_t* buf, size_t len, size_t slice, int64_t deadline_ms
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -15,6 +15,13 @@ extern "C" {
 #endif
 
 /**
+ * At boot, after the card is mounted and before the web server starts: looks once for the
+ * development page on the card (/sdcard/www/index.html.gz). Without it, page loads never touch
+ * the card; one added later is used after a restart.
+ */
+void web_ui_init(void);
+
+/**
  * Answers a plain GET / with the page (gzip, ETag, 304 when unchanged) and closes the connection.
  */
 esp_err_t web_ui_send_page(httpd_req_t* req);

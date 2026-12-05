@@ -1,4 +1,5 @@
 #include "util/web_ui_http.h"
+#include <stdio.h>
 #include <string.h>
 
 // The app descriptor keeps 31 characters of the version; nothing longer is ever compiled in.
@@ -89,4 +90,57 @@ bool web_ui_etag_matches(const char* header, const char* etag) {
         while (*p != '\0' && *p != ',') p++;
     }
     return false;
+}
+
+size_t web_ui_response_head(
+    char* out, size_t out_len, bool not_modified, const char* cache_control, const char* etag,
+    size_t content_length
+) {
+    if (out == NULL || out_len == 0) return 0;
+    if (cache_control == NULL) cache_control = "no-cache";
+    bool has_etag = etag != NULL && etag[0] != '\0';
+    int n;
+    if (not_modified) {
+        n = snprintf(
+            out, out_len,
+            "HTTP/1.1 304 Not Modified\r\nCache-Control: %s\r\n%s%s%sConnection: close\r\n\r\n",
+            cache_control, has_etag ? "ETag: " : "", has_etag ? etag : "", has_etag ? "\r\n" : ""
+        );
+    } else {
+        n = snprintf(
+            out, out_len,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+            "Content-Encoding: gzip\r\nContent-Length: %lu\r\nCache-Control: %s\r\n"
+            "%s%s%sConnection: close\r\n\r\n",
+            (unsigned long)content_length, cache_control, has_etag ? "ETag: " : "",
+            has_etag ? etag : "", has_etag ? "\r\n" : ""
+        );
+    }
+    if (n < 0 || (size_t)n >= out_len) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)n;
+}
+
+web_ui_tx_result_t web_ui_send_all(
+    const web_ui_tx_t* tx, const uint8_t* buf, size_t len, size_t slice, int64_t deadline_ms
+) {
+    while (len > 0) {
+        int64_t left = deadline_ms - tx->now_ms(tx->ctx);
+        if (left <= 0) return WEB_UI_TX_TIMEOUT;
+        int ready = tx->wait_writable(tx->ctx, left);
+        if (ready == 0) return WEB_UI_TX_TIMEOUT;
+        if (ready < 0) return WEB_UI_TX_FAIL;
+        // wait_writable may return a little late (the scheduler's tick): no write after the end.
+        if (tx->now_ms(tx->ctx) >= deadline_ms) return WEB_UI_TX_TIMEOUT;
+
+        size_t n = len < slice ? len : slice;
+        int sent = tx->send(tx->ctx, buf, n);
+        if (sent <= 0) return WEB_UI_TX_FAIL;
+        if ((size_t)sent > n) sent = (int)n;
+        buf += sent;
+        len -= (size_t)sent;
+    }
+    return WEB_UI_TX_OK;
 }

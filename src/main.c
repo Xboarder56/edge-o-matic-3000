@@ -19,6 +19,7 @@
 #include "data_logger.h"
 #include "system/event_manager.h"
 #include "system/http_server.h"
+#include "system/web_ui.h"
 #include "ui/toast.h"
 #include "ui/ui.h"
 #include "update_mode.h"
@@ -357,6 +358,7 @@ void app_main() {
 
     ESP_LOGI(TAG, "Heap before Wi-Fi: free %u", esp_get_free_heap_size());
     wifi_manager_init();
+    web_ui_init();
     http_server_init();
 
     // Connect to WiFi if enabled

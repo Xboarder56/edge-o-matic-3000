@@ -103,9 +103,12 @@ stop's hold), `?time_valid=0`, `?fail_next=<code>`;
 `/_mock/drop` and `/_mock/down?s=5` drop the connections; `/_mock/log` lists the commands received.
 
 **On a device, without flashing:** copy the built `web/ui/build/index.html.gz` to the SD card as
-`www/index.html.gz`. The device serves it instead of the built-in page while the card is free (no
-session, no recording, no update); otherwise, or when the file is not gzip, it serves the built-in
-one, at the same `/`. Remove the file to go back. To try a page against a device without copying
+`www/index.html.gz` and restart the device: it looks for the file once, at start-up. It then serves
+it instead of the built-in page while the card is free (no session, no recording, no update);
+otherwise, or when the file is not gzip, it serves the built-in one, at the same `/`. Remove the
+file and restart to go back. This is a development aid only: the file is read on the web server's
+task without the lock that keeps the card from holding up the screen, so a page load from the card
+can delay the control loop's screen updates. Without the file, a page load never touches the card. To try a page against a device without copying
 it, open the mock's development build with `http://127.0.0.1:8080/?ws=<device address>`.
 
 The firmware side is `src/system/web_ui.c`. It has no route of its own: the WebSocket handler at `/`
@@ -116,13 +119,25 @@ WebSocket upgrade; by then the connection is a WebSocket, so it gets nothing mor
 there names the IDF lines this rests on; check them again on an IDF upgrade. The page goes from
 flash a slice at a time (no heap buffer), with `Content-Encoding: gzip`, `Cache-Control: no-cache`
 and an `ETag` made of the firmware version and the page's CRC-32, so a browser gets
-`304 Not Modified` until the page changes. It runs on the web server task, like every WebSocket command; nothing touches the control
-loop.
+`304 Not Modified` until the page changes. It runs on the web server task, like every WebSocket
+command; nothing touches the control loop.
+
+Time: while the server sends the page it runs no WebSocket command from any client, `stop`
+included, so a page load is cut off after 2 seconds (`WEB_UI_DEADLINE_MS`), whatever the browser
+does: one that reads slowly, stops reading, or vanishes. The response (head included, with
+`Content-Length`; no chunked encoding) is written by `web_ui.c` itself, 2 KB at a time, each write
+only once `select()` reports room for all of it, waiting at most until the deadline; lwIP reports
+room only while more than its low-water mark (about 2.9 KB) of the send buffer is free, so the write
+then never blocks. A normal load takes 0.1-0.3 s. The one case beyond 2 s is lwIP failing to
+allocate a segment (the heap exhausted): a write then waits inside lwIP until the connection's send
+timeout (0.5 s, checked on an ACK or lwIP's 1 s poll), so up to about 1.5 s more, and the same for
+the FIN. `httpd_resp_send_chunk` is not used: it loops until every byte is out, each `send()`
+blocking up to the server's 3 s send timeout, with no bound overall.
 
 Memory: the page needs no buffer of its own, but lwIP copies it into the connection's send queue
 and the Wi-Fi driver copies each segment again until it is sent. The server turns Nagle's algorithm
-off for every connection (for the WebSocket), and with it off each small write of the chunked
-framing left as a segment of its own, each holding a full 1.5 KB block: a page load took 26-28 KB
+off for every connection (for the WebSocket), and with it off each small write (then the chunked
+framing) left as a segment of its own, each holding a full 1.5 KB block: a page load took 26-28 KB
 of heap for about 0.2 s, and the free heap fell to 9.5 KB in a test with a recording and a 10 Hz
 readings stream. The page's connection now turns Nagle's algorithm back on (it closes after the
 response, so nothing else is affected): about 5 full segments plus the driver's copies, 11-15 KB

@@ -133,6 +133,15 @@ void test_web_ui_if_none_match_lists_and_star(void);
 void test_web_ui_if_none_match_odd_input(void);
 void test_web_ui_route_plain_get_gets_the_page(void);
 void test_web_ui_route_handshake_and_frames_do_not(void);
+void test_web_ui_head_for_the_page(void);
+void test_web_ui_head_not_modified_has_no_body_headers(void);
+void test_web_ui_head_needs_room(void);
+void test_web_ui_send_all_sends_everything_in_slices(void);
+void test_web_ui_send_all_stalled_peer_ends_at_the_deadline(void);
+void test_web_ui_send_all_slow_peer_ends_at_the_deadline(void);
+void test_web_ui_send_all_never_writes_after_the_deadline(void);
+void test_web_ui_send_all_errors(void);
+void test_web_ui_send_all_a_write_taking_nothing_fails(void);
 // end of test_web_ui_http.c
 
 // test_recording_csv.c
@@ -326,6 +335,15 @@ int main(void) {
     RUN_TEST(test_web_ui_if_none_match_odd_input);
     RUN_TEST(test_web_ui_route_plain_get_gets_the_page);
     RUN_TEST(test_web_ui_route_handshake_and_frames_do_not);
+    RUN_TEST(test_web_ui_head_for_the_page);
+    RUN_TEST(test_web_ui_head_not_modified_has_no_body_headers);
+    RUN_TEST(test_web_ui_head_needs_room);
+    RUN_TEST(test_web_ui_send_all_sends_everything_in_slices);
+    RUN_TEST(test_web_ui_send_all_stalled_peer_ends_at_the_deadline);
+    RUN_TEST(test_web_ui_send_all_slow_peer_ends_at_the_deadline);
+    RUN_TEST(test_web_ui_send_all_never_writes_after_the_deadline);
+    RUN_TEST(test_web_ui_send_all_errors);
+    RUN_TEST(test_web_ui_send_all_a_write_taking_nothing_fails);
     // end of test_web_ui_http.c
     // test_console_policy.c
     RUN_TEST(test_console_policy_allows_the_read_only_commands);
