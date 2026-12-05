@@ -66,6 +66,21 @@ void test_restart_changes_list_only_changed_restart_settings(void);
 void test_restart_fingerprint_reads_the_value_not_the_storage(void);
 // end of test_config_schema.c
 
+// test_stop_latch.c
+void test_stop_latch_starts_clear_and_allows_plugins(void);
+void test_stop_latch_refuses_plugins_and_logs_once_per_stop(void);
+void test_stop_latch_repeated_stops_stay_latched(void);
+void test_stop_latch_device_input_clears_it(void);
+void test_stop_latch_locked_buttons_do_not_clear_it(void);
+void test_stop_latch_stop_button_never_clears_it(void);
+void test_stop_latch_set_mode_clears_only_for_automatic_or_plugin(void);
+void test_stop_latch_set_motor_clears_only_above_zero(void);
+void test_stop_latch_settings_and_stop_never_clear_it(void);
+void test_stop_latch_input_while_clear_changes_nothing(void);
+void test_stop_latch_clears_then_latches_again(void);
+void test_stop_latch_input_names(void);
+// end of test_stop_latch.c
+
 // test_control_report.c
 void test_report_denial_reason_names(void);
 void test_report_control_state_names(void);
@@ -341,6 +356,20 @@ int main(void) {
     RUN_TEST(test_transfer_upload_order_and_sizes);
     RUN_TEST(test_transfer_limits_fit_the_frame);
     // end of test_transfer.c
+    // test_stop_latch.c
+    RUN_TEST(test_stop_latch_starts_clear_and_allows_plugins);
+    RUN_TEST(test_stop_latch_refuses_plugins_and_logs_once_per_stop);
+    RUN_TEST(test_stop_latch_repeated_stops_stay_latched);
+    RUN_TEST(test_stop_latch_device_input_clears_it);
+    RUN_TEST(test_stop_latch_locked_buttons_do_not_clear_it);
+    RUN_TEST(test_stop_latch_stop_button_never_clears_it);
+    RUN_TEST(test_stop_latch_set_mode_clears_only_for_automatic_or_plugin);
+    RUN_TEST(test_stop_latch_set_motor_clears_only_above_zero);
+    RUN_TEST(test_stop_latch_settings_and_stop_never_clear_it);
+    RUN_TEST(test_stop_latch_input_while_clear_changes_nothing);
+    RUN_TEST(test_stop_latch_clears_then_latches_again);
+    RUN_TEST(test_stop_latch_input_names);
+    // end of test_stop_latch.c
     // test_control_report.c
     RUN_TEST(test_report_denial_reason_names);
     RUN_TEST(test_report_control_state_names);

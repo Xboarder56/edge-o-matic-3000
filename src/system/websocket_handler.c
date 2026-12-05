@@ -550,12 +550,16 @@ void websocket_run_command(
     list_foreach(_cmd_list, cmd) {
         ESP_LOGD(TAG, "Checking %s", cmd->command);
         if (!strcmp(command, cmd->command)) {
-            if (!update_mode_try_work()) {
+            command_err_t err;
+            if (cmd->during_update) {
+                err = cmd->func(data, response, client);
+            } else if (!update_mode_try_work()) {
                 websocket_add_error(response, "Firmware update in progress", "busy");
                 return;
+            } else {
+                err = cmd->func(data, response, client);
+                update_mode_end_work();
             }
-            command_err_t err = cmd->func(data, response, client);
-            update_mode_end_work();
             if (err != CMD_OK) {
                 cJSON_AddNumberToObject(response, "errno", err);
                 if (!cJSON_HasObjectItem(response, "code")) {

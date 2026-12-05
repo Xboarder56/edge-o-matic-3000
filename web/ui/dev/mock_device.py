@@ -16,7 +16,9 @@ each answering JSON:
     /_mock/state                     the simulated device
     /_mock/set?mode=auto&sd=0&...    mode, motor, sd, lock, slowcard, race, retake, corrupt, slowlog
                                      (ms per download or upload piece),
-                                     time_valid, synced, fail_next (a code)
+                                     time_valid, synced, fail_next (a code),
+                                     nostop=1 (firmware before the "stop" command),
+                                     button=1 (a press of a device button: ends a stop's hold)
     /_mock/drop                      close every WebSocket at once (as a Wi-Fi drop)
     /_mock/down?s=5                  drop them and refuse new ones for s seconds
     /_mock/log                       commands received, by name, and the last frames (_t: when
@@ -52,7 +54,7 @@ FEATURES = [
     "readingsHz", "errorCodes", "getWiFiStatus", "getSDStatus", "getState", "streamEvents",
     "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
     "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl", "clientList",
-    "pluginRemove", "setTime", "configSave", "timeQuery", "restartReply", "configRestart",
+    "pluginRemove", "setTime", "configSave", "timeQuery", "restartReply", "configRestart", "stop",
 ]
 CSV_HEADER = ("millis,pressure,avg_pressure,arousal,motor_speed,sensitivity_threshold,detect_state,"
               "detect_mode_used,baseline,sustained_ms,peak_count,last_interval_ms,events\n")
@@ -151,7 +153,7 @@ class Device:
         self.log_counts = {}
         self.log_frames = []
         self.hooks = {"sd": True, "slowcard": False, "race": False, "retake": False, "corrupt": 0,
-                      "fail_next": None, "synced": False, "slowlog": 0}
+                      "fail_next": None, "synced": False, "slowlog": 0, "nostop": False}
         self.time_offset = None  # wall clock - monotonic, once set
         self.boot()
 
@@ -162,6 +164,7 @@ class Device:
         self.mode = 0
         self.motor = 0
         self.motor_f = 0.0
+        self.stop_latched = False  # RAM only, as on the device: a restart clears it
         self.arousal = 0.0
         self.pressure = 1000.0
         self.pavg = 1000.0
@@ -288,7 +291,7 @@ class Device:
             "detectBaseline": self.baseline, "detectPeakCount": 0, "detectSustainedMs": self.sustained_ms,
             "detectLastIntervalMs": 0, "threshold": self.threshold(), "detectMode": "S", "seq": self.seq,
             "sampleMs": now, "ctl": self.ctl, "ctlLeftMs": self.ctl_left if self.mode == 1 and self.ctl == "cooldown" else 0,
-            "trough": int(self.trough)}}
+            "trough": int(self.trough), **({} if self.hooks["nostop"] else {"stopLatched": self.stop_latched})}}
 
     def mark_row(self, name):
         if self.recording:
@@ -350,7 +353,8 @@ class Device:
 
     def cmd_info(self, arg, c):
         return {"device": "Edge-o-Matic 3000", "serial": "MOCK0001", "hwVersion": "2.4.1",
-                "fwVersion": "2.1.1-dev.15+mock", "apiLevel": 1, "features": FEATURES, "readingsMaxHz": 50,
+                "fwVersion": "2.1.1-dev.15+mock", "apiLevel": 1,
+                "features": [f for f in FEATURES if not (f == "stop" and self.hooks["nostop"])], "readingsMaxHz": 50,
                 "maxFrame": 4096, "maxDepth": 8}
 
     def cmd_getState(self, arg, c):
@@ -372,6 +376,8 @@ class Device:
             "clients": len(self.clients), "readingsSubscribers": sum(1 for x in self.clients if x.readings_ms),
             "fwVersion": "2.1.1-dev.15+mock", "millis": self.millis(),
         }
+        if not self.hooks["nostop"]:
+            s["stopLatched"] = self.stop_latched
         if isinstance(arg, dict) and arg.get("resetControlGap") is True:
             self.gap_max = 0
             self.gap_at = 0
@@ -492,6 +498,8 @@ class Device:
         names = {"manual": 0, "automatic": 1, "manual_control": 0, "automaitc_control": 1, "plugin_control": 2}
         if not isinstance(arg, str) or arg.lower() not in names:
             raise Refused("invalid_argument", errno=1)
+        if names[arg.lower()] != 0:
+            self.stop_latched = False  # automatic or plugin control ends a stop's hold
         self.set_mode(names[arg.lower()])
         return {"mode": MODES[self.mode]}
 
@@ -499,6 +507,8 @@ class Device:
         if not isinstance(arg, (int, float)) or isinstance(arg, bool):
             raise Refused("invalid_argument", errno=1)
         speed = max(0, min(255, int(arg)))
+        if speed > 0:
+            self.stop_latched = False  # a speed ends a stop's hold; 0 keeps it
         out = {}
         was = self.mode
         before = self.motor
@@ -512,9 +522,31 @@ class Device:
             # then keeps it (doc/WebUI.md, "STOP").
             loop.call_later(0.05, lambda: setattr(self, "motor", max(before, 60)))
         if speed == 0 and was == 2 and self.hooks["retake"]:
-            loop.call_later(0.3, lambda: (self.set_mode(2), setattr(self, "motor", 100)))
+            loop.call_later(0.3, self.plugin_retake)
         out["speed"] = speed
         return out
+
+    def plugin_retake(self):
+        # A plugin asks for the motor again. The device refuses it while a stop holds.
+        if self.stop_latched:
+            return
+        self.set_mode(2)
+        self.motor = 100
+
+    def cmd_stop(self, arg, c):
+        # As the firmware: manual, motor 0, held. The control loop applies it again, so neither an
+        # automatic step under way (race) nor a plugin (retake) can start the motor afterwards.
+        if self.hooks["nostop"]:
+            raise Refused("unknown_command", "NOT IMPLEMENTED")
+        was = self.mode
+        self.stop_latched = True
+        if self.mode != 0:
+            self.set_mode(0)
+        self.motor = 0
+        self.motor_f = 0.0
+        if was == 2 and self.hooks["retake"]:
+            asyncio.get_running_loop().call_later(0.3, self.plugin_retake)
+        return {"mode": MODES[self.mode], "motor": self.motor, "stopLatched": self.stop_latched}
 
     def cmd_streamReadings(self, arg, c):
         if arg is False:
@@ -846,8 +878,11 @@ def mock_hook(path, q):
             elif k == "lock":
                 d.lock_state = {"locked": v == "1", "reason": one.get("reason", "Session running") if v == "1" else ""}
                 d.emit_event("lock_changed", int(v == "1"), **d.lock_state)
-            elif k in ("sd", "slowcard", "race", "retake", "synced"):
+            elif k in ("sd", "slowcard", "race", "retake", "synced", "nostop"):
                 d.hooks[k] = v == "1"
+            elif k == "button":
+                if not d.lock_state.get("locked"):
+                    d.stop_latched = False
             elif k in ("corrupt", "slowlog"):
                 d.hooks[k] = int(v)
             elif k == "fail_next":

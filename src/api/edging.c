@@ -25,6 +25,8 @@ cmd_edging_set_mode(cJSON* command, cJSON* response, websocket_client_t* client)
     }
 
     if (mode != _OC_MODE_ERROR) {
+        // Automatic or plugin control ends a stop (doc: "stop"); manual keeps it.
+        orgasm_control_user_input(STOP_INPUT_SET_MODE, mode);
         orgasm_control_set_output_mode(mode);
         cJSON_AddStringToObject(response, "mode", orgasm_control_get_output_mode_str());
         return CMD_OK;
@@ -46,6 +48,9 @@ cmd_edging_set_motor(cJSON* command, cJSON* response, websocket_client_t* client
     if (speed < 0) speed = 0;
     if (speed > 255) speed = 255;
 
+    // A speed above 0 ends a stop (doc: "stop"); 0 keeps it.
+    orgasm_control_user_input(STOP_INPUT_SET_MOTOR, speed);
+
     if (orgasm_control_get_output_mode() != OC_MANUAL_CONTROL) {
         orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
         cJSON_AddStringToObject(response, "mode", orgasm_control_get_output_mode_str());
@@ -61,7 +66,34 @@ static const websocket_command_t cmd_edging_set_motor_s = {
     .func = &cmd_edging_set_motor,
 };
 
+/**
+ * {"stop": true} (any value; {"stop": {}} carries a nonce): stop everything, at once. Manual mode,
+ * motor 0, the vibration mode stopped, and plugins kept from taking the motor until a user action
+ * (orgasm_control_stop; doc/WebSocket.md, "stop"). The recording carries on.
+ *
+ * Never waits: no card, no recording writer, no settings save, no lock the control task or a
+ * plugin holds, no plugin code. It also runs during a firmware update (.during_update), where it
+ * changes nothing that is not already stopped. Replies with the state it left: mode, motor and
+ * stopLatched.
+ */
+static command_err_t cmd_edging_stop(cJSON* command, cJSON* response, websocket_client_t* client) {
+    (void)command;
+    (void)client;
+    orgasm_control_stop();
+    cJSON_AddStringToObject(response, "mode", orgasm_control_get_output_mode_str());
+    cJSON_AddNumberToObject(response, "motor", eom_hal_get_motor_speed());
+    cJSON_AddBoolToObject(response, "stopLatched", orgasm_control_stop_latched());
+    return CMD_OK;
+}
+
+static const websocket_command_t cmd_edging_stop_s = {
+    .command = "stop",
+    .func = &cmd_edging_stop,
+    .during_update = true,
+};
+
 void api_register_edging(void) {
     websocket_register_command(&cmd_edging_set_mode_s);
     websocket_register_command(&cmd_edging_set_motor_s);
+    websocket_register_command(&cmd_edging_stop_s);
 }

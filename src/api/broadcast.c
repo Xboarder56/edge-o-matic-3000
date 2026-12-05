@@ -32,6 +32,10 @@ static bool _add_string(cJSON* object, const char* name, const char* value) {
     return cJSON_AddStringToObject(object, name, value) != NULL;
 }
 
+static bool _add_bool(cJSON* object, const char* name, bool value) {
+    return cJSON_AddBoolToObject(object, name, value) != NULL;
+}
+
 void api_broadcast_readings(void) {
     cJSON* payload = cJSON_CreateObject();
     cJSON* root = cJSON_AddObjectToObject(payload, "readings");
@@ -48,6 +52,8 @@ void api_broadcast_readings(void) {
 
     // Everything around this is deprecated and should be moved into its own broadcast.
     ok = ok && _add_string(root, "runMode", orgasm_control_get_output_mode_str());
+    // A stop from a client holds (2.1.1-dev.15).
+    ok = ok && _add_bool(root, "stopLatched", orgasm_control_stop_latched());
 
     // Orgasm detection state
     ok = ok && _add_string(root, "detectState", orgasm_detection_get_state_str());

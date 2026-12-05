@@ -384,6 +384,12 @@ mode, the motor and every setting, starts recordings and downloads them, install
 a STOP button on every page. No password: anyone on your network can open it. See
 [WebUI.md](WebUI.md).
 
+**STOP on the page (or an app's `stop` command)** switches to manual mode, turns the motor off and
+**holds it off**: plugins cannot start the motor again until you do something yourself (press a
+button other than STOP or turn the knob on the device, choose Automatic, or set a speed). The
+device's own STOP button stops the motor but does not start a hold, nor end one. A recording keeps running. The hold is not saved:
+after a restart the device starts in manual mode with the motor off anyway.
+
 If you use an app or script that talks to the device over Wi-Fi, the commands and events it can
 use are in [WebSocket.md](WebSocket.md).
 

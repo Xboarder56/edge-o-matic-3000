@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include "config.h"
+#include "util/stop_latch.h"
 #include "vibration_mode_controller.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -104,7 +105,10 @@ int orgasm_control_get_effective_threshold(void);
 /** Session-only threshold offset (negative = more sensitive). Never saved; cleared on manual. */
 void orgasm_control_set_threshold_offset(int offset);
 int orgasm_control_get_threshold_offset(void);
-/** Switch to automatic edging. Returns false if refused (firmware update in progress). */
+/**
+ * Switch to automatic edging (the plugin action). Returns false if refused: a firmware update is
+ * in progress, or the user stop is latched.
+ */
 bool orgasm_control_start_automatic_control(void);
 
 // Set Controls
@@ -122,10 +126,34 @@ const char* orgasm_control_get_output_mode_str(void);
 orgasm_output_mode_t orgasm_control_str_to_output_mode(const char* str);
 
 // Plugin motor control (backs the mt-actions motor:* host functions)
-void orgasm_control_request_plugin_control(void);
+/** False, and nothing changes, while the user stop is latched. */
+bool orgasm_control_request_plugin_control(void);
 void orgasm_control_release_plugin_control(void);
 oc_bool_t orgasm_control_is_plugin_control(void);
-void orgasm_control_set_motor_speed_direct(uint8_t speed);
+/** False, and nothing changes, while the user stop is latched. */
+bool orgasm_control_set_motor_speed_direct(uint8_t speed);
+
+/**
+ * The user stop (WebSocket "stop"). Any task; never waits on anything. Latches, then sets manual
+ * mode and writes motor 0 at once; the control task finishes it at its next pass (vibration mode
+ * stopped, accessories and plugins told). While latched, every control step writes motor 0 and
+ * plugins cannot take motor control, start automatic mode or set a speed. Not saved: a restart
+ * starts unlatched. doc/WebSocket.md, "stop".
+ */
+void orgasm_control_stop(void);
+bool orgasm_control_stop_latched(void);
+/**
+ * A plugin asks for motor control, automatic mode or a speed (`what` names the call, for the
+ * log): false while the stop is latched. Only the first refusal after a stop is logged.
+ */
+bool orgasm_control_plugin_allowed(const char* what);
+/** Stops since power-on; changes with each stop. */
+uint32_t orgasm_control_stop_count(void);
+/**
+ * A user action, which clears the stop latch if stop_latch_input_clears() says so. Call it before
+ * carrying the action out. Any task.
+ */
+void orgasm_control_user_input(stop_input_t input, int value);
 
 /// @deprecated Use data_logger_start_recording() from data_logger.h instead.
 __attribute__((deprecated("Use data_logger_start_recording() instead"))) void

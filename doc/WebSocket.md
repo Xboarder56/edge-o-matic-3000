@@ -65,7 +65,7 @@ build supports (since 2.1.1):
                  "recordingState", "mark", "calibration", "configSchema", "readingsFull", "denialReason",
                  "pluginInstall", "logGet", "serialCmd", "readingsDropped", "recordingControl",
                  "clientList", "pluginRemove", "setTime", "configSave",
-                 "timeQuery", "restartReply", "configRestart"],
+                 "timeQuery", "restartReply", "configRestart", "stop"],
     "readingsMaxHz": 50,
     "maxFrame": 4096,
     "maxDepth": 8
@@ -76,7 +76,8 @@ build supports (since 2.1.1):
 
 **Errors.** A failed command keeps the existing `error` text and/or `errno` number and, since
 2.1.1, adds a stable `code` string meant for programs: `unknown_command` (`"error": "NOT
-IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update in progress),
+IMPLEMENTED"`), `parse_error` (invalid JSON, top level), `busy` (firmware update in progress;
+never for `stop`),
 `invalid_argument` (`errno` 1), `failed` (`errno` -1), `not_found` (`errno` 255),
 `subcommand_not_found` (253), `subcommand_required` (254), `frame_too_large`,
 `nesting_too_deep`, `no_memory` (the device ran short of memory; see **Memory** below).
@@ -542,7 +543,8 @@ Sets the current run mode.
 |mode|String|`automatic` or `manual`, or a run-mode name: `MANUAL_CONTROL`, `AUTOMAITC_CONTROL` (spelled so) or `PLUGIN_CONTROL` (any letter case)|
 
 The value is the bare string. The reply has `mode`: the run mode now, as a run-mode name. Any other
-value fails with `invalid_argument`.
+value fails with `invalid_argument`. Automatic or plugin control ends a `stop` (see there); manual
+does not.
 
 **Example:**
 ```json
@@ -564,7 +566,12 @@ Sets vibration speed. Will enter manual mode.
 |speed|Byte|0-255 motor speed (a bare number; values outside are clamped)|
 
 The reply has `speed` (the speed set) and, if the device was not in manual mode, `mode`
-(`MANUAL_CONTROL`). A value that is not a number fails with `invalid_argument`.
+(`MANUAL_CONTROL`). A value that is not a number fails with `invalid_argument`. A speed above 0
+ends a `stop` (see there); 0 does not.
+
+`setMotor` 0 is not a complete stop: it runs on the server task, so a step of automatic mode
+already under way can set its own speed just after it, and a plugin can take the motor back at
+once. Use `stop` where `info.features` has `stop`.
 
 **Example:**
 ```json
@@ -575,6 +582,44 @@ The reply has `speed` (the speed set) and, if the device was not in manual mode,
 "setMotor": {"mode": "MANUAL_CONTROL", "speed": 128}
 ```
  
+
+### `stop`
+Stops everything, at once (2.1.1-dev.15; check `info.features` for `stop`): manual mode, motor 0,
+and automatic mode's ramp, pattern or cooldown ended, as the device's STOP button does. Unlike
+`setMotor` 0 it also holds: until a user action (below), the control loop keeps the motor at 0 on
+every step, and plugins cannot take the motor (`request_motor_control`, `start_automatic_control`
+and `set_motor_speed` do nothing; the first refusal after a stop is logged). Accessories on the
+accessory port get speed 0 at the control loop's next step, as with the STOP button. A Calibrate
+motor check ends. An SD-card recording carries on: `stop` does not close it.
+
+The value is not read: send `"stop": true`, or `"stop": {}` to give it a `nonce`. The reply comes
+at once, with the state the stop left: `mode` (the run mode, always `MANUAL_CONTROL`), `motor`
+(always 0) and `stopLatched` (always `true`). It never waits for the SD card, a recording, a
+settings save or a plugin, and it also works during a firmware update (it is never answered
+`busy`). Sending it again is harmless. Like every command it is handled after the command before
+it on the server: a `recordingStart` or `recordingStop` from any client can hold the server for up
+to about 1 s on a slow card (3 s if the device's control loop is held up), and a `stop` sent then
+is carried out when it returns. The device's STOP button is never held up.
+
+**What ends it** (`stopLatched` in `getState` and `readings` becomes `false`):
+- a press of any device button other than STOP, or a turn of the knob, while the buttons are not
+  locked (`setLock`): someone is at the device. The STOP button itself does not end it;
+- `setMode` to automatic or plugin control;
+- `setMotor` with a speed above 0 (also a TS-code vibrate command on the serial console).
+
+Nothing else ends it: not `setMode` manual, `setMotor` 0, `configSet`, `pluginEvent`, a plugin
+releasing motor control, or a reconnect. It is not saved: after a restart or a power cut the device
+starts as always, in manual mode with the motor off and nothing latched.
+
+**Example:**
+```json
+"stop": true
+```
+**Reply:**
+```json
+"stop": {"mode": "MANUAL_CONTROL", "motor": 0, "stopLatched": true}
+```
+
 
 ### `streamReadings`
 Subscribes to (`true`) or stops (`false`) the `readings` broadcast. Subscribing also subscribes
@@ -632,6 +677,7 @@ by one client also resets it for every other.
 |pressure|Numeric|Last pressure reading|
 |denials|Numeric|Denials since boot or the last reset|
 |pluginControl|Boolean|A plugin holds motor control|
+|stopLatched|Boolean|A `stop` holds: plugins cannot take the motor until a user action (2.1.1-dev.15; see `stop`)|
 |recording|Boolean|An SD-card recording (CSV) is running (since 2.1.1, feature `recordingState`)|
 |recordingDropped|Numeric|Since 2.1.1 (feature `recordingControl`): rows the running recording has lost, or else the last one since power-on, because the SD card fell more than about 1.3 s (at 100 Hz; 3.8 s at the usual 34 Hz) behind. Normally 0. A lost row's events and marks go into the next row, so the file shows a gap in `millis` but no lost event.|
 |recordingWriterStackMin|Numeric|Since 2.1.1 (feature `recordingControl`): the least free stack, in bytes, any recording's writer task has had since power-on, the card's error paths included; 0 before the first recording. A diagnostic: the stack is 6144 bytes, and a figure under about 512 is worth reporting.|
@@ -1083,6 +1129,7 @@ as many of them as the rate it asked for allows (15 a second unless it asked for
 |detectState|String|State of the orgasm detector|
 |detectBaseline|Numeric|The detector's resting pressure|
 |detectPeakCount, detectSustainedMs, detectLastIntervalMs|Numeric|The detector's count of rhythmic peaks, time in a sustained clench, and time between the last two peaks|
+|stopLatched|Boolean|A `stop` holds (2.1.1-dev.15, `info.features` has `stop`; see `stop`)|
 
 Since 2.1.1 (check `info.features` for `readingsFull`), every frame also says which control
 sample it is and carries the rest of what a row of an SD-card recording holds:
