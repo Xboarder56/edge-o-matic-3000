@@ -762,8 +762,21 @@ esp_err_t config_load_from_sd(const char* path, config_t* cfg) {
         goto cleanup;
     }
 
-    fseek(f, 0, SEEK_END);
-    fsize = ftell(f);
+    fsize = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    switch (config_recovery_size_check(fsize)) {
+    case CONFIG_LOAD_OK: break;
+    case CONFIG_LOAD_CORRUPT:
+        // Empty: a save cut short. The answer config_deserialize() gives an empty file, so the
+        // backup is loaded and this file set aside (_load_backup).
+        ESP_LOGE(TAG, "Settings file is empty: %s", path);
+        err = ESP_ERR_INVALID_ARG;
+        goto cleanup;
+    default:
+        // The size could not be read (a card error): the backup is loaded, the file left alone.
+        ESP_LOGE(TAG, "Failed to get the size of: %s", path);
+        err = ESP_FAIL;
+        goto cleanup;
+    }
     rewind(f);
 
     ESP_LOGD(TAG, "Allocating %ld bytes for file: %s", fsize, path);

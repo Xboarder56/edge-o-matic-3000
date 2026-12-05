@@ -11,6 +11,12 @@ config_recovery_t config_recovery_plan(config_load_result_t main_result, bool ba
     return plan;
 }
 
+config_load_result_t config_recovery_size_check(long size) {
+    if (size < 0) return CONFIG_LOAD_ERROR;
+    if (size == 0) return CONFIG_LOAD_CORRUPT;
+    return CONFIG_LOAD_OK;
+}
+
 bool config_recovery_path(char* out, size_t size, const char* path, const char* suffix) {
     if (size == 0) return false;
     size_t len = strlen(path), add = strlen(suffix);

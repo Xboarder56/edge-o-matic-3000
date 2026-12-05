@@ -37,6 +37,13 @@ typedef struct {
 
 config_recovery_t config_recovery_plan(config_load_result_t main_result, bool bak_exists);
 
+/**
+ * What a settings file is by its size, before it is read: `size` is ftell() at its end (-1 if
+ * that, or the seek before it, failed). CONFIG_LOAD_ERROR if the size could not be read (it may be
+ * fine: a card error), CONFIG_LOAD_CORRUPT if it is empty (a save cut short), else CONFIG_LOAD_OK.
+ */
+config_load_result_t config_recovery_size_check(long size);
+
 /** path + suffix into out (size bytes); false, and out empty, if it does not fit. */
 bool config_recovery_path(char* out, size_t size, const char* path, const char* suffix);
 

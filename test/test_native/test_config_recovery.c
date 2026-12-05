@@ -53,3 +53,20 @@ void test_config_recovery_path(void) {
     TEST_ASSERT_EQUAL_STRING("", out);
     TEST_ASSERT_FALSE(config_recovery_path(out, 0, "a", ".bak"));
 }
+
+// config_load_from_sd() checks the size before it allocates: ftell() -1 would have been malloc(0)
+// and a write before the buffer.
+void test_config_recovery_size_check(void) {
+    TEST_ASSERT_EQUAL(CONFIG_LOAD_ERROR, config_recovery_size_check(-1));
+    TEST_ASSERT_EQUAL(CONFIG_LOAD_ERROR, config_recovery_size_check(-5));
+    TEST_ASSERT_EQUAL(CONFIG_LOAD_CORRUPT, config_recovery_size_check(0));
+    TEST_ASSERT_EQUAL(CONFIG_LOAD_OK, config_recovery_size_check(1));
+    TEST_ASSERT_EQUAL(CONFIG_LOAD_OK, config_recovery_size_check(4096));
+    // An unreadable size loads the backup and leaves the file; an empty file is set aside.
+    config_recovery_t plan = config_recovery_plan(config_recovery_size_check(-1), true);
+    TEST_ASSERT_TRUE(plan.load_bak);
+    TEST_ASSERT_FALSE(plan.set_aside);
+    plan = config_recovery_plan(config_recovery_size_check(0), true);
+    TEST_ASSERT_TRUE(plan.load_bak);
+    TEST_ASSERT_TRUE(plan.set_aside);
+}

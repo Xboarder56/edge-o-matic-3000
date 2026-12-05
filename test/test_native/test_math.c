@@ -309,6 +309,7 @@ void test_wall_clock_name_state(void);
 void test_config_recovery_loads_the_backup_when_the_file_is_unusable(void);
 void test_config_recovery_without_a_backup_changes_nothing(void);
 void test_config_recovery_path(void);
+void test_config_recovery_size_check(void);
 void test_reset_reason_name(void);
 void test_control_gap(void);
 void test_wall_clock_epoch_valid(void);
@@ -592,6 +593,7 @@ int main(void) {
     RUN_TEST(test_config_recovery_loads_the_backup_when_the_file_is_unusable);
     RUN_TEST(test_config_recovery_without_a_backup_changes_nothing);
     RUN_TEST(test_config_recovery_path);
+    RUN_TEST(test_config_recovery_size_check);
     RUN_TEST(test_reset_reason_name);
     RUN_TEST(test_control_gap);
     RUN_TEST(test_relax_gate_off_never_skips);
