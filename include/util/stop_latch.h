@@ -26,7 +26,7 @@ typedef enum {
     STOP_INPUT_BUTTON,
     // The device's STOP: MID on the main screen, also under a message. A stop never clears it.
     STOP_INPUT_STOP_BUTTON,
-    // A turn of the knob.
+    // A turn of the knob; value is the turn (encoder delta), and 0 clears nothing.
     STOP_INPUT_KNOB,
     // WebSocket setMode; value is the mode number (0 manual, 1 automatic, 2 plugin).
     STOP_INPUT_SET_MODE,
@@ -53,8 +53,8 @@ void stop_latch_engage(stop_latch_t* latch);
 
 /**
  * True if `input` clears the latch:
- * - a device button press other than STOP, or a knob turn, unless the buttons are locked
- *   (the device then ignores them, so they say nothing);
+ * - a device button press other than STOP, or a knob turn (a non-zero delta), unless the buttons
+ *   are locked (the device then ignores them, so they say nothing);
  * - setMode to automatic or plugin control (setMode manual is a stop too: it keeps the latch);
  * - setMotor (or TS-code vibrate) with a speed above 0 (a speed of 0 keeps it).
  * Never: the STOP button, stop, a settings change (configSet: a client that saves its settings

@@ -71,6 +71,7 @@ void test_stop_latch_starts_clear_and_allows_plugins(void);
 void test_stop_latch_refuses_plugins_and_logs_once_per_stop(void);
 void test_stop_latch_repeated_stops_stay_latched(void);
 void test_stop_latch_device_input_clears_it(void);
+void test_stop_latch_knob_without_a_turn_does_not_clear_it(void);
 void test_stop_latch_locked_buttons_do_not_clear_it(void);
 void test_stop_latch_stop_button_never_clears_it(void);
 void test_stop_latch_set_mode_clears_only_for_automatic_or_plugin(void);
@@ -379,6 +380,7 @@ int main(void) {
     RUN_TEST(test_stop_latch_refuses_plugins_and_logs_once_per_stop);
     RUN_TEST(test_stop_latch_repeated_stops_stay_latched);
     RUN_TEST(test_stop_latch_device_input_clears_it);
+    RUN_TEST(test_stop_latch_knob_without_a_turn_does_not_clear_it);
     RUN_TEST(test_stop_latch_locked_buttons_do_not_clear_it);
     RUN_TEST(test_stop_latch_stop_button_never_clears_it);
     RUN_TEST(test_stop_latch_set_mode_clears_only_for_automatic_or_plugin);

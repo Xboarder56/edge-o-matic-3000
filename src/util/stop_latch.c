@@ -9,8 +9,9 @@ void stop_latch_engage(stop_latch_t* latch) {
 
 bool stop_latch_input_clears(stop_input_t input, int value, bool buttons_locked) {
     switch (input) {
-    case STOP_INPUT_BUTTON:
-    case STOP_INPUT_KNOB: return !buttons_locked;
+    case STOP_INPUT_BUTTON: return !buttons_locked;
+    // value is the turn (encoder delta): a report of no movement is not the user.
+    case STOP_INPUT_KNOB: return !buttons_locked && value != 0;
     case STOP_INPUT_SET_MODE: return value != 0;
     case STOP_INPUT_SET_MOTOR: return value > 0;
     case STOP_INPUT_STOP_BUTTON:

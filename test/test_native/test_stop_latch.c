@@ -59,6 +59,14 @@ void test_stop_latch_device_input_clears_it(void) {
     TEST_ASSERT_FALSE(l.latched);
 }
 
+void test_stop_latch_knob_without_a_turn_does_not_clear_it(void) {
+    stop_latch_t l = latched();
+    TEST_ASSERT_FALSE(stop_latch_input_clears(STOP_INPUT_KNOB, 0, false));
+    TEST_ASSERT_FALSE(stop_latch_input(&l, STOP_INPUT_KNOB, 0, false));
+    TEST_ASSERT_TRUE(l.latched);
+    TEST_ASSERT_EQUAL(STOP_PLUGIN_REFUSED_LOG, stop_latch_plugin(&l));
+}
+
 void test_stop_latch_locked_buttons_do_not_clear_it(void) {
     // The device ignores its buttons and knob while locked: they say nothing about the user.
     stop_latch_t l = latched();
