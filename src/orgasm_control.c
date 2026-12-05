@@ -952,12 +952,13 @@ static void _apply_stop(void) {
         // as they do not undo that action. The motor is not written: in manual mode the control
         // step passes the device's speed (0, or what the user set since) to the accessories.
         stop_applied_seq = seq;
+        // The stop ended the session, before whatever the user did next.
+        threshold_offset = 0;
         if (output_state.output_mode == OC_MANUAL_CONTROL) {
-            // Still manual (a button, the knob, setMotor): the stop's end of the session. After
-            // setMode automatic or plugin control, set_output_mode has started the new mode and
-            // sent its own EVT_MODE_SET; stopping the vibration mode now would undo it.
+            // Still manual (a button, the knob, setMotor). After setMode automatic or plugin
+            // control, set_output_mode has started the new mode and sent its own EVT_MODE_SET;
+            // stopping the vibration mode now would undo it.
             orgasm_control_getVibrationMode()->stop();
-            threshold_offset = 0;
         }
         orgasm_control_refresh_led();
         arousal_state.update_flag = ocTRUE;
