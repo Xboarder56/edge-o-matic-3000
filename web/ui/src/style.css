@@ -167,6 +167,7 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .stop[data-state="offline"] { background: var(--offline); font-size: 1rem; letter-spacing: 0.02em; }
 .stop[data-state="sent"] { background: var(--danger-press); }
 .stop[data-state="stopped"] { background: var(--ok); color: #04140c; }
+.stop[data-state="ended"] { background: var(--warn); color: #1d1300; font-size: 1rem; letter-spacing: 0.02em; }
 .stop[data-state="unconfirmed"] { background: var(--warn); color: #1d1300; font-size: 1rem; letter-spacing: 0.02em; }
 .stop:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
 

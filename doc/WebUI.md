@@ -46,8 +46,15 @@ running; it does not wait for them. It sends it twice more (after 0.15 and 0.5 s
 set the motor or the mode in the meantime, then checks the readings: once the device reports manual
 mode with the motor at 0 (and, with `stop`, the hold) the button shows **STOPPED**. If it still sees
 the motor running it sends STOP again (twice at most); if that does not hold either it shows
-**NOT CONFIRMED: PRESS AGAIN**. If the hold has already been ended at the device or from another
-page, the button shows STOPPED with a note that plugins may take the motor again.
+**NOT CONFIRMED: PRESS AGAIN**.
+
+If the device reports that the hold was ended after this STOP (someone pressed a button or turned
+the knob on the device, or used another page), that was a person's choice and stands: the page
+sends nothing more, whatever the motor does, and the button shows **STOPPED, HOLD ENDED** with a
+note that the motor may run again. The page learns of it from the next reading (every 0.1 s at the
+default 10 readings a second), so a resend already due in that time (at 0.15 or 0.5 s) still goes
+out and stops again. If the hold was ended in a way the page cannot date (no reading after the
+stop), the button shows STOPPED with a note that plugins may take the motor again.
 
 What it cannot do:
 
@@ -99,7 +106,8 @@ Test hooks (plain GET, answering JSON) set its state: `/_mock/set?mode=auto`, `?
 `?lock=1`, `?slowcard=1`, `?slowlog=30` (ms per download or upload piece), `?corrupt=2` (bad pieces),
 `?race=1` and `?retake=1` (the two `setMotor 0` STOP cases above; with `stop` neither happens, as on
 the device), `?nostop=1` (firmware before `stop`), `?button=1` (a device button press: ends a
-stop's hold), `?time_valid=0`, `?fail_next=<code>`;
+stop's hold), `?knob=1` (a turn of the knob: ends the hold and, in manual mode, moves the motor by
+`delta`, default 10), `?time_valid=0`, `?fail_next=<code>`;
 `/_mock/drop` and `/_mock/down?s=5` drop the connections; `/_mock/log` lists the commands received.
 
 **On a device, without flashing:** copy the built `web/ui/build/index.html.gz` to the SD card as

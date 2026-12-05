@@ -265,7 +265,10 @@ function init() {
   bindStop();
   conn.on('state', renderConn);
   conn.on('open', onOpen);
-  conn.on('readings', ingestReading);
+  conn.on('readings', (r) => {
+    ingestReading(r);
+    stopCtl.observe(r);
+  });
   conn.on('configList', ingestConfig);
   conn.on('event', ingestEvent);
   conn.on('deviceError', (e) => toastError(e));

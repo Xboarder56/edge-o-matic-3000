@@ -19,6 +19,8 @@ each answering JSON:
                                      time_valid, synced, fail_next (a code),
                                      nostop=1 (firmware before the "stop" command),
                                      button=1 (a press of a device button: ends a stop's hold)
+                                     knob=1 (a turn of the knob: ends the hold, and in manual
+                                     mode moves the motor by delta, default 10)
     /_mock/drop                      close every WebSocket at once (as a Wi-Fi drop)
     /_mock/down?s=5                  drop them and refuse new ones for s seconds
     /_mock/log                       commands received, by name, and the last frames (_t: when
@@ -546,7 +548,8 @@ class Device:
         self.motor_f = 0.0
         if was == 2 and self.hooks["retake"]:
             asyncio.get_running_loop().call_later(0.3, self.plugin_retake)
-        return {"mode": MODES[self.mode], "motor": self.motor, "stopLatched": self.stop_latched}
+        return {"mode": MODES[self.mode], "motor": self.motor, "stopLatched": self.stop_latched,
+                "millis": self.millis()}
 
     def cmd_streamReadings(self, arg, c):
         if arg is False:
@@ -880,16 +883,19 @@ def mock_hook(path, q):
                 d.emit_event("lock_changed", int(v == "1"), **d.lock_state)
             elif k in ("sd", "slowcard", "race", "retake", "synced", "nostop"):
                 d.hooks[k] = v == "1"
-            elif k == "button":
+            elif k in ("button", "knob"):
                 if not d.lock_state.get("locked"):
                     d.stop_latched = False
+                    if k == "knob" and d.mode == 0:
+                        d.motor = max(0, min(255, d.motor + int(one.get("delta", "10"))))
+                        d.motor_f = float(d.motor)
             elif k in ("corrupt", "slowlog"):
                 d.hooks[k] = int(v)
             elif k == "fail_next":
                 d.hooks["fail_next"] = v
             elif k == "time_valid":
                 d.time_offset = (time.time() - time.monotonic()) if v == "1" else None
-            elif k == "reason":
+            elif k in ("reason", "delta"):
                 pass
             else:
                 return {"error": "unknown hook " + k}

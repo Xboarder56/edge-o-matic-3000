@@ -1,6 +1,7 @@
 #include "api/index.h"
 #include "eom-hal.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "orgasm_control.h"
 #include "system/websocket_handler.h"
 
@@ -74,7 +75,8 @@ static const websocket_command_t cmd_edging_set_motor_s = {
  * Never waits: no card, no recording writer, no settings save, no lock the control task or a
  * plugin holds, no plugin code. It also runs during a firmware update (.during_update), where it
  * changes nothing that is not already stopped. Replies with the state it left: mode, motor and
- * stopLatched.
+ * stopLatched, and millis (the device time, as in readings): a reading made later that has
+ * stopLatched false shows the hold was ended after this stop (the web page's STOP uses it).
  */
 static command_err_t cmd_edging_stop(cJSON* command, cJSON* response, websocket_client_t* client) {
     (void)command;
@@ -83,6 +85,8 @@ static command_err_t cmd_edging_stop(cJSON* command, cJSON* response, websocket_
     cJSON_AddStringToObject(response, "mode", orgasm_control_get_output_mode_str());
     cJSON_AddNumberToObject(response, "motor", eom_hal_get_motor_speed());
     cJSON_AddBoolToObject(response, "stopLatched", orgasm_control_stop_latched());
+    // After the latch: a reading whose millis is later than this was made after the stop.
+    cJSON_AddNumberToObject(response, "millis", esp_timer_get_time() / 1000);
     return CMD_OK;
 }
 

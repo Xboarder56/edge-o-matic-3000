@@ -174,7 +174,9 @@ function renderStatusPills() {
 // Either way it is sent straight away (it never waits behind another request of this page), then
 // twice more (after 150 and 500 ms) unless the user has set the motor or mode since. The readings
 // then confirm it (manual mode, motor 0, and with "stop" the hold); if they do not, the button
-// says so. doc/WebUI.md, "STOP".
+// says so. If the device reports that the hold was ended after this stop (a button or the knob on
+// the device, or another page), that was someone's choice: nothing more is sent, whatever the
+// motor does. doc/WebUI.md, "STOP".
 
 function stopFrame() {
   const f = store.info && store.info.features;
@@ -187,9 +189,15 @@ const stopCtl = {
   userAt: 0,
   state: '',
   held: false, // this STOP used the "stop" command
+  // Device time (millis) by which this stop held: the reply's, or failing that the first reading
+  // that showed the hold. A reading made after it without the hold means the hold was ended.
+  heldAt: null,
+  released: false, // the device reported the hold ended after this stop
   press() {
     const t = performance.now();
     this.at = t;
+    this.heldAt = null;
+    this.released = false;
     store.emit('stop');
     const frame = stopFrame();
     this.held = 'stop' in frame && !('setMotor' in frame);
@@ -207,7 +215,7 @@ const stopCtl = {
     this.show('sent');
     for (const ms of [150, 500]) {
       setTimeout(() => {
-        if (this.at === t && this.userAt < t) this.resend();
+        if (this.at === t && this.userAt < t && !this.released) this.resend();
       }, ms);
     }
     setTimeout(() => this.verify(t, 0), 900);
@@ -219,30 +227,54 @@ const stopCtl = {
       // not connected: verify() reports it
     }
   },
-  // The device's answer to "stop" (sent without a nonce, so it is not a request's reply).
+  // What the device says about the hold (the stop's reply, a reading, getState), for the STOP
+  // pressed last. Readings already on their way when the stop arrived lack the hold, so only one
+  // made after the hold was seen (its millis) counts as the hold ended.
+  observe(r) {
+    if (!this.at || !r || typeof r.stopLatched !== 'boolean') return;
+    const ms = typeof r.millis === 'number' ? r.millis : null;
+    if (r.stopLatched) {
+      if (this.heldAt == null && ms != null) this.heldAt = ms;
+    } else if (this.heldAt != null && ms != null && ms > this.heldAt && !this.released) {
+      this.released = true;
+      if (this.state === 'sent' || this.state === 'stopped') this.show('ended');
+    }
+  },
+  // The device's answer to "stop" (sent without a nonce, so it is not a request's reply). Only
+  // while this page's STOP is under way: a resend's reply must not move heldAt.
   replied(r) {
-    if (this.state === 'sent' && r && r.stopLatched === true && isManualStopped({ runMode: r.mode, motor: r.motor })) this.show('stopped');
+    if (!r || this.state === '' || this.released) return;
+    if (r.stopLatched === true && this.heldAt == null && typeof r.millis === 'number') this.heldAt = r.millis;
+    if (this.state === 'sent' && r.stopLatched === true && isManualStopped({ runMode: r.mode, motor: r.motor })) this.show('stopped');
   },
   async verify(t, tries) {
     if (this.at !== t || this.userAt > t) return;
     let r = store.reading;
     let ok = null;
-    if (!(r && r.at > t + 200)) {
+    if (!this.released && !(r && r.at > t + 200)) {
       try {
         r = await conn.request('getState', {}, { timeout: 3000 });
         ingestState(r);
+        this.observe(r);
       } catch (e) {
         r = null;
       }
     }
-    // Stopped: manual and motor 0. With "stop", also held (stopLatched), unless the user has
-    // ended the hold at the device or from another page since: then it is stopped, not held.
-    const released = !!r && this.held && r.stopLatched === false;
-    if (r) ok = isManualStopped(r) && (!this.held || r.stopLatched === true || released);
     if (this.at !== t || this.userAt > t) return;
+    if (this.released) {
+      // Someone ended the hold after this stop: their choice stands, whatever the motor does now.
+      this.show('ended');
+      toast('Stopped, then the hold was ended (a button or the knob on the device, or another page): the motor may run again, and plugins may take it.', 'warn', 8000);
+      setTimeout(() => this.at === t && this.show(''), 4000);
+      return;
+    }
+    // Stopped: manual and motor 0. With "stop", also held (stopLatched), unless the hold was
+    // ended in a way this page could not date (no reading after the stop): stopped, not held.
+    const unheld = !!r && this.held && r.stopLatched === false;
+    if (r) ok = isManualStopped(r) && (!this.held || r.stopLatched === true || unheld);
     if (ok) {
       this.show('stopped');
-      if (released) toast('Stopped. The hold has ended (a button or the knob on the device, or another page, was used): plugins may take the motor again.', 'warn', 8000);
+      if (unheld) toast('Stopped. The hold has ended (a button or the knob on the device, or another page, was used): plugins may take the motor again.', 'warn', 8000);
       setTimeout(() => this.at === t && this.show(''), 2500);
       return;
     }
@@ -265,7 +297,7 @@ const stopCtl = {
       setText(b, 'Not connected: use the STOP button on the device');
       return;
     }
-    const texts = { sent: 'STOPPING', stopped: 'STOPPED', unconfirmed: 'NOT CONFIRMED: PRESS AGAIN' };
+    const texts = { sent: 'STOPPING', stopped: 'STOPPED', ended: 'STOPPED, HOLD ENDED', unconfirmed: 'NOT CONFIRMED: PRESS AGAIN' };
     b.dataset.state = this.state || 'ready';
     setText(b, texts[this.state] || 'STOP');
   },
