@@ -21,6 +21,8 @@ each answering JSON:
                                      button=1 (a press of a device button: ends a stop's hold)
                                      knob=1 (a turn of the knob: ends the hold, and in manual
                                      mode moves the motor by delta, default 10)
+                                     busy=ms (the device is busy for ms: every command waits,
+                                     as behind a slow recordingStart)
     /_mock/drop                      close every WebSocket at once (as a Wi-Fi drop)
     /_mock/down?s=5                  drop them and refuse new ones for s seconds
     /_mock/log                       commands received, by name, and the last frames (_t: when
@@ -156,6 +158,7 @@ class Device:
         self.log_frames = []
         self.hooks = {"sd": True, "slowcard": False, "race": False, "retake": False, "corrupt": 0,
                       "fail_next": None, "synced": False, "slowlog": 0, "nostop": False}
+        self.busy_until = 0.0
         self.time_offset = None  # wall clock - monotonic, once set
         self.boot()
 
@@ -326,6 +329,9 @@ class Device:
             client.queue.put_nowait({"error": "Parse error", "code": "parse_error"})
             return
         client.last_cmd = time.monotonic()
+        wait = self.busy_until - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
         out = {}
         async with self.lock:
             self.log_frames.append(dict(msg, _t=int(time.monotonic() * 1000)))
@@ -864,7 +870,7 @@ def mock_hook(path, q):
     d = DEV
     one = {k: v[0] for k, v in q.items()}
     if path == "/_mock/state":
-        return {"now": int(time.monotonic() * 1000), "mode": MODES[d.mode], "motor": d.motor, "arousal": d.arousal, "clients": len(d.clients),
+        return {"now": int(time.monotonic() * 1000), "mode": MODES[d.mode], "motor": d.motor, "stopLatched": d.stop_latched, "arousal": d.arousal, "clients": len(d.clients),
                 "hooks": d.hooks, "lock": d.lock_state, "recording": d.recording and d.recording["name"],
                 "plugins": [p["name"] for p in d.plugins], "pluginFiles": list(d.plugin_files),
                 "removed": sorted(d.removed), "logs": {k: {"size": len(v), "crc32": "%08x" % zlib.crc32(v)} for k, v in d.logs.items()},
@@ -889,6 +895,8 @@ def mock_hook(path, q):
                     if k == "knob" and d.mode == 0:
                         d.motor = max(0, min(255, d.motor + int(one.get("delta", "10"))))
                         d.motor_f = float(d.motor)
+            elif k == "busy":
+                d.busy_until = time.monotonic() + int(v) / 1000
             elif k in ("corrupt", "slowlog"):
                 d.hooks[k] = int(v)
             elif k == "fail_next":

@@ -171,8 +171,10 @@ function renderStatusPills() {
 // just after it, and a plugin can take the motor back. Before the page knows which (just
 // connected), it sends both in one frame; older firmware answers "stop" with unknown_command.
 //
-// Either way it is sent straight away (it never waits behind another request of this page), then
-// twice more (after 150 and 500 ms) unless the user has set the motor or mode since. The readings
+// Either way it is sent straight away (it never waits behind another request of this page). With
+// "stop", it is sent again (after 150 and 500 ms) only if the device has not yet replied with the
+// hold set; once it has, the hold redoes the stop on every control pass. With setMotor 0 it is
+// always sent twice more. Never again once the user has set the motor or mode. The readings
 // then confirm it (manual mode, motor 0, and with "stop" the hold); if they do not, the button
 // says so. If the device reports that the hold was ended after this stop (a button or the knob on
 // the device, or another page), that was someone's choice: nothing more is sent, whatever the
@@ -193,11 +195,13 @@ const stopCtl = {
   // that showed the hold. A reading made after it without the hold means the hold was ended.
   heldAt: null,
   released: false, // the device reported the hold ended after this stop
+  confirmed: false, // this STOP's own reply came back with the hold set: no resends needed
   press() {
     const t = performance.now();
     this.at = t;
     this.heldAt = null;
     this.released = false;
+    this.confirmed = false;
     store.emit('stop');
     const frame = stopFrame();
     this.held = 'stop' in frame && !('setMotor' in frame);
@@ -215,7 +219,10 @@ const stopCtl = {
     this.show('sent');
     for (const ms of [150, 500]) {
       setTimeout(() => {
-        if (this.at === t && this.userAt < t && !this.released) this.resend();
+        // With "stop", only while no reply has come back (a slow server): once the device has
+        // the hold, it redoes the stop on every control pass, and a resend could only re-stop
+        // someone who has since ended the hold. With setMotor 0 (older firmware) as before.
+        if (this.at === t && this.userAt < t && !this.released && !(this.held && this.confirmed)) this.resend();
       }, ms);
     }
     setTimeout(() => this.verify(t, 0), 900);
@@ -245,6 +252,7 @@ const stopCtl = {
   replied(r) {
     if (!r || this.state === '' || this.released) return;
     if (r.stopLatched === true && this.heldAt == null && typeof r.millis === 'number') this.heldAt = r.millis;
+    if (r.stopLatched === true) this.confirmed = true;
     if (this.state === 'sent' && r.stopLatched === true && isManualStopped({ runMode: r.mode, motor: r.motor })) this.show('stopped');
   },
   async verify(t, tries) {
@@ -278,7 +286,7 @@ const stopCtl = {
       setTimeout(() => this.at === t && this.show(''), 2500);
       return;
     }
-    if (ok === false && tries < 2) {
+    if (ok === false && tries < 2 && !this.released) {
       this.resend();
       setTimeout(() => this.verify(t, tries + 1), 700);
       return;

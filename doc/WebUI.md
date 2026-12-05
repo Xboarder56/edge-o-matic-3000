@@ -42,8 +42,10 @@ Older firmware gets `{"setMotor": 0}`, the same as the device's own stop button.
 knows which firmware it talks to (just after connecting), it sends both in one frame.
 
 The page sends it at once, on its open connection, even while a download, an upload or a save is
-running; it does not wait for them. It sends it twice more (after 0.15 and 0.5 seconds) unless you
-set the motor or the mode in the meantime, then checks the readings: once the device reports manual
+running; it does not wait for them. With `stop`, it sends it again (after 0.15 and 0.5 seconds)
+only while the device has not yet replied with the hold set (a busy device); once it has, the hold
+itself redoes the stop on every control pass. With `setMotor` it always sends it twice more. It
+never sends it again once you set the motor or the mode. Then it checks the readings: once the device reports manual
 mode with the motor at 0 (and, with `stop`, the hold) the button shows **STOPPED**. If it still sees
 the motor running it sends STOP again (twice at most); if that does not hold either it shows
 **NOT CONFIRMED: PRESS AGAIN**.
@@ -51,10 +53,8 @@ the motor running it sends STOP again (twice at most); if that does not hold eit
 If the device reports that the hold was ended after this STOP (someone pressed a button or turned
 the knob on the device, or used another page), that was a person's choice and stands: the page
 sends nothing more, whatever the motor does, and the button shows **STOPPED, HOLD ENDED** with a
-note that the motor may run again. The page learns of it from the next reading (every 0.1 s at the
-default 10 readings a second), so a resend already due in that time (at 0.15 or 0.5 s) still goes
-out and stops again. If the hold was ended in a way the page cannot date (no reading after the
-stop), the button shows STOPPED with a note that plugins may take the motor again.
+note that the motor may run again. If the hold was ended in a way the page cannot date (no reading
+after the stop), the button shows STOPPED with a note that plugins may take the motor again.
 
 What it cannot do:
 
