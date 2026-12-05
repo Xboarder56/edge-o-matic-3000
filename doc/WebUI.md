@@ -13,7 +13,8 @@ before ([WebSocket.md](WebSocket.md)); nothing changes for them. There is no oth
 `/ui`).
 
 The page is built into the firmware: it needs no internet, no app and no install. It works on a
-phone (dark by default, light when the phone is set to light) and on a computer.
+phone and on a computer. It is always dark, whatever the phone or computer is set to (there is
+no light theme since 2.1.1-dev.15).
 
 ## Pages
 
@@ -30,61 +31,34 @@ The big **STOP** button stays at the bottom of every page.
 
 ## STOP
 
-STOP sends `{"setMotor": 0}`: the same as the device's own stop button on the main screen. The
-device switches to manual mode and turns the motor off. The page sends it at once, on its open
-connection, even while a download, an upload or a save is running; it does not wait for them.
-It sends it twice more (after 0.15 and 0.5 seconds) unless you set the motor or the mode in the
-meantime, then checks the readings: once the device reports manual mode with the motor at 0 the
-button shows **STOPPED**. If it still sees the motor running it sends STOP again (twice at most);
-if that does not hold either it shows **NOT CONFIRMED: PRESS AGAIN**.
+STOP sends `{"stop": true}` (firmware 2.1.1-dev.15 and later, which list `stop` in
+`info.features`): manual mode and motor 0 at once, as the device's own STOP button does, carried
+out again by the device's control loop, and **held**: no automatic-mode step and no plugin can
+start the motor again until you do something yourself (press a button or turn the knob on the
+device, choose Automatic, or set a speed). The Control page says so while it holds
+(`stopLatched` in the readings). A recording keeps running. doc/WebSocket.md, "stop".
+
+Older firmware gets `{"setMotor": 0}`, the same as the device's own stop button. Before the page
+knows which firmware it talks to (just after connecting), it sends both in one frame.
+
+The page sends it at once, on its open connection, even while a download, an upload or a save is
+running; it does not wait for them. It sends it twice more (after 0.15 and 0.5 seconds) unless you
+set the motor or the mode in the meantime, then checks the readings: once the device reports manual
+mode with the motor at 0 (and, with `stop`, the hold) the button shows **STOPPED**. If it still sees
+the motor running it sends STOP again (twice at most); if that does not hold either it shows
+**NOT CONFIRMED: PRESS AGAIN**. If the hold has already been ended at the device or from another
+page, the button shows STOPPED with a note that plugins may take the motor again.
 
 What it cannot do:
 
 - **When the page is not connected it cannot stop anything.** The button then says so: use the
   STOP button on the device.
 - The device runs one WebSocket command at a time, for every connection. A STOP that arrives while
-  the device is busy with another command (opening a recording file on a slow card, about a second
-  at most) runs right after it.
-- There is no single command that stops everything. `setMotor 0` stops the motor and ends automatic
-  and plugin mode, but a plugin can take control back, and an automatic step already under way can
-  write its speed just after it. The resends and the check above catch the second; a plugin that
-  keeps taking control back is shown as not confirmed.
-
-## Connections
-
-The device has **four** connections in all, for every app and browser tab together; when all are
-taken, the one used least recently is dropped. So:
-
-- Each tab of the page holds one connection. With the page open in two tabs, both say so.
-- Loading the page uses a connection only for a moment: the device closes it after each answer.
-- A hidden tab stops its readings at once and gives its connection back after two minutes (20
-  seconds when the page is open in another tab), unless a download or an upload is running. It
-  connects again when it is shown.
-- When the connection drops, the page says so, disables its controls, and connects again by
-  itself (after 0.5 s, then up to 15 s apart). After each connect it reads everything afresh.
-  A connection that goes silent for 9 seconds (as when Wi-Fi drops) is given up and remade.
-
-## Limits
-
-- Network setting changes (Wi-Fi, hostname, port, SSL) take effect at the next restart, and the
-  device may then come back at another address: open the page there.
-- Restart, plugin install and removal, and downloads need manual mode with the motor off; the page
-  explains when the device refuses. A recording being written cannot be downloaded until it stops.
-- A download shows its speed; a dropped connection resumes it where it stopped.
-- The page remembers that a restart is needed only in that tab (until the device restarts).
-- With SSL on (`use_ssl`), the page is at `https://` and uses `wss://`.
-
-## Security
-
-The page has **no password, by the owner's decision**: like the WebSocket API since the first
-firmware, anyone on the same network can open it and control the device. Use it on a network you
-trust. What it still keeps to:
-
-- The **Wi-Fi password** is never shown: the device sends it with the settings, and the page drops
-  it before anything else sees it. Its box is always empty; typing in it sets a new one.
-- Settings the device takes only from its own menu (**Remote Console**) are shown read-only, with
-  where to change them on the device.
-- The page does not use the remote console (`serialCmd`).
+  the device is busy with another command (opening or saving a recording on a slow card, about a
+  second, at most 3 seconds) runs right after it.
+- With older firmware (`setMotor 0`) a plugin can take control back, and an automatic step already
+  under way can write its speed just after it. The resends and the check above catch the second; a
+  plugin that keeps taking control back is shown as not confirmed.
 
 ## Developing
 
@@ -123,7 +97,9 @@ python3 web/ui/dev/mock_device.py --port 8080    # then open http://127.0.0.1:80
 
 Test hooks (plain GET, answering JSON) set its state: `/_mock/set?mode=auto`, `?sd=0` (no card),
 `?lock=1`, `?slowcard=1`, `?slowlog=30` (ms per download or upload piece), `?corrupt=2` (bad pieces),
-`?race=1` and `?retake=1` (the two STOP cases above), `?time_valid=0`, `?fail_next=<code>`;
+`?race=1` and `?retake=1` (the two `setMotor 0` STOP cases above; with `stop` neither happens, as on
+the device), `?nostop=1` (firmware before `stop`), `?button=1` (a device button press: ends a
+stop's hold), `?time_valid=0`, `?fail_next=<code>`;
 `/_mock/drop` and `/_mock/down?s=5` drop the connections; `/_mock/log` lists the commands received.
 
 **On a device, without flashing:** copy the built `web/ui/build/index.html.gz` to the SD card as
@@ -148,8 +124,9 @@ loop.
 The structure and behaviour are meant to stay; the look is meant to change.
 
 - Colours, sizes and fonts are CSS variables at the top of `style.css` (`--bg`, `--card`,
-  `--accent`, `--danger`, the chart colours `--c-*`, `--stop-h`, `--nav-h`, `--tap`); the light
-  theme only overrides them.
+  `--accent`, `--danger`, the chart colours `--c-*`, `--stop-h`, `--nav-h`, `--tap`). The page
+  is always dark: there is no `prefers-color-scheme` rule, and `color-scheme: dark` keeps the
+  browser's own controls (scroll bars, the slider, form fields) dark too. Keep it that way.
 - Elements are built in JavaScript with `h('tag.class', attrs, ...children)` (`js/util.js`); each
   page is one object in its own file with `build` and `show`. Classes are plain and few (`card`,
   `row`, `field`, `badge`, `banner`, `seg`, `stat`).

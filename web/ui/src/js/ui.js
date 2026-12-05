@@ -163,24 +163,39 @@ function renderStatusPills() {
 
 // ---- STOP ----
 //
-// {"setMotor": 0} is the fastest stop there is, and the same as the device's STOP button: it puts
-// the device in manual mode and sets the motor to 0, on the server task, at once. It is sent
-// straight away (it never waits behind another request of this page), then twice more (after
-// 150 and 500 ms) unless the user has set the motor or mode since, because an automatic-mode step
-// already under way on the device can still set a speed just after it. The readings then confirm
-// it (manual mode, motor 0); if they do not, the button says so. doc/WebUI.md, "STOP".
+// Firmware with the "stop" feature (info.features) gets {"stop": true}: manual mode and motor 0
+// at once, carried out again by the device's control loop, and held there: no automatic-mode step
+// and no plugin can start the motor again until the user does something (a button or the knob on
+// the device, Automatic, or a speed). Older firmware gets {"setMotor": 0}, the same as the
+// device's own STOP button; there an automatic-mode step already under way can still set a speed
+// just after it, and a plugin can take the motor back. Before the page knows which (just
+// connected), it sends both in one frame; older firmware answers "stop" with unknown_command.
+//
+// Either way it is sent straight away (it never waits behind another request of this page), then
+// twice more (after 150 and 500 ms) unless the user has set the motor or mode since. The readings
+// then confirm it (manual mode, motor 0, and with "stop" the hold); if they do not, the button
+// says so. doc/WebUI.md, "STOP".
+
+function stopFrame() {
+  const f = store.info && store.info.features;
+  if (!f) return { setMotor: 0, stop: true };
+  return f.includes('stop') ? { stop: true } : { setMotor: 0 };
+}
 
 const stopCtl = {
   at: 0,
   userAt: 0,
   state: '',
+  held: false, // this STOP used the "stop" command
   press() {
     const t = performance.now();
     this.at = t;
     store.emit('stop');
+    const frame = stopFrame();
+    this.held = 'stop' in frame && !('setMotor' in frame);
     let sent = false;
     try {
-      sent = conn.send({ setMotor: 0 });
+      sent = conn.send(frame);
     } catch (e) {
       sent = false;
     }
@@ -199,29 +214,35 @@ const stopCtl = {
   },
   resend() {
     try {
-      conn.send({ setMotor: 0 });
+      conn.send(stopFrame());
     } catch (e) {
       // not connected: verify() reports it
     }
+  },
+  // The device's answer to "stop" (sent without a nonce, so it is not a request's reply).
+  replied(r) {
+    if (this.state === 'sent' && r && r.stopLatched === true && isManualStopped({ runMode: r.mode, motor: r.motor })) this.show('stopped');
   },
   async verify(t, tries) {
     if (this.at !== t || this.userAt > t) return;
     let r = store.reading;
     let ok = null;
-    if (r && r.at > t + 200) {
-      ok = isManualStopped(r);
-    } else {
+    if (!(r && r.at > t + 200)) {
       try {
         r = await conn.request('getState', {}, { timeout: 3000 });
         ingestState(r);
-        ok = isManualStopped(r);
       } catch (e) {
-        ok = null;
+        r = null;
       }
     }
+    // Stopped: manual and motor 0. With "stop", also held (stopLatched), unless the user has
+    // ended the hold at the device or from another page since: then it is stopped, not held.
+    const released = !!r && this.held && r.stopLatched === false;
+    if (r) ok = isManualStopped(r) && (!this.held || r.stopLatched === true || released);
     if (this.at !== t || this.userAt > t) return;
     if (ok) {
       this.show('stopped');
+      if (released) toast('Stopped. The hold has ended (a button or the knob on the device, or another page, was used): plugins may take the motor again.', 'warn', 8000);
       setTimeout(() => this.at === t && this.show(''), 2500);
       return;
     }
@@ -232,7 +253,7 @@ const stopCtl = {
     }
     this.show('unconfirmed');
     toast(ok === false
-      ? 'The device still reports ' + modeName(r.runMode) + ' mode with the motor at ' + r.motor + (r.pluginControl ? ' (a plugin has control)' : '') + '. Press STOP again, or the STOP button on the device.'
+      ? 'The device still reports ' + modeName(r.runMode) + ' mode with the motor at ' + r.motor + (r.pluginControl && !this.held ? ' (a plugin has taken control back)' : '') + '. Press STOP again, or the STOP button on the device.'
       : 'The stop could not be confirmed. Check the device, and use its STOP button if needed.', 'error', 12000);
     setTimeout(() => this.at === t && this.show(''), 8000);
   },

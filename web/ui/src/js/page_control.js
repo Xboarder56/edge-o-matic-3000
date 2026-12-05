@@ -55,10 +55,12 @@ const pageControl = {
     const manual = r.runMode === 'MANUAL_CONTROL';
     this.slider.disabled = !manual;
     for (const b of this.presets.children) b.disabled = !manual;
-    setText(this.modeNote, r.runMode === 'PLUGIN_CONTROL'
-      ? 'A plugin has control of the motor. Manual or STOP takes it back.'
-      : manual ? 'Manual keeps the motor at the speed you set. Automatic ramps it and stops it at the limit.'
-        : 'Automatic ramps the motor and stops it when arousal reaches the limit. Manual keeps the current speed; STOP stops it.');
+    setText(this.modeNote, r.stopLatched
+      ? 'Stopped, and held: plugins cannot start the motor until you choose Automatic, set a speed, or use a button or the knob on the device.'
+      : r.runMode === 'PLUGIN_CONTROL'
+        ? 'A plugin has control of the motor. Manual or STOP takes it back.'
+        : manual ? 'Manual keeps the motor at the speed you set. Automatic ramps it and stops it at the limit.'
+          : 'Automatic ramps the motor and stops it when arousal reaches the limit. Manual keeps the current speed; STOP stops it.');
     setText(this.motorNote, manual ? '' : 'Switch to Manual to set the speed by hand.');
     const idle = performance.now() - this.touchedAt > 1500 && !this.inflight && this.want == null;
     if (idle) {

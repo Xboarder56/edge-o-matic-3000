@@ -1,9 +1,11 @@
 /*
- * Edge-o-Matic web UI. Dark first. Every colour, size and radius is a variable here, so a restyle
+ * Edge-o-Matic web UI. Always dark (the owner's choice, 2.1.1-dev.15): there is no light theme,
+ * whatever the phone or computer is set to. Every colour, size and radius is a variable here, so a restyle
  * changes this block, not the rules below. (The minifier collapses whitespace around ":" too: never
  * write a descendant selector as ".a :hover"; write ".a *:hover".)
  */
 :root {
+  color-scheme: dark;
   --bg: #0e1116;
   --surface: #171b22;
   --surface-2: #202631;
@@ -39,21 +41,6 @@
   --nav-h: 58px;
   --top-h: 52px;
   --tap: 44px;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f3f5f8;
-    --surface: #ffffff;
-    --surface-2: #eef1f5;
-    --border: #d3d9e2;
-    --text: #141a22;
-    --muted: #5b6574;
-    --accent: #0a7fc2;
-    --accent-text: #ffffff;
-    --c-grid: #e3e7ee;
-    --c-pressure: #8a93a3;
-  }
 }
 
 * { box-sizing: border-box; }

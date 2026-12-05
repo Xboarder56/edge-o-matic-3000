@@ -269,6 +269,7 @@ function init() {
   conn.on('configList', ingestConfig);
   conn.on('event', ingestEvent);
   conn.on('deviceError', (e) => toastError(e));
+  conn.on('stop', (r) => stopCtl.replied(r));
   store.on('restartKeys', renderBanners);
   store.on('state', (s) => {
     renderStatusPills();
