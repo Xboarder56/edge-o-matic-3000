@@ -247,6 +247,7 @@ static void main_task(void* args) {
     bool pending = boot_pending_verification();
     TickType_t previous_loop = xTaskGetTickCount();
     TickType_t healthy_since = previous_loop;
+    uint32_t stops_seen = orgasm_control_stop_count();
 
     for (;;) {
         if (update_mode_active()) {
@@ -256,6 +257,13 @@ static void main_task(void* args) {
         }
         hal_task(NULL);
         ui_task(NULL);
+        // A stop from a client ends Calibrate's motor check as the device's STOP does (the
+        // motor is already off: the stop wrote 0 at once).
+        uint32_t stops = orgasm_control_stop_count();
+        if (stops != stops_seen) {
+            stops_seen = stops;
+            calibration_stop_motor();
+        }
         // Before the update check: it also ends a motor check when an update starts.
         calibration_tick();
         // A menu callback can enter update mode during ui_task.

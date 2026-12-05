@@ -43,6 +43,9 @@ typedef command_err_t (*websocket_command_func_t)(cJSON* command, cJSON* respons
 struct websocket_command {
     const char* command;
     websocket_command_func_t func;
+    // Runs during a firmware update too (every other command then answers "busy"). Only for a
+    // command that never touches what the update uses: "stop".
+    bool during_update;
 };
 
 typedef struct websocket_command websocket_command_t;

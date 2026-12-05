@@ -83,10 +83,17 @@ void ui_reset_idle_timer(void) {
  *
  * @return 1 if the motor was stopped.
  */
+/**
+ * MID is the motor stop: the Edging Stats page with no input and no menu open (a toast may be up).
+ */
+static bool is_stop_button(eom_hal_button_t button) {
+    if (button != EOM_HAL_BUTTON_MID) return false;
+    if (UI.current_input != NULL || UI.menu_history[UI.menu_history_depth] != NULL) return false;
+    return UI.current_page == &PAGE_EDGING_STATS;
+}
+
 static int handle_toast_stop_button(eom_hal_button_t button, eom_hal_button_event_t event) {
-    if (button != EOM_HAL_BUTTON_MID || event != EOM_HAL_BUTTON_PRESS) return 0;
-    if (UI.current_input != NULL || UI.menu_history[UI.menu_history_depth] != NULL) return 0;
-    if (UI.current_page != &PAGE_EDGING_STATS) return 0;
+    if (event != EOM_HAL_BUTTON_PRESS || !is_stop_button(button)) return 0;
 
     orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
     orgasm_control_set_motor_speed(0x00);
@@ -102,6 +109,11 @@ static void handle_button(eom_hal_button_t button, eom_hal_button_event_t event)
     // escape-hatch combo (polled continuously in control_lock_tick()) or a
     // power cycle can get out.
     if (control_lock_is_locked()) return;
+
+    // Someone is at the device: any press but STOP ends a stop from a client, so plugins may take
+    // the motor again (doc/WebSocket.md, "stop"). Every event of the press, before anything acts
+    // on it.
+    orgasm_control_user_input(is_stop_button(button) ? STOP_INPUT_STOP_BUTTON : STOP_INPUT_BUTTON, 0);
 
     // Handle Screenshots / Debug Control (Menu + Other)
     if (event == EOM_HAL_BUTTON_HOLD) {
@@ -168,6 +180,8 @@ static void handle_encoder(int delta) {
     ui_reset_idle_timer();
 
     if (control_lock_is_locked()) return;
+
+    orgasm_control_user_input(STOP_INPUT_KNOB, delta);
 
     // Toasts always eat encoder...
     if (ui_toast_is_active()) {

@@ -28,6 +28,8 @@ eom_tscode_handler(tscode_command_t* cmd, char* response, size_t resp_len) {
                 value = speed->value * 255;
             }
 
+            // As setMotor: a speed above 0 ends a stop from a client.
+            orgasm_control_user_input(STOP_INPUT_SET_MOTOR, value);
             orgasm_control_set_output_mode(OC_MANUAL_CONTROL);
             orgasm_control_set_motor_speed(value);
         }

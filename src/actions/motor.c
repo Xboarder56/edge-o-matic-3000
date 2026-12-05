@@ -67,7 +67,9 @@ host_get_output_mode(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, 
 /**
  * Claim exclusive plugin control of the motor. While held, the firmware's
  * built-in auto-edging state machine stands down and set_motor_speed()
- * becomes effective.
+ * becomes effective. Does nothing while a user stop holds (WebSocket "stop", until the user
+ * sets a mode or speed or uses the device's buttons or knob): get_output_mode() still says
+ * "manual".
  *
  * @plugin request_motor_control
  * @module motor
@@ -88,7 +90,9 @@ static int host_request_motor_control(
 
     ESP_LOGD(TAG, "Requesting exclusive plugin control of the motor");
 
-    orgasm_control_request_plugin_control();
+    // Refused quietly while the user stop holds: no error, so that a plugin that asks on every
+    // tick puts no message on the screen. The first refusal is logged.
+    (void)orgasm_control_request_plugin_control();
     return mta_return_void(plugin, scope);
 }
 
@@ -121,7 +125,8 @@ static int host_release_motor_control(
 /**
  * Switch the device to automatic edging, for example to start another round after a plugin
  * held motor control. Releases plugin control and restarts the selected vibration mode from
- * its start speed. Refused while a firmware update is in progress.
+ * its start speed. Refused while a firmware update is in progress, and while a user stop holds
+ * (WebSocket "stop", until the user sets a mode or speed or uses the device's buttons or knob).
  *
  * @plugin start_automatic_control
  * @module motor
@@ -147,7 +152,8 @@ static int host_start_automatic_control(
 
 /**
  * Directly set the motor speed. Only takes effect while this plugin holds
- * motor control via request_motor_control().
+ * motor control via request_motor_control(). Does nothing, with no error, while a user stop
+ * holds (WebSocket "stop").
  *
  * @plugin set_motor_speed
  * @module motor
@@ -164,6 +170,11 @@ host_set_motor_speed(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, 
     int ret = mta_read_args(plugin, scope, args, arg_count, specs, 1, v, "set_motor_speed");
     if (ret != 0) return ret;
 
+    // A user stop took control away: refused quietly (logged once) rather than raised, since a
+    // raise puts a message on the screen on every call, and a message eats the button presses
+    // that would end the stop.
+    if (!orgasm_control_plugin_allowed("set_motor_speed")) return mta_return_void(plugin, scope);
+
     if (!orgasm_control_is_plugin_control()) {
         return mta_raise(
             plugin,
@@ -178,7 +189,7 @@ host_set_motor_speed(mta_plugin_t* plugin, mta_scope_t* scope, mta_arg_t* args, 
     if (speed < 0) speed = 0;
     if (speed > 255) speed = 255;
 
-    orgasm_control_set_motor_speed_direct((uint8_t)speed);
+    (void)orgasm_control_set_motor_speed_direct((uint8_t)speed);
     return mta_return_void(plugin, scope);
 }
 

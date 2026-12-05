@@ -9,12 +9,14 @@
 #include "orgasm_detection.h"
 #include "system/event_manager.h"
 #include "system/websocket_handler.h"
+#include "ui/control_lock.h"
 #include "ui/ui.h"
 #include "update_mode.h"
 #include "util/arousal_limit.h"
 #include "util/control_report.h"
 #include "util/i18n.h"
 #include "util/running_average.h"
+#include "util/stop_latch.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +97,22 @@ static orgasm_control_sample_info_t sample_info = { .ctl = "resuming" };
 // another task sees one pointer or the other.
 static const char* volatile denial_reason;
 
+/*
+ * The user stop (WebSocket "stop"; doc/WebSocket.md). orgasm_control_stop() can run on any task
+ * and never waits: it latches, then stops the motor at once with plain stores and one motor write.
+ * The control task finishes the job at its next step (_apply_stop): the vibration mode is
+ * stopped, the accessories and plugins are told, and from then on every step checks the latch.
+ *
+ * stop_lock guards stop_latch only, for a few instructions; nothing else is done under it.
+ * stop_latched mirrors stop_latch.latched for the motor write in _set_speed, read without the
+ * lock (an aligned bool).
+ */
+static portMUX_TYPE stop_lock = portMUX_INITIALIZER_UNLOCKED;
+static stop_latch_t stop_latch = STOP_LATCH_INIT;
+static volatile bool stop_latched;
+// The last stop (stop_latch.seq) the control task has applied. Control task only.
+static uint32_t stop_applied_seq;
+
 #define update_check(variable, value)                                                              \
     {                                                                                              \
         if (variable != (value)) {                                                                 \
@@ -133,10 +151,19 @@ float orgasm_control_get_tick_seconds(void) {
 }
 
 static void _set_speed(uint8_t speed) {
+    // The latch holds the motor at 0, whatever this step worked out.
+    if (stop_latched) speed = 0;
     if (speed == last_speed) return;
     last_speed = speed;
 
     eom_hal_set_motor_speed(speed);
+    if (speed != 0 && stop_latched) {
+        // A stop landed between the check above and the write: it has written 0 already, and
+        // this write must not outlast it. The control task finishes the stop at its next step.
+        last_speed = 0;
+        speed = 0;
+        eom_hal_set_motor_speed(0);
+    }
     // update_flag makes the stats page redraw. Don't force a full UI redraw here: in automatic
     // mode the speed changes nearly every tick, and that would repaint menus at the tick rate.
     arousal_state.update_flag = ocTRUE;
@@ -579,7 +606,13 @@ const char* orgasm_control_get_denial_reason(void) {
     return denial_reason;
 }
 
+static void _apply_stop(void);
+
 void orgasm_control_tick() {
+    // First, and on every pass of the main loop (not only when a step is due): a stop that
+    // arrived since the last pass, or anything that moved away from it while it is latched.
+    _apply_stop();
+
     // Read the setting once. Another task can change it at any moment (configSet stores a value
     // before it is range-checked), and a 0 arriving between a check and the division below
     // would crash the device.
@@ -716,7 +749,25 @@ int orgasm_control_get_threshold_offset(void) {
     return threshold_offset;
 }
 
+/**
+ * A plugin asks for motor control, automatic mode or a speed: false while the user stop is
+ * latched. The first refusal after a stop is logged; the others are not, so a plugin that keeps
+ * asking (smart-lock on every tick) fills neither the log nor the screen.
+ */
+bool orgasm_control_plugin_allowed(const char* what) {
+    portENTER_CRITICAL(&stop_lock);
+    stop_plugin_t verdict = stop_latch_plugin(&stop_latch);
+    portEXIT_CRITICAL(&stop_lock);
+
+    if (verdict == STOP_PLUGIN_ALLOWED) return true;
+    if (verdict == STOP_PLUGIN_REFUSED_LOG) {
+        ESP_LOGW(TAG, "Stopped by the user: plugin %s refused until a user action", what);
+    }
+    return false;
+}
+
 bool orgasm_control_start_automatic_control(void) {
+    if (!orgasm_control_plugin_allowed("start_automatic_control")) return false;
     orgasm_control_set_output_mode(OC_AUTOMAITC_CONTROL);
     return output_state.output_mode == OC_AUTOMAITC_CONTROL;
 }
@@ -734,8 +785,10 @@ void orgasm_control_control_motor(orgasm_output_mode_t control) {
     orgasm_control_set_output_mode(control);
 }
 
-void orgasm_control_request_plugin_control(void) {
+bool orgasm_control_request_plugin_control(void) {
+    if (!orgasm_control_plugin_allowed("request_motor_control")) return false;
     orgasm_control_set_output_mode(OC_PLUGIN_CONTROL);
+    return true;
 }
 
 void orgasm_control_release_plugin_control(void) {
@@ -757,9 +810,11 @@ void orgasm_control_set_motor_speed(uint8_t speed) {
     ui_redraw_all();
 }
 
-void orgasm_control_set_motor_speed_direct(uint8_t speed) {
-    if (speed && update_mode_active()) return;
+bool orgasm_control_set_motor_speed_direct(uint8_t speed) {
+    if (!orgasm_control_plugin_allowed("set_motor_speed")) return false;
+    if (speed && update_mode_active()) return true;
     output_state.motor_speed = speed;
+    return true;
 }
 
 void orgasm_control_set_output_mode(orgasm_output_mode_t mode) {
@@ -821,4 +876,106 @@ void orgasm_control_pause_control() {
 
 void orgasm_control_resume_control() {
     output_state.control_motor = output_state.prev_control_motor;
+}
+
+/*
+ * ---- User stop (WebSocket "stop") ----
+ */
+
+void orgasm_control_stop(void) {
+    // Latch first: from here on _set_speed writes only 0 and plugins are refused.
+    portENTER_CRITICAL(&stop_lock);
+    stop_latch_engage(&stop_latch);
+    stop_latched = true;
+    portEXIT_CRITICAL(&stop_lock);
+
+    // What the device's STOP button does (manual mode, motor 0), with plain stores only: no
+    // events (plugin handlers run on the caller's task), no UI, no bus, no lock that the control
+    // task or a plugin can hold. control_motor first, so a control step under way that has not
+    // reached its own motor write yet takes the manual path. The control task does the rest
+    // (_apply_stop). Allowed during a firmware update: it only lowers the outputs.
+    output_state.control_motor = OC_MANUAL_CONTROL;
+    output_state.prev_control_motor = OC_MANUAL_CONTROL;
+    output_state.output_mode = OC_MANUAL_CONTROL;
+    output_state.motor_speed = 0;
+    eom_hal_set_motor_speed(0);
+    arousal_state.update_flag = ocTRUE;
+}
+
+bool orgasm_control_stop_latched(void) {
+    return stop_latched;
+}
+
+uint32_t orgasm_control_stop_count(void) {
+    portENTER_CRITICAL(&stop_lock);
+    uint32_t seq = stop_latch.seq;
+    portEXIT_CRITICAL(&stop_lock);
+    return seq;
+}
+
+void orgasm_control_user_input(stop_input_t input, int value) {
+    // Only the device's own inputs can be locked out.
+    bool locked = (input == STOP_INPUT_BUTTON || input == STOP_INPUT_KNOB) &&
+                  control_lock_is_locked();
+
+    portENTER_CRITICAL(&stop_lock);
+    bool cleared = stop_latch_input(&stop_latch, input, value, locked);
+    if (cleared) stop_latched = false;
+    portEXIT_CRITICAL(&stop_lock);
+
+    if (cleared) ESP_LOGI(TAG, "Stop latch cleared by %s", stop_input_name(input));
+}
+
+/**
+ * The control task's part of a stop, at the start of every pass of the main loop. Runs when a
+ * stop arrived since the last pass, and also when anything has moved away from the stop while it
+ * is latched (a plugin call that raced the stop, a control step whose motor write raced it): the
+ * latch is put back within one pass.
+ *
+ * Does what orgasm_control_set_output_mode(OC_MANUAL_CONTROL) and the STOP button do, whatever
+ * the mode was: the vibration mode (ramp, pattern, edging) is stopped, the motor written 0, and
+ * EVT_SPEED_CHANGE 0 (accessories, Bluetooth driver plugins) and EVT_MODE_SET sent, here on the
+ * control task. The recording carries on.
+ */
+static void _apply_stop(void) {
+    portENTER_CRITICAL(&stop_lock);
+    uint32_t seq = stop_latch.seq;
+    bool latched = stop_latch.latched;
+    portEXIT_CRITICAL(&stop_lock);
+
+    bool fresh = seq != stop_applied_seq;
+    if (fresh && !latched) {
+        // A user action cleared the latch before this pass (stop, then setMotor 100 at once):
+        // what the user did last stands. The motor was written 0 by the stop itself.
+        stop_applied_seq = seq;
+        return;
+    }
+    bool drifted = latched && (output_state.output_mode != OC_MANUAL_CONTROL ||
+                               output_state.control_motor != OC_MANUAL_CONTROL ||
+                               output_state.motor_speed != 0 || eom_hal_get_motor_speed() != 0);
+    if (!fresh && !drifted) return;
+    stop_applied_seq = seq;
+
+    if (drifted) ESP_LOGW(TAG, "Stop latched: putting back manual mode and motor 0");
+
+    orgasm_control_getVibrationMode()->stop();
+    output_state.control_motor = OC_MANUAL_CONTROL;
+    output_state.prev_control_motor = OC_MANUAL_CONTROL;
+    output_state.output_mode = OC_MANUAL_CONTROL;
+    output_state.motor_speed = 0;
+    // A session ends when control returns to manual (as set_output_mode does).
+    threshold_offset = 0;
+
+    eom_hal_set_motor_speed(0);
+    // Tell the accessories even if the last speed they were sent was already 0.
+    last_speed = 1;
+    _set_speed(0);
+
+    orgasm_control_refresh_led();
+    arousal_state.update_flag = ocTRUE;
+    ui_redraw_all();
+    if (fresh) {
+        ESP_LOGI(TAG, "Stop applied (stop %u)", (unsigned)seq);
+        event_manager_dispatch(EVT_MODE_SET, NULL, OC_MANUAL_CONTROL);
+    }
 }

@@ -49,6 +49,8 @@ static command_err_t cmd_get_state(cJSON* command, cJSON* response, websocket_cl
     cJSON_AddNumberToObject(response, "pressure", orgasm_control_get_last_pressure());
     cJSON_AddNumberToObject(response, "denials", edging_stats_page_get_denial_count());
     cJSON_AddBoolToObject(response, "pluginControl", orgasm_control_is_plugin_control());
+    // A stop from a client holds: plugins cannot take the motor until a user action (2.1.1-dev.15).
+    cJSON_AddBoolToObject(response, "stopLatched", orgasm_control_stop_latched());
     cJSON_AddBoolToObject(response, "recording", data_logger_is_recording());
     // Rows the open (or last) recording lost because the card fell behind (2.1.1).
     cJSON_AddNumberToObject(response, "recordingDropped", data_logger_get_dropped());
