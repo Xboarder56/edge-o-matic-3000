@@ -61,8 +61,11 @@ What it cannot do:
 - **When the page is not connected it cannot stop anything.** The button then says so: use the
   STOP button on the device.
 - The device runs one WebSocket command at a time, for every connection. A STOP that arrives while
-  the device is busy with another command (opening or saving a recording on a slow card, about a
-  second, at most 3 seconds) runs right after it.
+  the device is busy runs right after: opening or closing a recording on a slow card (about a
+  second, at most 3 seconds), a settings save (`configSave`, at most 4 seconds), or a browser
+  loading this page (at most about 2 seconds per load; several loads in a row add up). Commands from
+  other pages or apps are not run in arrival order after such a wait, so a speed another client
+  set just before your STOP can run after it and end the hold (doc/WebSocket.md, "stop").
 - With older firmware (`setMotor 0`) a plugin can take control back, and an automatic step already
   under way can write its speed just after it. The resends and the check above catch the second; a
   plugin that keeps taking control back is shown as not confirmed.

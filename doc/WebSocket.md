@@ -594,16 +594,31 @@ motor check ends. An SD-card recording carries on: `stop` does not close it.
 
 The value is not read: send `"stop": true`, or `"stop": {}` to give it a `nonce`. The reply comes
 at once, with the state the stop left: `mode` (the run mode, always `MANUAL_CONTROL`), `motor`
-(always 0) and `stopLatched` (always `true`). It never waits for the SD card, a recording, a
-settings save or a plugin, and it also works during a firmware update (it is never answered
-`busy`). Sending it again is harmless. Like every command it is handled after the command before
-it on the server: a `recordingStart` or `recordingStop` from any client can hold the server for up
-to about 1 s on a slow card (3 s if the device's control loop is held up), and a `stop` sent then
-is carried out when it returns. The device's STOP button is never held up.
+(always 0), `stopLatched` (always `true`) and `millis` (the device time, as in `readings`): a
+reading with a later `millis` and `stopLatched` `false` shows that the hold was ended after this
+stop. It never waits for the SD card, a recording, a settings save or a plugin, and it also works
+during a firmware update (it is never answered `busy`). Sending it again is harmless while the hold
+lasts; sent after the hold was ended, it stops again.
+
+The device's STOP button is never held up, but a `stop` is: the server runs one command at a time,
+for every client, so a `stop` waits for whatever the server is doing when it arrives:
+- `recordingStart` or `recordingStop`: up to about 1 s on a slow card, 3 s if the device's control
+  loop is held up;
+- `configSave`: up to 4 s, waiting for the settings saver to write the card (a card that takes
+  longer is answered `save_failed` while the save goes on);
+- a browser loading the web page (`GET /`, [WebUI.md](WebUI.md)): at most about 2 s per load, as
+  the page is cut off then; several loads queued one after another add up.
+
+Commands from **different** clients are not run in the order they arrived. After the server has
+been busy, ESP-IDF 4.4 serves the connections with something waiting in the order of their slots
+(`httpd_main.c`, `httpd_server` and `httpd_process_session`), not by arrival. So a `setMotor` above 0
+sent by another client before the `stop` can still run after it, and end the hold. Commands on one
+connection always run in the order sent.
 
 **What ends it** (`stopLatched` in `getState` and `readings` becomes `false`):
-- a press of any device button other than STOP, or a turn of the knob, while the buttons are not
-  locked (`setLock`): someone is at the device. The STOP button itself does not end it;
+- a press of any device button other than STOP, or a turn of the knob (one that moves it), while the
+  buttons are not locked (`setLock`): someone is at the device. The STOP button itself does not end
+  it;
 - `setMode` to automatic or plugin control;
 - `setMotor` with a speed above 0 (also a TS-code vibrate command on the serial console).
 
@@ -617,7 +632,7 @@ starts as always, in manual mode with the motor off and nothing latched.
 ```
 **Reply:**
 ```json
-"stop": {"mode": "MANUAL_CONTROL", "motor": 0, "stopLatched": true}
+"stop": {"mode": "MANUAL_CONTROL", "motor": 0, "stopLatched": true, "millis": 1234567}
 ```
 
 
